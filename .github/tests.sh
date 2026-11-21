@@ -5934,6 +5934,68 @@ echo '== a pool desktop nobody opened is discarded after five minutes =='
   hasnt 'the template editor is not pool capacity' "${out}" 'nobody has opened it'
 )
 
+echo '== the gate defers every module of a split client (Selkies 2.2.x), and refuses what it cannot read =='
+# Written from the failure: every page in this suite was a hand-written ONE-module
+# page shaped like Selkies 2.0.0, so nothing here could tell 2.0.0 from 2.2.1, and the
+# break -- 2.2.0 split the client into a bundle, a defer flag and a core module, and
+# the gate refused it -- was found by reading the release, not by a test. So the
+# real page is here, verbatim: Selkies 2.2.1's selkies_web/index.html from
+# selkies-2.2.1-ubuntu24.04-amd64.deb (sha256 4bc87969...caaa8c, the KNOWN_GOOD).
+( set +e
+  d="$(mktemp -d)"; trap 'rm -rf "${d}"' EXIT
+  cat > "${d}/221.html" <<'EOF221'
+<!doctype html><html lang="en"><head><meta charset="utf-8"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username="",e.password="",location.replace(e.href))}()</script><title>Selkies</title><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="icon-512.png"><link rel="manifest" href="manifest.json" crossorigin="use-credentials"><link rel="icon" type="image/png" href="icon.png"><script type="module" crossorigin src="./assets/index-BD8uW1M7.js"></script><link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-WkwZ5CU-.js"><link rel="modulepreload" crossorigin href="./assets/base-ui-DDzKHXzp.js"><link rel="modulepreload" crossorigin href="./assets/vendor-0HvKX-UV.js"><link rel="stylesheet" crossorigin href="./assets/index-R16onyQU.css"></head><body><div id="app"></div><div id="root"></div><div id="touch-gamepad-host"></div><script>window.__SELKIES_DEFER_INITIALIZATION=!0</script><script type="module" src="selkies-core.js"></script></body></html>
+EOF221
+  gen() { "${ROOT}/hdw4s-gate-index" "$1" "${d}/out.html" >/dev/null 2>"${d}/err"; }
+  gen "${d}/221.html"; rc=$?
+  is  "Selkies 2.2.1's own page builds" "${rc}" '0'
+  out="$(cat "${d}/out.html" 2>/dev/null)"
+  hasnt 'and no module script is left to load before the gate' \
+        "$(grep -oE '<script[^>]*(type="module"[^>]*src=|src=[^>]*type="module")' "${d}/out.html")" 'script'
+  has 'both modules are deferred, in page order' "${out}" 'var SRCS = ["./assets/index-BD8uW1M7.js", "selkies-core.js"], DEFER = true;'
+  has 'each path stays in a comment the web-root check reads' "${out}" 'deferred behind the boot gate: selkies-core.js -->'
+  has 'the defer flag stays in the page' "${out}" 'window.__SELKIES_DEFER_INITIALIZATION=!0</script>'
+  has 'and boot sets it again before loading anything' "${out}" 'if (DEFER) window.__SELKIES_DEFER_INITIALIZATION = true;'
+
+  # The fail-closed arms: a page the gate has not read is refused, loudly.
+  arm() {   # arm <name> <text appended before </body>> <expected refusal>
+    sed "s|</body>|$2</body>|" "${d}/221.html" > "${d}/arm.html"
+    gen "${d}/arm.html"; rc=$?
+    [ "${rc}" -ne 0 ] && has "RED: $1 is refused" "$(cat "${d}/err")" "$3" \
+      || bad "RED: $1 is refused" "it built"
+  }
+  arm 'an inline module script' '<script type="module">import("./x.js")</script>' 'an inline module script'
+  arm 'a classic script with a src' '<script src="x.js"></script>' 'a classic script with a src'
+  arm 'an inline script nobody read' '<script>fetch("/api/x")</script>' 'an inline script this gate has not read'
+  sed 's|<script>window.__SELKIES_DEFER_INITIALIZATION=!0</script>||' "${d}/221.html" > "${d}/arm.html"
+  gen "${d}/arm.html" && bad 'RED: two modules without the defer flag are refused' 'it built' \
+    || has 'RED: two modules without the defer flag are refused' "$(cat "${d}/err")" 'but no defer flag'
+  printf '%s' '<html><body><p>no client</p></body></html>' > "${d}/arm.html"
+  gen "${d}/arm.html" && bad 'RED: a page with no module is refused' 'it built' \
+    || has 'RED: a page with no module is refused' "$(cat "${d}/err")" 'no module script'
+  # Attribute order does not hide a module: src before type is deferred too.
+  printf '%s' '<html><body><script src="./x.js" type="module"></script></body></html>' > "${d}/arm.html"
+  gen "${d}/arm.html"
+  has 'a module written src-first is deferred, not left in place' "$(cat "${d}/out.html")" 'var SRCS = ["./x.js"]'
+
+  # hdw4s-webroot's check, on a tree holding the gated 2.2.1 page: a deferred module
+  # missing from the tree, and an auto-loading module written src-first, both refuse.
+  # Before 2.2.x support it saw neither: the deferred paths were not src= attributes,
+  # and its auto-load test only matched type= before src=.
+  gen "${d}/221.html"
+  mkdir -p "${d}/root/assets"; cp "${d}/out.html" "${d}/root/index.html"
+  for f in assets/index-BD8uW1M7.js assets/rolldown-runtime-WkwZ5CU-.js assets/base-ui-DDzKHXzp.js \
+           assets/vendor-0HvKX-UV.js assets/index-R16onyQU.css icon-512.png manifest.json icon.png; do
+    : > "${d}/root/${f}"
+  done
+  wr() { HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s-webroot" check "${d}/root" 2>&1; }
+  has 'RED: the web-root check refuses a tree missing a deferred module' "$(wr)" "missing asset 'selkies-core.js'"
+  : > "${d}/root/selkies-core.js"
+  hasnt 'and with it present, nothing is missing' "$(wr)" 'missing asset'
+  sed -i 's|</body>|<script src="selkies-core.js" type="module"></script></body>|' "${d}/root/index.html"
+  has 'RED: the web-root check refuses a module written src-first' "$(wr)" 'still auto-loads the client module'
+)
+
 echo '== the arrival and sharing arms are chosen at generation, and a bad one is refused =='
 # Written from the failure: a QA matrix once tested one transport twice because a
 # mis-set knob was silently ignored, so the generator must REFUSE a value it does not
@@ -9774,7 +9836,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1891  # update when tests are added; a wrong number is the point
+EXPECTED=1906  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then

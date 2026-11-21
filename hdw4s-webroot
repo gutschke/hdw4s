@@ -237,7 +237,8 @@ cmd_check() {
   # The REMOVAL is the gate, so its absence is the property to assert. Checking only for
   # the marker would pass a file that had both -- gated markup and an auto-loading
   # module -- which is an ungated client wearing the marker.
-  if grep -qE '<script[^>]*type=["'"'"']module["'"'"'][^>]*src=' "${idx}"; then
+  # Either attribute order: `src=` before `type=` is the same auto-loading module.
+  if grep -E '<script[^>]*type=["'"'"']?module[^>]*src=|<script[^>]*src=[^>]*type=["'"'"']?module' "${idx}" >/dev/null; then
     die "'${idx}' still auto-loads the client module: the gate would not hold"
   fi
   # Layer 3: every asset the document names must exist. Not a file COUNT -- upstream's
@@ -248,8 +249,11 @@ cmd_check() {
   while read -r ref; do
     [ -n "${ref}" ] || continue
     [ -e "${root}/${ref}" ] || { echo "hdw4s-webroot: missing asset '${ref}'" >&2; missing=1; }
-  done < <(grep -oE '(src|href)="[^"]*"' "${idx}" |
-           sed -E 's/^(src|href)="//; s/"$//' |
+  done < <({ grep -oE '(src|href)="[^"]*"' "${idx}" | sed -E 's/^(src|href)="//; s/"$//'
+             # The modules the gate deferred are no longer src= attributes; the gate
+             # leaves each path in a comment so a missing one is still caught here.
+             grep -oE 'module deferred behind the boot gate: [^ ]+ -->' "${idx}" |
+               sed -E 's/^module deferred behind the boot gate: //; s/ -->$//'; } |
            grep -vE '^(https?:|//|data:|#|/)' | sed 's|^\./||' | sort -u)
   [ "${missing}" -eq 0 ] ||
     die "the gated index references assets this tree does not contain (upgrade drift?)"

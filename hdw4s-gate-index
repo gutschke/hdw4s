@@ -30,9 +30,10 @@ would remove a control the owner asked to keep.
 The sharing knob is still open and the original reasoning still applies to it: a knob
 kept past its decision is a decision nobody made.
 
-Upstream's document is taken as-is; only the module <script> is removed -- that removal
-IS the gate, because both transports evict on connect and a client that never loads
-never connects -- and an overlay is appended. Nothing else upstream ships is touched.
+Upstream's document is taken as-is; only its module <script>s are removed -- that
+removal IS the gate, because both transports evict on connect and a client that never
+loads never connects -- and an overlay is appended. Nothing else upstream ships is
+touched; an inline script it does not recognise refuses the build (see "EVERY SCRIPT").
 
 Not a fork and not a monkey patch: upstream publishes this as a host-page seam, and the
 re-entry the card uses, window.selkiesCoreInitialize(), is its documented entry point.
@@ -75,12 +76,61 @@ import json, os, re, sys
 from html import escape as html_escape
 src, dst = sys.argv[1], sys.argv[2]
 html = open(src, encoding="utf-8").read()
-mods = re.findall(r'<script\b[^>]*type=["\']module["\'][^>]*></script>', html)
-if len(mods) != 1:
-    raise SystemExit("expected exactly one module script, found %d -- refusing to guess"
-                     % len(mods))
-src_attr = re.search(r'src=["\']([^"\']+)["\']', mods[0]).group(1)
-html = html.replace(mods[0], "<!-- hdw4s: module deferred behind the boot gate -->")
+# EVERY SCRIPT ON UPSTREAM'S PAGE IS CLASSIFIED, and anything not understood refuses.
+#
+# Until Selkies 2.2.0 the page had ONE module script, the bundle, which loaded the
+# core itself; this took that one out and re-entered it behind the gate. 2.2.0 split
+# it (9a98e5f8): an inline flag, window.__SELKIES_DEFER_INITIALIZATION, tells the
+# core not to start itself; the core is a module of its own; and the bundle waits
+# for the core and calls selkiesCoreInitialize() itself. A one-module rule refused
+# that page outright -- which failed closed for named desktops and would have left a
+# pool slot serving the OLD client against the new server.
+#
+# So: every module script with a src is DEFERRED, in page order, and re-entered at
+# boot one after the other. An inline script may stay only if its text is exactly
+# one this gate has read -- upstream's credential stripper (it only removes a
+# user:password from the address bar) and the defer flag. Anything else refuses: an
+# inline module, a classic src script, an unknown inline script, no module at all,
+# or several modules without the flag (the core would then start itself, before the
+# bundle, and be started twice).
+ALLOWED_INLINE = {
+    # Upstream's own: clears user:password from the URL before anything reads it.
+    '!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username="",e.password="",location.replace(e.href))}()': "credential stripper",
+    # The 2.2.0+ defer flag; boot() sets it again before loading anything.
+    'window.__SELKIES_DEFER_INITIALIZATION=!0': "defer flag",
+}
+DEFER_FLAG = 'window.__SELKIES_DEFER_INITIALIZATION=!0'
+SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.S | re.I)
+deferred, kept = [], []
+for m in SCRIPT.finditer(html):
+    attrs, body = m.group(1), m.group(2)
+    typ = re.search(r"""\btype\s*=\s*["']?([^"'\s>]+)""", attrs, re.I)
+    typ = typ.group(1).lower() if typ else ""
+    srcm = re.search(r"""\bsrc\s*=\s*["']([^"']+)["']""", attrs, re.I)
+    if typ == "module" and srcm and not body.strip():
+        deferred.append((m.group(0), srcm.group(1)))
+    elif typ == "module":
+        raise SystemExit("an inline module script on upstream's page -- refusing to guess")
+    elif srcm:
+        raise SystemExit("a classic script with a src (%s) on upstream's page -- it would run "
+                         "before the gate; refusing" % srcm.group(1))
+    elif typ in ("", "text/javascript") and body.strip() in ALLOWED_INLINE:
+        kept.append(body.strip())
+    else:
+        raise SystemExit("an inline script this gate has not read (%r...) -- refusing to "
+                         "guess" % body.strip()[:60])
+if not deferred:
+    raise SystemExit("no module script on upstream's page -- refusing to guess")
+DEFER = DEFER_FLAG in kept
+if len(deferred) > 1 and not DEFER:
+    raise SystemExit("%d module scripts but no defer flag: the core would start itself "
+                     "before the gate's bundle -- refusing" % len(deferred))
+SRCS = [one for _, one in deferred]
+for tag, one in deferred:
+    # The path stays in the page, in a comment hdw4s-webroot's check reads, so a
+    # deferred file that is missing from the tree is still caught.
+    html = html.replace(tag, "<!-- hdw4s: module deferred behind the boot gate: %s -->"
+                        % one.replace("--", ""), 1)
 
 # HOW LONG A TRANSPORT SWITCH MAY WAIT FOR ITS RELOAD, and the one home of the number:
 # it is baked into the page below and compared against upstream's delay here.
@@ -95,8 +145,8 @@ def upstream_switch_reload(index_path, module_src):
     LITERALS, which survive the bundler, never by function names, which do not:
     the handler is the one that logs "Switching streaming mode to:" after testing
     for a message of type "mode", and calls location.reload() from a setTimeout.
-    The entry module and the files it names beside itself are searched, because
-    the bundle loads the core as a separate chunk.
+    The module and the files it names beside itself are searched; the caller
+    tries every deferred module in turn (2.2.x's handler is in selkies-core.js).
 
     Returns (True, where) or (False, why). It cannot see whether the handler is
     still REGISTERED for window messages beyond a listener existing in that file,
@@ -132,7 +182,16 @@ def upstream_switch_reload(index_path, module_src):
     return False, ("no transport-switch handler that reloads was found in %s or the "
                    "%d file(s) it names" % (module_src, len(files) - 1))
 
-SWITCH_UP, SWITCH_WHERE = upstream_switch_reload(src, src_attr)
+def _switch_any(index_path, srcs):
+    whys = []
+    for one in srcs:
+        found, where = upstream_switch_reload(index_path, one)
+        if found:
+            return True, where
+        whys.append(where)
+    return False, "; ".join(whys)
+
+SWITCH_UP, SWITCH_WHERE = _switch_any(src, SRCS)
 
 OVERLAY = r"""
 <style>
@@ -244,7 +303,7 @@ __ACT__
 <div id="hdw4s-role" hidden></div>
 <script>
 (() => {
-  var SRC = __SRC__;
+  var SRCS = __SRCS__, DEFER = __DEFER__;
   var KEY = 'hdw4s_booted_' + location.pathname;
   var EXPECT = KEY + ':expect-reload';
   var INC = KEY + ':incarnation';
@@ -1317,8 +1376,17 @@ __ACT__
       // variable a test can set.
       var want = new URLSearchParams(location.search).get('hdw4s_mode');
       if (want === 'webrtc' || want === 'websockets') window.__SELKIES_STREAMING_MODE__ = want;
-      var s = document.createElement('script');
-      s.type='module'; s.src=SRC; document.body.appendChild(s);
+      // Upstream's modules, in its page order, each only after the one before has
+      // loaded and run -- the order the page itself would have run them in. The defer
+      // flag first, so a split client (2.2.0+) waits for its bundle to start it.
+      if (DEFER) window.__SELKIES_DEFER_INITIALIZATION = true;
+      (function next(i) {
+        if (i >= SRCS.length) return;
+        var s = document.createElement('script');
+        s.type = 'module'; s.src = SRCS[i];
+        s.addEventListener('load', function () { next(i + 1); });
+        document.body.appendChild(s);
+      })(0);
     } else {
       // RELOAD, rather than re-initialising in place.
       //
@@ -1365,7 +1433,7 @@ __ACT__
   // Read it in a browser console as __hdw4sGate, or from a terminal against the
   // SERVED page; a harness can compare the two and refuse to report on a stale tab.
   window.__hdw4sGate = __GATEID__;
-  window.__hdw4sContract = {module: SRC};
+  window.__hdw4sContract = {modules: SRCS};
   // Published so a check can assert which arm is in force against the bytes the
   // browser actually ran, rather than against the file somebody meant to serve.
   window.__hdw4sArms = {gate: GATE, share: SHARE, bad: BADKNOB};
@@ -1701,7 +1769,7 @@ TITLE = ("<title>%s</title>\n<script>\n%s\nwindow.hdw4sTitleKeeper = "
          "hdw4sTitle.install(%s, %s);\n</script>"
          % (html_escape(_tname), _tjs,
             json.dumps(_tname).replace("<", "\\u003c"),
-            json.dumps(src_attr).replace("<", "\\u003c")))
+            json.dumps(SRCS[-1]).replace("<", "\\u003c")))
 # Every <title> upstream's page carries goes, and ours takes the first one's place --
 # or the head's first line when it has none. A second, surviving <title> would be the
 # one a browser honours if ours were ever moved after it.
@@ -1725,7 +1793,8 @@ import hashlib
 _gate_id = hashlib.sha256(
     open(__file__, "rb").read()).hexdigest()[:12]
 
-OVERLAY = OVERLAY.replace("__SRC__", json.dumps(src_attr)) \
+OVERLAY = OVERLAY.replace("__SRCS__", json.dumps(SRCS).replace("<", "\\u003c")) \
+     .replace("__DEFER__", "true" if DEFER else "false") \
      .replace("__GATEID__", json.dumps(_gate_id)) \
      .replace("__CFG__", json.dumps(cfg)) \
      .replace("__SWITCHTTL__", str(SWITCH_TTL_MS)) \
@@ -2047,7 +2116,7 @@ if ("var SWITCH_UPSTREAM = %s;" % ("true" if SWITCH_UP else "false")) not in htm
             "transport-switch reload")
 
 open(dst, "w", encoding="utf-8").write(html)
-print("hdw4s-gate-index: built %s (deferred %s)" % (dst, src_attr))
+print("hdw4s-gate-index: built %s (deferred %s)" % (dst, ", ".join(SRCS)))
 # NOT A REFUSAL, AND THE ASYMMETRY IS DELIBERATE. Everything above is about OUR code,
 # which the person running this build can fix. This is about upstream's, which arrives
 # with a Selkies update; refusing here would take every desktop down over a log line
