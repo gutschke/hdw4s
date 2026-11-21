@@ -31,7 +31,7 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          hdw4s-incarnation hdw4s-incarnation@.service
          hdw4s-enter hdw4s-root hdw4s-session-environment shared-stores hdw4s-background hdw4s-stage-wait
          hdw4s-stream-dir hdw4s-stream@.service hdw4s-sysusers.conf
-         hdw4s-selkies-webrtc
+         hdw4s-selkies-client
          hdw4s-proxy@.socket hdw4s-proxy@.service
          hdw4s-demux hdw4s-demux.socket hdw4s-demux.service
          hdw4s-firewall.service
@@ -187,13 +187,12 @@ chmod 0755 "${dst}"/hdw4s "${dst}"/hdw4s-{session,run-session,firewall,netns,upd
            "${dst}"/hdw4s-is-slot "${dst}"/hdw4s-slot-scrub \
            "${dst}"/hdw4s-shared-sweep \
            "${dst}"/hdw4s-ephemeral-slots "${dst}"/hdw4s-webroot \
-           "${dst}"/hdw4s-gate-index "${dst}"/hdw4s-refuse "${dst}"/hdw4s-ledger \
+           "${dst}"/hdw4s-gate-index "${dst}"/hdw4s-selkies-client "${dst}"/hdw4s-refuse "${dst}"/hdw4s-ledger \
            "${dst}"/hdw4s-incarnation "${dst}"/hdw4s-stream-dir \
            "${dst}"/hdw4s-shared-expose \
            "${dst}"/{install,uninstall}.sh "${dst}"/wrappers/*
-# Imported, not executed: the systemd units, and the WebRTC signalling adapter
-# that /opt/selkies/bin/python loads.
-chmod 0644 "${dst}"/hdw4s-selkies-webrtc "${dst}"/*.service "${dst}"/*.timer "${dst}"/*.slice \
+# Read, not executed: the systemd units and the rest.
+chmod 0644 "${dst}"/*.service "${dst}"/*.timer "${dst}"/*.slice \
            "${dst}"/*.conf "${dst}"/hdw4s.8* "${dst}"/hdw4s-shared-sweep.8 \
            "${dst}"/hdw4s-names.js "${dst}"/shared-stores \
            "${dst}"/hdw4s-title.js

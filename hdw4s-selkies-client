@@ -1,0 +1,382 @@
+#!/usr/bin/python3 -I
+"""The Selkies web client hdw4s gates, taken from upstream's release and proven
+to be the one the installed server was built with.
+
+usage: hdw4s-selkies-client install <sdist.tar.gz> <selkies> <cache-dir> <version>
+       hdw4s-selkies-client verify  <selkies> <tree>
+       hdw4s-selkies-client path    <cache-root> <version>
+
+WHY THIS EXISTS. From Selkies 2.3.0 the web client is compiled into the server
+and no package installs it on disk. hdw4s serves a GATED copy of that client
+(hdw4s-webroot: copy the whole tree, replace index.html), and the server's
+web_root replaces the embedded client WHOLE -- there is no per-file fallback --
+so the gated copy needs every file of the client, not only the page. A crawl
+from index.html finds 21 of 2038 of them (measured 2026-12-11): most are jsdb/
+files the client fetches on demand.
+
+WHERE THE CLIENT COMES FROM. Upstream's release source tarball,
+selkies-<v>.tar.gz, carries the built client at <top>/dist/web/, and upstream's
+release job will not publish without it. That is upstream's tree, not a promise
+that it is byte for byte what the binary embeds -- so this does not take it on
+trust: "install" runs the installed binary, alone, as nobody, on a private unix
+socket, and compares every file of the tree against what it serves. Only a tree
+that passes is published, and only a published tree is ever served
+("path"). Measured on 2.3.0: 2036 of 2038 identical, manifest.json the same
+JSON re-serialised by the server's manifest route, pelorus/index.html absent
+while Pelorus is off. Those two are the only exceptions below, by name.
+
+FAIL CLOSED. No verified tree, no web root, no session. A session that serves
+the embedded client is ungated, and an ungated client takes a desktop away from
+whoever has it without asking -- the one thing the gate exists to prevent.
+
+Run by hdw4s-update as root; "path" by hdw4s-webroot as root.
+"""
+
+import http.client
+import json
+import os
+import pwd
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from urllib.parse import quote
+
+# The marker a published tree carries beside it, naming the upstream version it
+# was verified against. Written last and removed first, so an interrupted
+# install leaves no marker and therefore no tree that "path" will hand out.
+MARKER = "web.verified"
+TREE = "web"
+
+# The startup line that names the client the scratch server is serving. Its
+# count is the completeness check: a tree that is missing files the binary
+# embeds would otherwise compare clean, file by file, while a gated session
+# 404s on exactly those files.
+EMBEDS = re.compile(r"Serving the web client from this executable, which embeds (\d+) files")
+STARTED = "Serving the web client from "
+
+# The only two files that may not be byte for byte what the server serves, and
+# why. Anything else that differs fails the tree.
+#   manifest.json  served through the server's manifest route, which parses and
+#                  re-serialises it (key order, spacing). Compared as JSON.
+#   pelorus/       Pelorus's page is served only with --pelorus on, and the
+#                  scratch server runs with it off, as every session does.
+JSON_EQUAL = {"manifest.json"}
+ABSENT_WHILE_OFF = ("pelorus/",)
+
+
+def die(msg):
+    print("hdw4s-selkies-client: %s" % msg, file=sys.stderr)
+    sys.exit(1)
+
+
+# --- EXTRACTING -------------------------------------------------------------
+
+def safe_rel(name):
+    """The member's path below dist/web/, or None if it is not one."""
+    m = re.match(r"^[^/]+/dist/web/(.+)$", name)
+    if not m:
+        return None
+    rel = m.group(1).rstrip("/")
+    parts = rel.split("/")
+    if not rel or any(p in ("", ".", "..") for p in parts):
+        die("the release tarball names an unsafe path: %r" % name)
+    return rel
+
+
+def extract(sdist, dest):
+    """Regular files and directories under */dist/web/, written by hand.
+
+    Not tarfile.extractall: a release archive is data from the network, and
+    writing each file ourselves means a link, a device, an absolute name or an
+    owner in the archive cannot reach the filesystem, whatever the Python
+    version's extraction filters happen to do.
+    """
+    tops = set()
+    n = 0
+    os.makedirs(dest, mode=0o755)
+    with tarfile.open(sdist, "r:gz") as tar:
+        for m in tar:
+            tops.add(m.name.split("/", 1)[0])
+            rel = safe_rel(m.name)
+            if rel is None:
+                continue
+            path = os.path.join(dest, rel)
+            if m.isdir():
+                os.makedirs(path, mode=0o755, exist_ok=True)
+                continue
+            if not m.isreg():
+                die("the release tarball's client holds something that is not a "
+                    "regular file: %r" % m.name)
+            os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+            src = tar.extractfile(m)
+            with open(path, "xb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(path, 0o644)
+            n += 1
+    if len(tops) != 1:
+        die("the release tarball has %d top-level directories, not one" % len(tops))
+    if not os.path.isfile(os.path.join(dest, "index.html")):
+        die("the release tarball carries no dist/web/index.html: this release "
+            "publishes no web client this can serve")
+    return n
+
+
+# --- VERIFYING --------------------------------------------------------------
+
+class UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=30)
+        self.unix_path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(30)
+        self.sock.connect(self.unix_path)
+
+
+def get(sock, rel):
+    c = UnixHTTP(sock)
+    try:
+        c.request("GET", "/" + quote(rel), headers={"Accept-Encoding": "identity"})
+        r = c.getresponse()
+        return r.status, r.read()
+    finally:
+        c.close()
+
+
+def same(rel, served, ours):
+    if served == ours:
+        return True
+    if rel in JSON_EQUAL:
+        try:
+            return json.loads(served) == json.loads(ours)
+        except ValueError:
+            return False
+    return False
+
+
+def files_of(tree):
+    out = []
+    for root, dirs, files in os.walk(tree):
+        dirs.sort()
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            if os.path.islink(p) or not os.path.isfile(p):
+                die("the tree holds something that is not a regular file: %s" % p)
+            out.append(os.path.relpath(p, tree))
+    return out
+
+
+def run_scratch_server(selkies, work):
+    """Start the binary alone, as nobody, serving only a unix socket in work.
+
+    Nothing of a session is given to it: no display, no audio, no printing, no
+    gamepads, no Pelorus, no WebRTC, and an environment of its own, so it
+    writes only under work. Any argument makes Selkies 2.3 the server alone;
+    run bare it would start a desktop of its own.
+    """
+    nobody = pwd.getpwnam("nobody")
+    os.chown(work, nobody.pw_uid, nobody.pw_gid)
+    os.chmod(work, 0o700)
+    for d in ("home", "run", "state", "config", "data", "cache"):
+        os.mkdir(os.path.join(work, d), 0o700)
+        os.chown(os.path.join(work, d), nobody.pw_uid, nobody.pw_gid)
+    sock = os.path.join(work, "s.sock")
+    env = {
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG": "C.UTF-8",
+        "HOME": os.path.join(work, "home"),
+        "XDG_RUNTIME_DIR": os.path.join(work, "run"),
+        "XDG_STATE_HOME": os.path.join(work, "state"),
+        "XDG_CONFIG_HOME": os.path.join(work, "config"),
+        "XDG_DATA_HOME": os.path.join(work, "data"),
+        "XDG_CACHE_HOME": os.path.join(work, "cache"),
+    }
+    args = [selkies,
+            "--unix-socket=" + sock,
+            # The socket's directory is nobody's and 0700, so only nobody and
+            # root can connect: no login is needed and none is invented.
+            "--enable-basic-auth=false",
+            "--mode=websockets",
+            "--enable-dual-mode=false",
+            "--enable-cloudflare-turn=false",
+            "--pelorus=false",
+            "--printing-enabled=false",
+            "--gamepad-enabled=false",
+            "--audio-enabled=false",
+            "--microphone-enabled=false",
+            "--webcam-enabled=false",
+            "--command-enabled=false"]
+    log = open(os.path.join(work, "server.log"), "w+b")
+    proc = subprocess.Popen(args, env=env, cwd=os.path.join(work, "home"),
+                            user=nobody.pw_uid, group=nobody.pw_gid, extra_groups=[],
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                            start_new_session=True)
+    return proc, sock, log
+
+
+def read_log(log):
+    log.flush()
+    log.seek(0)
+    return log.read().decode("utf-8", "replace")
+
+
+def stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def verify(selkies, tree, version=None):
+    """Exit non-zero unless the tree is exactly the client selkies embeds."""
+    if version is not None:
+        out = subprocess.run([selkies, "--version"], capture_output=True, text=True,
+                             timeout=30, stdin=subprocess.DEVNULL)
+        first = (out.stdout or "").splitlines()[:1]
+        if out.returncode != 0 or not first or not first[0].startswith("selkies %s " % version):
+            die("%s --version does not say it is %s: %r" % (selkies, version, first))
+    ours = files_of(tree)
+    work = tempfile.mkdtemp(prefix="hdw4s-client-verify.")
+    proc = None
+    try:
+        proc, sock, log = run_scratch_server(selkies, work)
+        embeds = None
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            text = read_log(log)
+            if STARTED in text and os.path.exists(sock):
+                m = EMBEDS.search(text)
+                if not m:
+                    line = [l for l in text.splitlines() if STARTED in l][0]
+                    die("the scratch server is not serving its embedded client, so "
+                        "there is nothing to compare against. It said: %s" % line)
+                embeds = int(m.group(1))
+                break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        if embeds is None:
+            tail = "\n  ".join(read_log(log).splitlines()[-10:])
+            die("the scratch server did not come up serving its client within 60 s "
+                "(exit %s). Its last lines:\n  %s" % (proc.poll(), tail))
+
+        # THE COMPARISON CAN FAIL: a changed copy of a real file must be
+        # reported as different, and a name that is no file must not be
+        # served as one. Asked of the live server on every run, so a server
+        # that answers every path with the same page, or a comparison that
+        # passes everything, stops here rather than publishing a tree.
+        status, index = get(sock, "index.html")
+        if status != 200 or same("index.html", index, index + b"\n"):
+            die("the comparison's own control failed: a changed index.html was not "
+                "told apart from the served one (status %d)" % status)
+        probe = "hdw4s-no-such-file-%s.js" % secrets.token_hex(8)
+        status, _ = get(sock, probe)
+        if status == 200:
+            die("the scratch server answers 200 for a file it does not have (%s), so a "
+                "200 cannot be read as 'this file is served'" % probe)
+
+        differ, missing = [], []
+        identical = excused = 0
+        for rel in ours:
+            status, body = get(sock, rel)
+            if status != 200:
+                if status == 404 and rel.startswith(ABSENT_WHILE_OFF):
+                    excused += 1
+                    continue
+                missing.append("%s (%d)" % (rel, status))
+                continue
+            with open(os.path.join(tree, rel), "rb") as f:
+                ours_bytes = f.read()
+                if body == ours_bytes:
+                    identical += 1
+                elif same(rel, body, ours_bytes):
+                    excused += 1
+                else:
+                    differ.append(rel)
+        problems = []
+        if len(ours) != embeds:
+            problems.append("the tree holds %d files and the server embeds %d"
+                            % (len(ours), embeds))
+        if differ:
+            problems.append("%d file(s) differ from what the server serves, e.g. %s"
+                            % (len(differ), ", ".join(differ[:5])))
+        if missing:
+            problems.append("%d file(s) are not served, e.g. %s"
+                            % (len(missing), ", ".join(missing[:5])))
+        if problems:
+            die("the release's web client is NOT the one this Selkies serves: "
+                + "; ".join(problems) + ". It will not be used.")
+        print("%d files: %d byte-identical to what selkies serves, %d excused by name "
+              "(manifest.json equal as JSON, Pelorus's page absent while it is off)"
+              % (len(ours), identical, excused))
+    finally:
+        if proc is not None:
+            stop(proc)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- PUBLISHING -------------------------------------------------------------
+
+def install(sdist, selkies, cache, version):
+    os.makedirs(cache, mode=0o755, exist_ok=True)
+    stage = os.path.join(cache, TREE + ".new")
+    shutil.rmtree(stage, ignore_errors=True)
+    try:
+        n = extract(sdist, stage)
+        verify(selkies, stage, version)
+        marker = os.path.join(cache, MARKER)
+        live = os.path.join(cache, TREE)
+        if os.path.exists(marker):
+            os.unlink(marker)
+        shutil.rmtree(live, ignore_errors=True)
+        os.rename(stage, live)
+        tmp = marker + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(version + "\n")
+        os.rename(tmp, marker)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return n
+
+
+def path(cache_root, version):
+    d = os.path.join(cache_root, version)
+    try:
+        with open(os.path.join(d, MARKER)) as f:
+            said = f.read().strip()
+    except OSError:
+        die("no verified web client for Selkies %s under %s: hdw4s-update fetches "
+            "and verifies it (journalctl -u hdw4s-updater)" % (version, d))
+    if said != version:
+        die("the web client under %s was verified for Selkies %r, not %s"
+            % (d, said, version))
+    tree = os.path.join(d, TREE)
+    if not os.path.isfile(os.path.join(tree, "index.html")):
+        die("the verified web client under %s has no index.html" % d)
+    print(tree)
+
+
+def main(argv):
+    if len(argv) == 5 and argv[0] == "install":
+        install(*argv[1:])
+    elif len(argv) == 3 and argv[0] == "verify":
+        verify(argv[1], argv[2])
+    elif len(argv) == 3 and argv[0] == "path":
+        path(argv[1], argv[2])
+    else:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

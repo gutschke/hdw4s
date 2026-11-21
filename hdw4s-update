@@ -61,17 +61,16 @@ LOCKFILE="${HDW4S_RUNDIR:-/run/hdw4s}/update.lock"
 # moves the tree a SELKIES_PATCH overlay would be copied onto, which is what
 # patch_provenance below is for: an overlay built for the release this line
 # used to name is not a smaller version of the new one, it is damage.
-KNOWN_GOOD='2.0.0'
+KNOWN_GOOD='2.3.0'
 
 # What the release asset must hash to, and which asset that is.
 #
-# One hash, for one platform: the package is built per distribution and per
-# architecture, and the maintainer can only have seen the bytes of the one that
-# was actually tested. On any other platform the recorded hash does not apply
-# and the digest GitHub publishes for the asset is used instead -- for this
-# release GitHub publishes one for every asset. If neither is available the
-# download is refused rather than installed with nothing checked, because an
-# integrity check that quietly does not run is worse than none.
+# One hash, for one architecture: the maintainer can only have seen the bytes
+# of the package that was actually tested. On any other architecture the
+# recorded hash does not apply and the digest GitHub publishes for the asset is
+# used instead. If neither is available the download is refused rather than
+# installed with nothing checked, because an integrity check that quietly does
+# not run is worse than none.
 #
 # Be clear about what this is worth: it pins the bytes to what the maintainer
 # saw, so an asset replaced under an existing tag is caught. It is not a
@@ -86,26 +85,25 @@ KNOWN_GOOD='2.0.0'
 # installed one never noticed, because it had nothing left to fetch. 2.0.0rc1
 # and 2.0.0 carry the new spelling from the start.
 #
-# The digest below is GitHub's published one for that asset, and it was also
-# taken from the downloaded bytes rather than believed: 62249296 bytes fetched
-# from the release URL hash to it (2.0.0, 2026-10-01). The same check applied to
-# rc0 reproduced the digest this file carried then, which is how the "digest"
-# field is known to be the right place to read.
-KNOWN_GOOD_ASSET='selkies-2.0.0-ubuntu24.04-amd64.deb'
-KNOWN_GOOD_SHA256_DEB='bbaa4d71012b9374a753b7dfddc1da07e31f34b04277fe4fb3d045f18fd88391'
+# 2.3.0 dropped the platform from the name: one package per architecture,
+# "selkies-2.3.0-amd64.deb", built against glibc 2.17 and depending on nothing
+# but libc6 and libgcc. asset_for_platform looks for that spelling only.
+#
+# The digests below were taken from the downloaded bytes (2026-12-11) and match
+# both the digest GitHub publishes for each asset and the release's own
+# SHA256SUMS. (2.2.1's, 2026-11-20, had no published digest to compare with;
+# 2.0.0's, 2026-10-01, matched GitHub's.)
+KNOWN_GOOD_ASSET='selkies-2.3.0-amd64.deb'
+KNOWN_GOOD_SHA256_DEB='a382ebe860d14fb2b1adf42d1c1ecb9eb55f17b19d1acd21d01cf987cb796114'
 
-# Set SELKIES_VERSION in /etc/hdw4s/hdw4s.conf to pin a specific release and
-# stop tracking upstream entirely.
-# shellcheck source=/dev/null
-if [ -r /etc/hdw4s/hdw4s.conf ]; then
-  bash -n /etc/hdw4s/hdw4s.conf || {
-    echo 'hdw4s: /etc/hdw4s/hdw4s.conf has a syntax error (above); refusing' >&2
-    echo '  to run on a configuration that would be applied only as far as' >&2
-    echo '  the error. Edit it by hand.' >&2
-    die
-  }
-  . /etc/hdw4s/hdw4s.conf || :
-fi
+# The release's source tarball, which from 2.3.0 is where the web client comes
+# from: the server embeds it and no package installs it on disk, and hdw4s has
+# to serve a gated copy of all of it (hdw4s-selkies-client says why, and how it
+# is proven to be the client the installed server embeds). Required, not
+# optional: a release that publishes no tarball has no client this can gate,
+# and an ungated session is the one thing worse than no session.
+KNOWN_GOOD_SDIST='selkies-2.3.0.tar.gz'
+KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d178a908a8'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
@@ -121,6 +119,24 @@ fi
 # noticing. The unit is meant to show as failed; it is meant to say why.
 refused=''
 die() { refused='yes'; exit 1; }
+# Defined before the configuration is read, because a configuration with a
+# syntax error is the first thing it refuses: defined after it, that refusal
+# was "die: command not found" and the trap's "failed unexpectedly" instead
+# (shellcheck 0.11, SC2218, 2026-12-11).
+
+# Set SELKIES_VERSION in /etc/hdw4s/hdw4s.conf to pin a specific release and
+# stop tracking upstream entirely.
+# shellcheck source=/dev/null
+if [ -r /etc/hdw4s/hdw4s.conf ]; then
+  bash -n /etc/hdw4s/hdw4s.conf || {
+    echo 'hdw4s: /etc/hdw4s/hdw4s.conf has a syntax error (above); refusing' >&2
+    echo '  to run on a configuration that would be applied only as far as' >&2
+    echo '  the error. Edit it by hand.' >&2
+    die
+  }
+  . /etc/hdw4s/hdw4s.conf || :
+fi
+
 
 # --- IS THE LOCAL OVERLAY STILL FOR THIS RELEASE? ---------------------------
 # SELKIES_PATCH copies files onto the install prefix, and which files those are
@@ -314,38 +330,51 @@ asset_digest() {
 }
 
 # The .deb built for this machine, named out of the release rather than guessed
-# from the version. Upstream spells the same release "2.0.0rc0" in the tag and
-# "2.0.0.rc0-1.ubuntu24.04" in the filename, and no rule turns one into the
-# other without knowing where the release-candidate suffix begins.
+# from the version. From 2.3.0 there is one package per architecture,
+# "selkies-2.3.0-amd64.deb"; earlier releases named a distribution in it
+# ("selkies-2.2.1-ubuntu24.04-amd64.deb") and are not installable by this hdw4s
+# at all -- they are a Python package with the client on disk, and everything
+# here now assumes the single executable with the client compiled in. So only
+# the new spelling is looked for, and a pin to an older release finds nothing
+# and is refused below, with the reason.
+#
+# "|| :" around the whole pipeline, not decoration. A release that publishes
+# no package for this architecture is an ordinary answer to an ordinary
+# question, and the caller below is written to handle it -- but grep exits 1 on
+# no match, pipefail turns that into a failed pipeline, and a failed command
+# substitution under errexit ends the script through the ERR trap before the
+# caller is ever reached. A pin to 1.6.2 did exactly that once: "Script ...
+# failed unexpectedly" and a timer in permanent failure, with no explanation.
 asset_for_platform() {
-  local platform='' arch
+  local arch
   arch="$(dpkg --print-architecture)"
-  # shellcheck source=/dev/null disable=SC1091
-  . /etc/os-release
-  case "${ID:-}" in
-    ubuntu) platform="ubuntu${VERSION_ID:-}" ;;
-    debian) platform="${VERSION_CODENAME:-}" ;;
-  esac
-  [ -n "${platform}" ] || return 0
-  # Both separators. Upstream published "selkies_2.0.0.rc0-1.ubuntu24.04_amd64.deb"
-  # and later renamed the same bytes to "selkies-2.0.0rc0-ubuntu24.04-amd64.deb",
-  # so matching only one spelling makes a fresh install unable to find the
-  # package the moment upstream changes its mind again.
-  #
-  # "|| :" around the whole pipeline, not decoration. A release that publishes
-  # no package for this platform is an ordinary answer to an ordinary question,
-  # and the caller below is written to handle it -- but grep exits 1 on no
-  # match, pipefail turns that into a failed pipeline, and a failed command
-  # substitution under errexit ends the script through the ERR trap before the
-  # caller is ever reached. A pin to 1.6.2, which predates upstream's
-  # distribution packages, did exactly that: "Script ... failed unexpectedly"
-  # and a timer in permanent failure, with none of the explanation below shown.
   { tr -d ' \t\n' < "${release}" |
       sed 's/.*"assets":\[//' |
       grep -o '"name":"[^"]*"' |
       sed 's/^"name":"//; s/"$//' |
-      grep -E "^selkies[_-].*[._-]${platform}[._-]${arch}\.deb\$" |
+      grep -E "^selkies-[0-9][0-9A-Za-z.]*-${arch}\.deb\$" |
       head -n1; } || :
+}
+
+# The release's source tarball, which carries the web client (see
+# KNOWN_GOOD_SDIST). Named exactly, and only if the release lists it.
+sdist_asset() {
+  { tr -d ' \t\n' < "${release}" |
+      sed 's/.*"assets":\[//' |
+      grep -o '"name":"[^"]*"' |
+      sed 's/^"name":"//; s/"$//' |
+      grep -Fx "selkies-${wanted}.tar.gz"; } || :
+}
+
+# Where GitHub serves a named asset of the release document, or empty.
+asset_url() {
+  tr -d ' \t\n' < "${release}" |
+    sed 's/.*"assets":\[//' |
+    sed "s|.*\"name\":\"$1\"||" |
+    sed 's/"name":".*//' |
+    sed -n '/"browser_download_url"/{
+              s|.*"browser_download_url":"\([^"]*\)".*|\1|p;q
+            }'
 }
 
 # Fetch one release document. "latest" or a tag; empty output is the caller's
@@ -363,8 +392,10 @@ fetch_release() {
 # What it asserts is deliberately not "the program starts": an interrupted
 # unpack leaves "selkies --version" answering perfectly while dpkg has the
 # package marked half-installed, so the binary running proves nothing about the
-# installation. Package state, file integrity and the extension modules are
-# three independent signals and all three are checked.
+# installation. Package state, file integrity and the programs it shells out to
+# are independent signals and all are checked. Whether the binary is the
+# version asked for, and serves the client hdw4s gates, is the client check's
+# (install_client, hdw4s-selkies-client), which runs it.
 # A local change to apply on top of whatever release was just installed.
 #
 # Carrying a patch upstream has not taken yet means fighting this updater: the
@@ -496,7 +527,7 @@ strip_local_patch() {
 }
 
 smoke_test() {
-  local status version home rc=0
+  local status version
   status="$(dpkg-query -W -f='${db:Status-Status}' selkies 2>/dev/null || :)"
   if [ "${status}" != 'installed' ]; then
     echo "selkies is ${status:-not installed}, not installed and configured"
@@ -521,63 +552,95 @@ smoke_test() {
     echo "selkies --version failed: ${version}"
     return 1
   }
-  # The two extension modules carry the encoders, and both are linked against
-  # libraries that live outside the package. A missing libva-x11-2 does not
-  # stop the server starting: it logs one line about striped encoding being
-  # unavailable and serves a desktop that cannot encode. Importing them is how
-  # that becomes an error instead of a log line.
-  #
-  # HOME is redirected because importing the selkies package creates
-  # $HOME/Desktop as an upload directory at import time, and a check has no
-  # business writing into anybody's home. "selkies --version" exits before that
-  # happens; the import does not.
-  #
-  # Both streams are captured. The package logs three INFO lines to stderr on
-  # import -- including the one naming the upload directory, which is how the
-  # HOME redirect above is seen to work -- and they belong in the report a
-  # failure prints, not in the output of a run that succeeded.
-  local log
-  home="$(mktemp -d -t hdw4s-smoke.XXXXXXXX)"
-  log="$(HOME="${home}" "${PREFIX}/bin/python" - 2>&1 <<'SMOKE'
-import sys
-import pixelflux        # video encoders; links libva-x11, libva-drm, libdrm
-import pcmflux          # audio capture and playback; links libpulse
-import selkies
-import selkies.__main__   # the entry point hdw4s actually runs
-
-# DELIBERATELY NOT a list of upstream's internal modules. It used to be, and it
-# turned a good release into a failed install: 2.0.0rc1 renamed
-# signaling_server -> webrtc_signaling_server and webrtc_signaling ->
-# webrtc_signaling_client, so this block raised ModuleNotFoundError, the
-# verification declared the new installation broken, and the updater rolled
-# back to rc0 -- correctly, on an expectation that was wrong rather than a
-# package that was. Upstream owes us no stability in its private layout, and a
-# check that asserts one fails on every refactor and tells us nothing about
-# whether the product works.
-#
-# What this must prove is what the next few lines and the caller already cover:
-# the package imports, its native dependencies link, the entry point resolves,
-# and the programs shelled out to at runtime exist. Add a module here only if
-# hdw4s imports it by name itself -- which today it does not.
-
-# Shelled out to at runtime, so nothing above notices them missing. xdotool is
-# the fallback for every keysym XTEST cannot inject directly, and xset and
-# xrandr are read and driven by the input and resize paths.
-import shutil
-missing = [p for p in ("xdotool", "xset", "xrandr")
-           if shutil.which(p) is None]
-if missing:
-    sys.exit("missing programs: " + " ".join(missing))
-SMOKE
-)" || rc=1
-  rm -rf "${home}"
-  [ "${rc}" -eq 0 ] || {
-    echo 'the installed package does not load:'
-    printf '%s\n' "${log}" | sed 's/^/  /'
+  # Shelled out to at runtime, so nothing above notices them missing. xdotool
+  # is the fallback for every keysym XTEST cannot inject directly, xrandr is
+  # read and driven by the resize path, and xrdb carries the display density.
+  # Read out of the 2.3.0 source (every Command::new and run_tool), not
+  # remembered: xset, which the Python server used, is no longer among them.
+  local p missing=''
+  for p in xdotool xrandr xrdb; do
+    command -v "${p}" >/dev/null 2>&1 || missing="${missing} ${p}"
+  done
+  [ -z "${missing}" ] || {
+    echo "missing programs:${missing}"
     return 1
   }
   printf 'selkies %s, dpkg clean\n' "${version#selkies }"
   return 0
+}
+
+# --- THE WEB CLIENT ---------------------------------------------------------
+# From 2.3.0 the server embeds its web client and no package installs it, while
+# every session is served a GATED copy of the whole client from a web root
+# (hdw4s-webroot). The copy comes from the release's source tarball, and is
+# published under ${CACHE}/<version>/web only once hdw4s-selkies-client has
+# run the installed binary and found every file to be what it serves. A
+# session start asks for that tree and refuses to start without it.
+CLIENT="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-selkies-client"
+
+# Whether the installed version already has a verified client.
+have_client() {
+  "${CLIENT}" path "${CACHE}" "${wanted}" >/dev/null 2>&1
+}
+
+# Fetch the release's source tarball, check its digest, and publish the client
+# in it if it is the one the installed binary serves. Returns non-zero, having
+# said why, when any of that fails; nothing already published is touched
+# until a new tree has passed.
+install_client() {
+  local sdist url want out
+  sdist="$(sdist_asset)"
+  if [ -z "${sdist}" ]; then
+    echo "hdw4s: upstream's v${wanted} publishes no source tarball" \
+         "(selkies-${wanted}.tar.gz), so there is no web client to gate." >&2
+    echo '  Sessions would start ungated, and they will not start at all instead.' >&2
+    return 1
+  fi
+  url="$(asset_url "${sdist}")"
+  [ -n "${url}" ] || {
+    echo "hdw4s: upstream lists ${sdist} with no download URL." >&2
+    return 1
+  }
+  echo -n "  Fetching the web client (${sdist})..."
+  curl -fsSL --proto '=https' --proto-redir '=https' --max-time 900 --retry 3 \
+       -o "${workdir}/${sdist}" "${url}" || { echo ' failed.'; return 1; }
+  if [ "${sdist}" = "${KNOWN_GOOD_SDIST}" ] && [ "${wanted}" = "${KNOWN_GOOD}" ]; then
+    want="${KNOWN_GOOD_SHA256_SDIST}"
+  else
+    want="$(asset_digest "${sdist}")"
+    [ -n "${want}" ] || {
+      echo ' failed.'
+      echo "hdw4s: ${sdist} is not the tarball this hdw4s records a hash for, and" >&2
+      echo '  GitHub publishes no digest for it, so it cannot be checked.' >&2
+      return 1
+    }
+  fi
+  verify_sha256 "${workdir}/${sdist}" "${want}" 'source tarball' || return 1
+  echo ' done.'
+  echo -n '  Checking it is the client the installed server serves...'
+  if out="$("${CLIENT}" install "${workdir}/${sdist}" "${PREFIX}/bin/selkies" \
+              "${CACHE}/${wanted}" "${wanted}" 2>&1)"; then
+    echo " yes (${out})."
+    rm -f "${workdir}/${sdist}"
+    return 0
+  fi
+  echo ' no.'
+  printf '%s\n' "${out}" | sed 's/^/  /' >&2
+  return 1
+}
+
+# The pool's slots are built once, by hdw4s-ephemeral-slots, from whatever
+# client was current then -- so a Selkies upgrade left every slot serving the
+# previous release's client to the new server. Idempotent and safe on a running
+# system (debian/postinst runs it on every upgrade of hdw4s for the same
+# reason); a named desktop rebuilds its own tree at every start.
+refresh_slots() {
+  local minter="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-ephemeral-slots"
+  [ -x "${minter}" ] || return 0
+  "${minter}" >/dev/null || {
+    echo "hdw4s: could not rebuild the ephemeral slots' web clients; run" >&2
+    echo "  \"${minter}\" by hand." >&2
+  }
 }
 
 # --- REFUSING TO START ON A MESS --------------------------------------------
@@ -723,7 +786,8 @@ prune_cache() {
     # Guessing which file it meant would be how the wrong one is kept.
     [ -n "${keep}" ] || continue
     find "${dir}" -maxdepth 1 -type f \
-      ! -name "${keep}" ! -name asset ! -name sha256 -delete 2>/dev/null || :
+      ! -name "${keep}" ! -name asset ! -name sha256 ! -name web.verified \
+      -delete 2>/dev/null || :
   done
 }
 
@@ -997,6 +1061,17 @@ if [ "${current}" = "${wanted}" ]; then
     # whole contribution.
     if out="$(smoke_test)"; then
       echo " yes (${out})."
+      have_client && exit 0
+      # Installed and working, with no verified client: a machine upgraded to
+      # this hdw4s with the release already in place, or a cache somebody
+      # cleared. The package is fine, so nothing is reinstalled or rolled back.
+      echo "Selkies v${wanted} has no verified web client yet; fetching it."
+      install_client || {
+        echo 'CRITICAL: no web client for the installed Selkies; sessions will' >&2
+        echo '  refuse to start until one is verified.' >&2
+        die
+      }
+      refresh_slots
       exit 0
     fi
     echo ' no.'
@@ -1024,10 +1099,10 @@ asset="$(asset_for_platform)"
     # start existing; the timer would otherwise report the same failure every
     # night for ever.
     echo "  SELKIES_VERSION=${SELKIES_VERSION} in /etc/hdw4s/hdw4s.conf asks for" >&2
-    echo '  a release this cannot install. Releases before v2.0.0rc0 shipped a' >&2
-    echo '  Python wheel rather than a distribution package, and this hdw4s' >&2
-    echo '  installs only the package. Remove the pin to follow upstream, or' >&2
-    echo '  pin a release that publishes a .deb for this system.' >&2
+    echo '  a release this cannot install. This hdw4s runs Selkies 2.3.0 and' >&2
+    echo '  later -- one executable, its web client compiled in -- and earlier' >&2
+    echo '  releases are a Python package it no longer knows how to run. Remove' >&2
+    echo '  the pin to follow upstream, or pin a release from 2.3.0 on.' >&2
   fi
   echo '  Nothing has been changed.' >&2
   die
@@ -1050,13 +1125,7 @@ if [ -n "${current}" ]; then
 fi
 
 echo -n '  Downloading...'
-url="$(tr -d ' \t\n' < "${release}" |
-       sed 's/.*"assets":\[//' |
-       sed "s|.*\"name\":\"${asset}\"||" |
-       sed 's/"name":".*//' |
-       sed -n '/"browser_download_url"/{
-                 s|.*"browser_download_url":"\([^"]*\)".*|\1|p;q
-               }')"
+url="$(asset_url "${asset}")"
 [ -n "${url}" ] || {
   echo ' failed.'
   echo "Upstream lists ${asset} with no download URL; aborting." >&2
@@ -1137,10 +1206,17 @@ else
   die
 fi
 
+if ! install_client; then
+  echo 'CRITICAL: the new release has no web client this can serve gated.' >&2
+  rollback "${previous}" || die
+  die
+fi
+
 # Only now, with a package that installs and loads, are the bytes worth
 # keeping: caching a .deb that has never worked would give the next failure a
 # rollback target that is itself broken.
 cache_deb "${wanted}" "${workdir}/${asset}" "${sum}" "${current}"
+refresh_slots
 
 # --- RESTART WHAT IS SAFE TO RESTART ----------------------------------------
 # No --all. Instances stay loaded but inactive because the proxy unit requires

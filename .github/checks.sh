@@ -156,7 +156,7 @@ section() { section_now="$1"; sections_seen=$((sections_seen + 1)); echo "== $1 
 # line here may BEGIN with the linter's name, because it then gets parsed as a
 # directive and fails the file with SC1073 -- the self-match trap this file
 # already warns about for process searches, in a new place.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 on_exit() {
   local status=$?
   # An `if`, not `&&`: under "set -e" a failing `&&` list exits the trap, and

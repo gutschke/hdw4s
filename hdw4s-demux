@@ -207,7 +207,7 @@ UPSTREAM_TIMEOUT = _seconds("HDW4S_DEMUX_UPSTREAM_TIMEOUT", 30)
 # long, or when one write cannot complete in STREAM_WRITE_TIMEOUT. Not a
 # request timeout: a hidden tab stops its video and its stream goes quiet ON
 # PURPOSE, and Selkies' own pings -- websockets: heartbeat=30, WebRTC
-# signalling: keepalive_timeout=30, both read in the installed 2.0.0 -- keep a
+# signalling: keepalive_timeout=30, both read in 2.0.0 and again in 2.2.1 -- keep a
 # byte crossing each way about every 30 s while the browser lives.
 #
 # NOT WHAT ENDS A VANISHED BROWSER'S STREAM, and saying so matters: the

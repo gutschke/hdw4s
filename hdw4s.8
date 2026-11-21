@@ -739,8 +739,6 @@ The third question is asked of every session that is running now: is it serving 
 .P
 That state is not caused by a broken session\. It is caused by a session that was already running when something below it changed: a slot started before the publisher unit first ran, and never restarted, goes on running without it and is reported \fBactive\fR by everything that looks\. A restart fixes one; the check is what notices the next one\.
 .P
-The same pass reports any running session that started without the WebRTC it is configured to offer\. With \fBHDW4S_WEBRTC=yes\fR, the default, a session starts through an adapter that keeps the streaming server's WebRTC signalling off TCP\. When an update moves the code that adapter changes, it does not refuse to start the desktop, and it does not let WebRTC run unadapted: the desktop starts on the WebSocket alone with the transport switch locked off, exactly as with \fBHDW4S_WEBRTC=no\fR, and says why in the session's journal and here\. Update hdw4s, or set \fBHDW4S_WEBRTC=no\fR for the session, to clear it\.
-.P
 It is run every fifteen minutes by \fBhdw4s\-check\.timer\fR, which marks \fBhdw4s\-check\.service\fR failed when it finds anything, so \fBsystemctl \-\-failed\fR names it\. Run as root: the record it compares against is readable by root only, and asked by anyone else the command reports that it could not tell rather than that nothing was wrong\.
 .P
 The X server's log is kept in the session's runtime directory rather than the home directory, so it disappears with the session instead of accumulating\.

@@ -20,7 +20,7 @@
 # stays byte for byte.
 #
 # WHY SELKIES' OWN FALLBACK IS NOT ENOUGH. If the directory is missing or unreadable,
-# stream_server.py logs one warning and serves the packaged client. The session then
+# Selkies logs one warning and serves the client compiled into it. The session then
 # starts, notifies ready, the relay comes up, and every state check in this product
 # reports health -- while the gate is simply absent and the next arrival silently takes
 # somebody's desktop, which is the whole thing it exists to prevent. A feature that fails
@@ -59,14 +59,22 @@ EOF
   exit 2
 }
 
-# The packaged client, asked of the interpreter that will serve it rather than guessed
-# from a path: a venv, a distribution package and a wheel put it in different places, and
-# the one that matters is the one the running server imports.
+# The client to gate: the one hdw4s-update verified against the installed
+# Selkies, for exactly the version dpkg says is installed. From 2.3.0 the
+# server embeds its client and nothing installs it on disk, so this is the
+# only copy there is; hdw4s-selkies-client says where it comes from and how it
+# is proven to be the client the server embeds. No verified tree for this
+# version is a refusal, never a fallback: the server's own fallback is the
+# ungated client.
 packaged_web() {
-  "${HDW4S_SELKIES_PY:-/opt/selkies/bin/python3}" - <<'PY' 2>/dev/null
-import os, selkies
-print(os.path.join(os.path.dirname(selkies.__file__), "selkies_web"))
-PY
+  local v
+  # shellcheck disable=SC2016  # dpkg-query's own format, not the shell's
+  v="$("${HDW4S_DPKG_QUERY:-dpkg-query}" -W -f='${Version}' selkies 2>/dev/null)" ||
+    die 'Selkies is not installed'
+  case "${v}" in *-[0-9]*) v="${v%-*}" ;; esac
+  v="${v//\~/}"
+  "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-selkies-client" path \
+    "${HDW4S_SELKIES_CACHE:-/var/lib/hdw4s/selkies}" "${v}"
 }
 
 cmd_build() {
@@ -80,8 +88,8 @@ cmd_build() {
   local directory='no'
   if [ "${1:-}" = '--directory' ]; then directory='yes'; shift; fi
   local inst="$1" root="$2" name="${3:-Desktop}" src
-  src="$(packaged_web)" || die 'could not locate the packaged web client'
-  [ -d "${src}" ] || die "packaged web client not found at '${src}'"
+  src="$(packaged_web)" || die 'no verified web client for the installed Selkies'
+  [ -d "${src}" ] || die "verified web client not found at '${src}'"
   [ -r "${src}/index.html" ] || die "no index.html in '${src}'"
 
   # Built beside the live tree and swapped into place, never over it. A re-mint on a
@@ -416,7 +424,7 @@ other: run this from the session unit, which is the only caller that can name
 its own invocation. Refusing rather than reading a journal that mixes starts."
   # Overridable so the suite can exercise this logic, because a check whose logic
   # no test can reach is a check nobody has seen go red. Same reason
-  # HDW4S_SELKIES_PY and HDW4S_INCARNATION_DIR are overridable.
+  # HDW4S_SELKIES_CACHE and HDW4S_INCARNATION_DIR are overridable.
   local jctl="${HDW4S_JOURNALCTL:-journalctl}"
   local budget="${HDW4S_ANNOUNCED_GATE_WAIT:-60}"
 
@@ -439,7 +447,14 @@ journal of invocation ${inv} (probe ${nonce})" >&2
   # buffered here. The checker must not read an unbounded stream from the thing it
   # distrusts into a shell variable.
   local held='startup hold outcome: '
-  local pat="${nonce}|Using custom web_root directory: |web_root directory .* not found or missing index|${held}"
+  # Selkies 2.3 says which client it serves in one line at start --
+  # "Serving the web client from web_root <dir>", "... from this executable,
+  # which embeds N files", "... from SELKIES_WEB_BUNDLE <dir>" -- and warns
+  # "web_root directory <dir> not found or missing index.html" before falling
+  # back (crates/selkies/src/http/static_files.rs, resolve and choose). Every
+  # answer but our own web root is a refusal.
+  local served='Serving the web client from '
+  local pat="${nonce}|${served}|No web client: |web_root directory .* not found or missing index|${held}"
   local ticks=$(( budget * 4 )) i hits probe='' accepted refused outcome
   for (( i = 0; i < ticks; i++ )); do
     # --namespace='*': an ephemeral desktop logs into a journal namespace of its
@@ -450,7 +465,10 @@ journal of invocation ${inv} (probe ${nonce})" >&2
               --grep="${pat}" --no-pager --output=cat 2>/dev/null || :)"
     case "${hits}" in *"${nonce}"*) probe='seen' ;; esac
     refused="$(printf '%s\n' "${hits}" |
-               grep -F 'not found or missing index' | head -n1 || :)"
+               grep -E 'not found or missing index|No web client: ' | head -n1 || :)"
+    [ -n "${refused}" ] ||
+      refused="$(printf '%s\n' "${hits}" | grep -F "${served}" |
+                 grep -vF "${served}web_root " | head -n1 || :)"
     if [ -n "${refused}" ]; then
       die "the streaming server REFUSED the web root for ${inst} and is serving the
 stock, ungated client. It said: ${refused}
@@ -460,9 +478,9 @@ is stopped rather than allowed up looking healthy. Check that
 '${expect}/index.html' exists and that the session's own uid can traverse to it."
     fi
     accepted="$(printf '%s\n' "${hits}" |
-                sed -n 's/.*Using custom web_root directory: //p' | head -n1 || :)"
+                sed -n "s/.*${served}web_root //p" | head -n1 || :)"
     if [ -n "${accepted}" ]; then
-      # THE PATH, NOT JUST THE WORDS. "Using custom web_root directory:" proves it
+      # THE PATH, NOT JUST THE WORDS. "Serving the web client from web_root" proves it
       # accepted SOME directory; a misconfigured instance -- one pointed at another
       # session's tree, say -- would pass a check that only matched the sentence.
       [ "${accepted}" = "${expect}" ] ||
@@ -494,7 +512,7 @@ the read works and the sentence genuinely is not there -- which is NOT the same
 as acceptance and is not treated as it. Either the server never reached the point
 where it decides (look for an earlier failure in this start) or its announcement
 has changed wording, in which case this check must be re-derived from
-selkies/stream_server.py rather than relaxed."
+crates/selkies/src/http/static_files.rs rather than relaxed."
 }
 
 [ "$#" -ge 1 ] || usage

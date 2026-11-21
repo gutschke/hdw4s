@@ -15,7 +15,9 @@
 #   SC2317  the stubs standing in for systemctl and ss are called only from the
 #           code sourced out of hdw4s, which the linter cannot see, so it reads
 #           every branch of them as dead.
-# shellcheck disable=SC2034,SC2154,SC2030,SC2031,SC2015,SC1091,SC2317
+#           Version 0.11 of the linter reports that as SC2329; both
+#           numbers are named so either version reads this file the same way.
+# shellcheck disable=SC2034,SC2154,SC2030,SC2031,SC2015,SC1091,SC2317,SC2329
 export LC_ALL='C'
 set -o nounset -o pipefail
 
@@ -190,146 +192,6 @@ echo '== the stream listens on a path, never a port =='
       ok "the stream helper refuses the name '${name}'"
     fi
   done
-)
-
-echo '== the WebRTC signalling adapter refuses code it does not recognise =='
-( set +e
-  # The adapter reroutes one aiohttp.ClientSession; any other one in the module
-  # would bypass it unseen. Its module check, run against the shape 2.0.0rc1 has
-  # and against doctored copies (the red arms).
-  out="$(python3 - "${ROOT}/hdw4s-selkies-webrtc" <<'PY'
-import importlib.machinery, importlib.util, sys
-l = importlib.machinery.SourceFileLoader("a", sys.argv[1])
-m = importlib.util.module_from_spec(importlib.util.spec_from_loader("a", l)); l.exec_module(m)
-good = ("import aiohttp\nfrom aiohttp import ClientWebSocketResponse, WSMsgType\n"
-        "x: Optional[aiohttp.ClientSession] = None\ns = aiohttp.ClientSession()\n")
-print("good", m.module_source_problem(good) is None)
-print("second", m.module_source_problem(good + "t = aiohttp.ClientSession()\n") is not None)
-print("fromimport", m.module_source_problem(good.replace("WSMsgType\n", "WSMsgType, TCPConnector\n")) is not None)
-print("alias", m.module_source_problem(good + "import aiohttp as h\n") is not None)
-PY
-)"
-  has 'the code 2.0.0rc1 has is accepted'           "${out}" 'good True'
-  has 'RED: a second ClientSession is refused'      "${out}" 'second True'
-  has 'RED: another name imported from aiohttp is refused' "${out}" 'fromimport True'
-  has 'RED: aiohttp under another name is refused'  "${out}" 'alias True'
-)
-
-echo '== an adapter that does not recognise Selkies degrades to websockets alone =='
-( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
-  # Every desktop that offers WebRTC starts through the adapter. It used to
-  # REFUSE TO START when Selkies moved the code it adapts, which, with WebRTC
-  # offered by default, takes every desktop down at the next version raise. It now starts the
-  # desktop with WebRTC unreachable instead. What has to hold on that path is
-  # that NOTHING can reach WebRTC -- the TCP signalling connection the adapter
-  # exists to prevent is made only by WebRTC -- and that the TURN pin is still
-  # on the command line anyway.
-  #
-  # A stand-in Selkies, because the real one cannot be imported here: a package
-  # whose signalling client is shaped like a FUTURE release (a second
-  # ClientSession), and whose entry point records the argv and environment it
-  # was handed instead of starting a server. The adapter, its checks and its
-  # rewrite are the real ones.
-  mkdir -p "${SB}/py/selkies" "${SB}/py/aiohttp" "${SB}/run"
-  : > "${SB}/py/selkies/__init__.py"
-  cat > "${SB}/py/selkies/webrtc_signaling_client.py" <<'PY'
-import aiohttp
-from aiohttp import ClientWebSocketResponse, WSMsgType
-class WebRTCSignalingClient:
-    session: "aiohttp.ClientSession" = None
-    async def connect_and_listen(self):
-        self.session = aiohttp.ClientSession()
-        self.other = aiohttp.ClientSession()
-        await self.session.ws_connect(self.url)
-PY
-  cat > "${SB}/py/selkies/webrtc_mode.py" <<'PY'
-class WebRTCService:
-    def create_signaling_client(self):
-        return f"ws://localhost:{self.args.port}/api/ws"
-PY
-  cat > "${SB}/py/selkies/__main__.py" <<'PY'
-import json, os, sys
-def main():
-    with open(os.environ["STUB_OUT"], "w") as fh:
-        json.dump({"argv": sys.argv[1:],
-                   "env": sorted(k for k in os.environ if k.startswith("SELKIES_"))}, fh)
-    return 0
-PY
-  # An aiohttp stand-in too, so the group does not depend on one being
-  # installed. Only the names the adapter and the stand-in module touch.
-  printf '%s\n' 'class ClientSession: pass' 'class ClientWebSocketResponse: pass' \
-    'class WSMsgType: pass' 'class UnixConnector:' \
-    '    def __init__(self, path): self.path = path' > "${SB}/py/aiohttp/__init__.py"
-
-  # The arguments hdw4s-run-session hands the adapter for HDW4S_WEBRTC=yes, read
-  # out of the script rather than retyped, so a change to that arm reaches this
-  # test. Only the case arm's array; the rest of the command line does not bear
-  # on what this asserts.
-  args="$(sed -n '/^  yes)$/,/^    ;;$/p' "${ROOT}/hdw4s-run-session" |
-          command grep -o -- "--[a-z-]*='[^']*'" | tr -d "'")"
-  has 'the run-session yes arm was found'        "${args}" '--enable-dual-mode=true|locked'
-  has 'and carries the ice-lite pin'             "${args}" '--webrtc-ice-lite=true|locked'
-  # Then a bare flag, an underscore spelling and an explicit start mode, which
-  # nothing passes today: the rewrite has to remove what the parser would read
-  # and leave everything else, and a bare bool does NOT consume the next token.
-  # shellcheck disable=SC2086
-  set -- ${args} --turn-host=turn.invalid --unix-socket="${SB}/run/s.sock" \
-         --enable-dual-mode '--webrtc-ice-lite=true|locked' \
-         '--enable_dual_mode=true|locked' --mode webrtc
-  run() {
-    STUB_OUT="${SB}/out.json" XDG_RUNTIME_DIR="${SB}/run" PYTHONPATH="${SB}/py" \
-    SELKIES_ENABLE_DUAL_MODE='true' SELKIES_MODE='webrtc' \
-      python3 "${ROOT}/hdw4s-selkies-webrtc" "$@" 2>&1
-  }
-  rm -f "${SB}/out.json"
-  out="$(run "$@")"; rc=$?
-  is  'the desktop STARTS'                       "${rc}" '0'
-  has 'and the journal is told, loudly'          "${out}" 'WEBRTC IS OFF FOR THIS SESSION'
-  has 'with the reason'                          "${out}" 'ClientSession 3 time(s)'
-  got="$(python3 - "${SB}/out.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-a = d["argv"]
-def all_of(name):
-    return [x for x in a if x.startswith("--")
-            and x[2:].split("=", 1)[0].replace("-", "_") == name]
-print("dual", all_of("enable_dual_mode"))
-print("mode", all_of("mode"))
-print("last", a[-2:])
-print("pin", "--turn-host=turn.invalid" in a, a.count("--webrtc-ice-lite=true|locked"))
-print("stray", "webrtc" in a)
-print("env", d["env"])
-PY
-)"
-  has 'dual mode is locked OFF, once'            "${got}" "dual ['--enable-dual-mode=false|locked']"
-  has 'the start mode is websockets, once'       "${got}" "mode ['--mode=websockets']"
-  has 'and both come last, where the parser takes them' \
-      "${got}" "last ['--enable-dual-mode=false|locked', '--mode=websockets']"
-  has 'the TURN pin and both ice-lite pins survive' "${got}" 'pin True 2'
-  has 'no stray value is left to read as a flag' "${got}" 'stray False'
-  has 'the environment cannot ask for WebRTC'    "${got}" 'env []'
-  is  'and hdw4s check is told' \
-      "$(cat "${SB}/run/webrtc-degraded" 2>/dev/null)" \
-      "Selkies' signalling client module is not the code this adapts: it names ClientSession 3 time(s), not 2"
-
-  # The positive control: the shape the adapter knows applies, keeps dual mode,
-  # and clears a report left by an earlier start of the server in this session.
-  # Without it, a rewrite that fired on EVERY start would pass everything above.
-  sed -i '/self.other/d' "${SB}/py/selkies/webrtc_signaling_client.py"
-  out="$(run "$@")"; rc=$?
-  is  'a recognised Selkies starts too'          "${rc}" '0'
-  has 'and is adapted'                           "${out}" 'WebRTC signalling goes through'
-  hasnt 'and nothing says WebRTC is off'         "${out}" 'WEBRTC IS OFF'
-  has 'dual mode is left as configured'          "$(cat "${SB}/out.json")" '--enable-dual-mode=true|locked'
-  [ ! -e "${SB}/run/webrtc-degraded" ] && ok 'and the stale report is gone' \
-    || bad 'and the stale report is gone' 'still there'
-
-  # A failure that is not one of the named refusals -- here the module is gone
-  # -- degrades the same way rather than taking the desktop down.
-  rm -f "${SB}/py/selkies/webrtc_signaling_client.py"
-  out="$(run "$@")"; rc=$?
-  is  'an adapter that cannot even import still starts the desktop' "${rc}" '0'
-  has 'on websockets alone' "$(cat "${SB}/out.json")" '--enable-dual-mode=false|locked'
 )
 
 echo '== a session counts as protected only when both halves are there =='
@@ -4890,6 +4752,50 @@ EOF
   is 'the asset it belongs to is named' \
      "$([ -n "${deb_asset}" ] && echo yes || echo no)" 'yes'
   is 'and it is a .deb'                 "${deb_asset##*.}" 'deb'
+  # The source tarball is where the web client every session gates comes from,
+  # so it is pinned the same way, and to the same release.
+  src_sum="$(sed -n "s/^KNOWN_GOOD_SHA256_SDIST='\([0-9a-f]*\)'.*/\1/p" \
+             "${ROOT}/hdw4s-update")"
+  src_asset="$(sed -n "s/^KNOWN_GOOD_SDIST='\([^']*\)'.*/\1/p" \
+               "${ROOT}/hdw4s-update")"
+  known="$(sed -n "s/^KNOWN_GOOD='\([^']*\)'.*/\1/p" "${ROOT}/hdw4s-update")"
+  is 'the source tarball hash is recorded, 64 hex digits' "${#src_sum}" '64'
+  is 'and names the KNOWN_GOOD release' "${src_asset}" "selkies-${known}.tar.gz"
+  has 'and so does the package' "${deb_asset}" "selkies-${known}-"
+)
+
+echo '== the updater picks the 2.3 package and the source tarball by name =='
+( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
+  eval "$(sed -n '/^asset_for_platform() {/,/^}/p;/^sdist_asset() {/,/^}/p;/^asset_url() {/,/^}/p' \
+          "${ROOT}/hdw4s-update")"
+  # shellcheck disable=SC2317,SC2329
+  dpkg() { echo amd64; }
+  # The asset list of the real 2.3.0 release, cut down to what could be
+  # confused: other architectures, other formats, wheels, the reference
+  # tarball, and an old-style name that must no longer be picked.
+  cat > "${SB}/rel.json" <<'JSON'
+{"tag_name":"2.3.0","assets":[
+ {"name":"selkies-2.3.0-aarch64-linux-gnu.tar.gz","browser_download_url":"https://x/a"},
+ {"name":"selkies-2.3.0-ubuntu24.04-amd64.deb","browser_download_url":"https://x/old"},
+ {"name":"selkies-2.3.0-amd64.deb","browser_download_url":"https://x/deb"},
+ {"name":"selkies-2.3.0-arm64.deb","browser_download_url":"https://x/arm"},
+ {"name":"selkies-2.3.0-py3-none-manylinux_2_17_x86_64.whl","browser_download_url":"https://x/whl"},
+ {"name":"selkies-2.3.0-reference.tar.gz","browser_download_url":"https://x/ref"},
+ {"name":"selkies-2.3.0.tar.gz","browser_download_url":"https://x/sdist"},
+ {"name":"SHA256SUMS","browser_download_url":"https://x/sums"}]}
+JSON
+  release="${SB}/rel.json"; wanted='2.3.0'
+  is 'the amd64 package, not the old spelling or another arch' "$(asset_for_platform)" 'selkies-2.3.0-amd64.deb'
+  is 'the source tarball, not the reference one'  "$(sdist_asset)" 'selkies-2.3.0.tar.gz'
+  is 'and its URL is the one listed beside it'    "$(asset_url selkies-2.3.0.tar.gz)" 'https://x/sdist'
+  # RED: a release with no source tarball has no client to gate.
+  sed -i '/"selkies-2.3.0.tar.gz"/d' "${SB}/rel.json"
+  is 'RED: a release without one names none'      "$(sdist_asset)" ''
+  # RED: a 2.2-style release offers nothing this can install.
+  printf '%s\n' '{"tag_name":"v2.2.1","assets":[' \
+    '{"name":"selkies-2.2.1-ubuntu24.04-amd64.deb","browser_download_url":"https://x/old"}]}' \
+    > "${SB}/rel.json"
+  is 'RED: a 2.2-style package is not picked'      "$(asset_for_platform)" ''
 )
 
 echo '== the four spellings of one release =='
@@ -4933,9 +4839,9 @@ echo '== a long installed-package list does not invert the answer =='
   # point is to fix the input, not to describe whatever is installed here.
   # They are called only from the function eval'd above, which shellcheck
   # cannot see, so it reads every one of them as dead code.
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   installed_names() { printf 'aardvark\n'; seq 1 20000 | sed 's/^/pkg/'; }
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   dpkg-deb() { printf 'aardvark, pkg19999, libnothing-at-all\n'; }
 
   out="$(unmet_depends "${SB}/unused.deb" | tr '\n' ' ')"
@@ -4946,7 +4852,7 @@ echo '== a long installed-package list does not invert the answer =='
   has 'and something genuinely absent is still reported' "${out}" 'libnothing-at-all'
 
   # Alternatives and version constraints, which share the same loop.
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   dpkg-deb() { printf 'libglib2.0-0 | aardvark, pkg1 (>= 1.2), libgone:any\n'; }
   out="$(unmet_depends "${SB}/unused.deb" | tr '\n' ' ')"
   is 'an alternative satisfied by the second name is not missing' \
@@ -5334,7 +5240,7 @@ echo '== a slot records what kind of session it is =='
   printf 'HDW4S_ISOLATION=none\n' > "${CONF}"
   # Stubbed: the real answer needs a loaded unit. Reached through the function
   # under test, not called directly.
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   systemctl() { echo 'HDW4S_ISOLATION=profile HDW4S_PROFILE_DIR=/run/hdw4s'; }
   r="$(setting_with_source _hdw4s_0 HDW4S_ISOLATION none)"
   is 'an ephemeral slot is always profile-isolated' "${r%%$'	'*}" 'profile'
@@ -5956,6 +5862,17 @@ EOF221
   has 'each path stays in a comment the web-root check reads' "${out}" 'deferred behind the boot gate: selkies-core.js -->'
   has 'the defer flag stays in the page' "${out}" 'window.__SELKIES_DEFER_INITIALIZATION=!0</script>'
   has 'and boot sets it again before loading anything' "${out}" 'if (DEFER) window.__SELKIES_DEFER_INITIALIZATION = true;'
+
+  # And the page the KNOWN_GOOD release serves now: Selkies 2.3.0's index.html,
+  # verbatim from selkies-2.3.0.tar.gz dist/web (sha256 8b0b36ab...0080da), which
+  # hdw4s-selkies-client measured identical to what the 2.3.0 binary serves.
+  cat > "${d}/230.html" <<'EOF230'
+<!doctype html><html lang="en"><head><meta charset="utf-8"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username="",e.password="",location.replace(e.href))}()</script><title>Selkies</title><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="icon-512.png"><link rel="manifest" href="manifest.json" crossorigin="use-credentials"><link rel="icon" type="image/png" href="icon.png"><script type="module" crossorigin src="./assets/main-DQQxVplc.js"></script><link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-Dl_DZoUm.js"><link rel="modulepreload" crossorigin href="./assets/base-ui-CuXlYGW2.js"><link rel="modulepreload" crossorigin href="./assets/vendor-bRiL22qC.js"><link rel="modulepreload" crossorigin href="./assets/src-Hvxy945c.js"><link rel="stylesheet" crossorigin href="./assets/src-e5BndWGk.css"><link rel="stylesheet" crossorigin href="./assets/main-BLVQmQ3v.css"></head><body><div id="app"></div><div id="root"></div><div id="touch-gamepad-host"></div><script>window.__SELKIES_DEFER_INITIALIZATION=!0</script><script type="module" src="selkies-core.js"></script></body></html>
+EOF230
+  gen "${d}/230.html"; rc=$?
+  is  "Selkies 2.3.0's own page builds" "${rc}" '0'
+  has 'and both of its modules are deferred, in page order' "$(cat "${d}/out.html")" \
+      'var SRCS = ["./assets/main-DQQxVplc.js", "selkies-core.js"], DEFER = true;'
 
   # The fail-closed arms: a page the gate has not read is refused, loudly.
   arm() {   # arm <name> <text appended before </body>> <expected refusal>
@@ -7151,10 +7068,15 @@ echo '== the installed app is never named upstream, on either kind of desktop ==
     printf '<html><head><title>Selkies</title><link rel="manifest" href="%s" crossorigin="use-credentials"></head><body><script type="module" src="./x.js"></script></body></html>' \
       "$1" > "${d}/pkg/index.html"
   }
-  printf '#!/bin/bash\ncat >/dev/null\necho %s\n' "${d}/pkg" > "${d}/py"
-  chmod +x "${d}/py"
+  # The verified client as hdw4s-update publishes it, for a stand-in version
+  # that a stand-in dpkg says is installed. "pkg" stays the name the rest of
+  # the group writes through.
+  mkdir -p "${d}/cache/9.9.9"; mv "${d}/pkg" "${d}/cache/9.9.9/web"
+  ln -s cache/9.9.9/web "${d}/pkg"
+  printf '9.9.9\n' > "${d}/cache/9.9.9/web.verified"
+  printf '#!/bin/sh\necho 9.9.9-1\n' > "${d}/dpkgq"; chmod +x "${d}/dpkgq"
   run() {
-    HDW4S_SELKIES_PY="${d}/py" HDW4S_LIBDIR="${ROOT}" HDW4S_WEBROOT_DIR="${d}/web" \
+    HDW4S_SELKIES_CACHE="${d}/cache" HDW4S_DPKG_QUERY="${d}/dpkgq" HDW4S_LIBDIR="${ROOT}" HDW4S_WEBROOT_DIR="${d}/web" \
     HDW4S_INCARNATION_DIR="${d}/run" "${ROOT}/hdw4s-webroot" "$@" >/dev/null 2>"${d}/err"
   }
   field() { python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print("%s|%s" % (m.get("name"), m.get("short_name")) if sys.argv[2]=="name" else json.dumps(m.get("icons")))' "$1" "$2" 2>/dev/null; }
@@ -7270,8 +7192,13 @@ echo '== a rebuild of a running slot keeps its published identity =='
   printf '%s' '<html><body><script type="module" src="./x.js"></script></body></html>' \
     > "${d}/pkg/index.html"
   : > "${d}/pkg/x.js"
-  printf '#!/bin/bash\ncat >/dev/null\necho %s\n' "${d}/pkg" > "${d}/py"
-  chmod +x "${d}/py"
+  # The verified client as hdw4s-update publishes it, for a stand-in version
+  # that a stand-in dpkg says is installed. "pkg" stays the name the rest of
+  # the group writes through.
+  mkdir -p "${d}/cache/9.9.9"; mv "${d}/pkg" "${d}/cache/9.9.9/web"
+  ln -s cache/9.9.9/web "${d}/pkg"
+  printf '9.9.9\n' > "${d}/cache/9.9.9/web.verified"
+  printf '#!/bin/sh\necho 9.9.9-1\n' > "${d}/dpkgq"; chmod +x "${d}/dpkgq"
   # The run record is what says "this session is RUNNING". It lives on a tmpfs
   # in production and dies with the session; the published token does not. This
   # suite used to express "running" by leaving a token in the web root, which
@@ -7279,7 +7206,7 @@ echo '== a rebuild of a running slot keeps its published identity =='
   # record explicitly, and the reboot case gets a test of its own.
   mkdir -p "${d}/run"
   build() {
-    HDW4S_SELKIES_PY="${d}/py" HDW4S_LIBDIR="${ROOT}" \
+    HDW4S_SELKIES_CACHE="${d}/cache" HDW4S_DPKG_QUERY="${d}/dpkgq" HDW4S_LIBDIR="${ROOT}" \
     HDW4S_INCARNATION_DIR="${d}/run" \
       "${ROOT}/hdw4s-webroot" build probe "${d}/slot" probe >/dev/null 2>"${d}/err"
   }
@@ -7447,7 +7374,7 @@ echo '== a credential is refused where it can exclude nobody =='
   # /var/lib/systemd/credential.secret, which this suite has neither of. What is
   # under test is which calls reach that point, so standing it in is the point
   # rather than a compromise.
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   require_slot() { :; }
   # STILL PRINTS, and that is the point of the assertion below rather than an
   # oversight. The real make_credential has no return channel any more -- it
@@ -7456,7 +7383,7 @@ echo '== a credential is refused where it can exclude nobody =='
   # rather than on the code. This one emits a secret the caller must NOT pass
   # on, so the assertion is about cmd_auth's handling rather than about the
   # stub's silence.
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   make_credential() { echo 'stub-secret'; }
   printf '%s\n' '0 _hdw4s_0 ephemeral' '1 alice' '2 bob' > "${SLOTS}"
 
@@ -7595,7 +7522,7 @@ echo '== a running session that publishes no identity is a failure, not a quiet 
   STUB_PORT='7280'
   STUB_FAILED=''
   STUB_SLOTS='active'
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   ss() {
     case "$*" in
       *'sport = :'*) [ -n "${STUB_PORT}" ] && echo 'LISTEN 0 4096 *:7280 *:*';;
@@ -7610,7 +7537,7 @@ echo '== a running session that publishes no identity is a failure, not a quiet 
   # nounset, the stub inherits it, and a bare positional aborts the stub with an
   # unset-variable error the caller's redirection swallows -- after which every
   # session looks inactive and the group passes while checking nothing.
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   systemctl() {
     case "$*" in
       *'list-units --failed'*) printf '%s' "${STUB_FAILED}";;
@@ -7653,25 +7580,6 @@ echo '== a running session that publishes no identity is a failure, not a quiet 
   printf '%s\n' 'cccc' > "${HDW4S_WEBROOT_DIR}/alice/hdw4s-incarnation"
   out="$( ( cmd_check ) 2>&1 )"; rc=$?
   is  'and passes again once it publishes one' "${rc}" '0'
-
-  # A desktop that started without the WebRTC it is configured for. The adapter
-  # no longer refuses to start it -- as the default, that would take every
-  # desktop down at the next streaming server update -- so this report is what
-  # turns "it quietly lost a transport" into a red timer.
-  mkdir -p "${RUNDIR}/session/alice"
-  printf '%s\n' 'it names ClientSession 3 time(s), not 2' \
-    > "${RUNDIR}/session/alice/webrtc-degraded"
-  out="$( ( cmd_check ) 2>&1 )"; rc=$?
-  is  'a desktop that degraded to websockets FAILS the check' "${rc}" '1'
-  has 'and is named'                        "${out}" 'alice is running WITHOUT WebRTC'
-  has 'and carries the reason it was given' "${out}" 'ClientSession 3 time(s)'
-  # Its own count, because it is not the token arm's failure and the same
-  # session can fail both: one counter would report two failures of one session.
-  has 'and has its own summary' "${out}" '1 of 3 running session(s) started without the WebRTC'
-  hasnt 'and is not counted as a token failure' "${out}" 'failed this check'
-  rm -f "${RUNDIR}/session/alice/webrtc-degraded"
-  out="$( ( cmd_check ) 2>&1 )"; rc=$?
-  is  'and passes again once it has WebRTC' "${rc}" '0'
 
   # The defect itself: a live slot publishing nothing.
   rm -f "${HDW4S_WEBROOT_DIR}/_hdw4s_1/hdw4s-incarnation" "${HDW4S_INCARNATION_DIR}/_hdw4s_1"
@@ -7771,7 +7679,7 @@ echo '== a pool that cannot hand out a desktop is not a healthy pool =='
 
   STUB_DOORS="${RUNDIR}/proxy/_hdw4s_0.sock ${RUNDIR}/proxy/_hdw4s_1.sock"
   STUB_PORT='7280'; STUB_FAILED=''; STUB_SLOTS='active'
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   ss() {
     case "$*" in
       *'sport = :'*) [ -n "${STUB_PORT}" ] && echo 'LISTEN 0 4096 *:7280 *:*';;
@@ -7782,7 +7690,7 @@ echo '== a pool that cannot hand out a desktop is not a healthy pool =='
     esac
     return 0
   }
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   systemctl() {
     case "$*" in
       *'list-units --failed'*) printf '%s' "${STUB_FAILED}";;
@@ -7954,15 +7862,15 @@ STUB
 
   # THE POSITIVE CONTROL FIRST. If acceptance does not pass, every refusal below
   # is a check that is always red and says nothing.
-  SAID="INFO:server:Using custom web_root directory: ${d}/webroot/probe"
+  SAID="INFO:server:Serving the web client from web_root ${d}/webroot/probe"
   out="$( ( gate ) 2>&1 )"; rc=$?
   is  'the announced acceptance of OUR web root passes' "${rc}" '0'
   has 'and says which directory'                        "${out}" "${d}/webroot/probe"
 
-  # THE PATH, NOT JUST THE WORDS. "Using custom web_root directory:" proves the
+  # THE PATH, NOT JUST THE WORDS. "Serving the web client from web_root" proves the
   # server accepted SOME directory; an instance pointed at another session's tree
   # would pass a check that matched only the sentence.
-  SAID="INFO:server:Using custom web_root directory: ${d}/webroot/somebody-else"
+  SAID="INFO:server:Serving the web client from web_root ${d}/webroot/somebody-else"
   out="$( ( gate ) 2>&1 )"; rc=$?
   is  'acceptance of a DIFFERENT directory fails' "${rc}" '1'
   has 'and names both paths'                      "${out}" 'somebody-else'
@@ -7976,6 +7884,23 @@ STUB
   is  'an announced refusal fails'      "${rc}" '1'
   has 'and says the client is ungated'  "${out}" 'stock, ungated client'
   has 'and quotes what the server said' "${out}" 'not found or missing index.html'
+
+  # Selkies 2.3's other answers: the client compiled into the executable, a
+  # bundle directory from the environment, or none. Each is a session serving
+  # something that is not this start's gated tree, and each must stop it.
+  for said in 'INFO:server:Serving the web client from this executable, which embeds 2038 files' \
+              'INFO:server:Serving the web client from SELKIES_WEB_BUNDLE /tmp/x' \
+              'WARNING:server:No web client: this build embedded none and no web_root holds one; serving the API alone'; do
+    SAID="${said}"
+    out="$( ( gate ) 2>&1 )"; rc=$?
+    is  "RED: '${said#*:server:}' fails" "${rc}" '1'
+    has 'and says the client is ungated' "${out}" 'stock, ungated client'
+  done
+  # The 2.2 sentence is no longer an acceptance: a server that says it is
+  # silence about the web root, and fails as silence.
+  SAID="INFO:server:Using custom web_root directory: ${d}/webroot/probe"
+  out="$( ( gate ) 2>&1 )"; rc=$?
+  is  'RED: the Selkies 2.2 sentence is not taken as acceptance' "${rc}" '1'
 
   # SILENCE, WITH THE INSTRUMENT PROVEN. The probe comes back, so the read works
   # and the sentence genuinely is not there -- which is not acceptance.
@@ -8001,7 +7926,7 @@ STUB
   # survives into a new start, and that no failure here ever fails the session.
   mkdir -p "${d}/webroot/probe/hdw4s-startup"
   out_f="${d}/webroot/probe/hdw4s-startup/outcome"
-  ACC="INFO:server:Using custom web_root directory: ${d}/webroot/probe"
+  ACC="INFO:server:Serving the web client from web_root ${d}/webroot/probe"
   published() { cat "${out_f}" 2>/dev/null || echo '(none)'; }
   for w in started bound none deadline off unknown; do
     SAID="hdw4s: startup hold outcome: ${w}"$'\n'"${ACC}"
@@ -8976,7 +8901,7 @@ echo '== hdw4s check sees a named desktop that will not start =='
   printf '%s\n' '0 alice desktop' > "${SLOTS}"
   mkdir -p "${HDW4S_WEBROOT_DIR}/alice"
   STUB_FAILED=''
-  # shellcheck disable=SC2317
+  # shellcheck disable=SC2317,SC2329
   systemctl() {
     case "$*" in
       *'list-units --failed'*) printf '%s' "${STUB_FAILED}";;
@@ -9836,7 +9761,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1906  # update when tests are added; a wrong number is the point
+EXPECTED=1907  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then

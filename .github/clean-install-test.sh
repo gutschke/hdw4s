@@ -172,7 +172,7 @@ echo "Testing $(for d in "${debs[@]}"; do basename "${d}"; done | tr '\n' ' ')on
 ROOT="${BASE}/${SUITE}"
 mounted=''
 
-# shellcheck disable=SC2317  # every line below runs from the trap
+# shellcheck disable=SC2317,SC2329  # every line below runs from the trap
 cleanup() {
   set +e
   # Unmount in reverse order, and only paths under our own root. A bind mount
@@ -446,6 +446,17 @@ else
   printf '%s\n' "${verify}" | head -10 | sed 's/^/    /' >&2
 fi
 
+# 2b. The web client every session gates. Since Selkies 2.3 it exists on disk
+#     only because the updater fetched it from the release and proved it is
+#     what the installed server embeds; without it every session refuses to
+#     start, and nothing else on this list would notice.
+if client="$(run /usr/lib/hdw4s/hdw4s-selkies-client path /var/lib/hdw4s/selkies \
+               "$(dpkg_field Version selkies | sed 's/-[0-9][^-]*$//; s/~//g')" 2>&1)"; then
+  echo "  verified web client               ${client}"
+else
+  fail "no verified web client: ${client}"
+fi
+
 # 3. The libraries the encoders are linked against and the programs the input
 #    path forks, which no amount of reading the scripts can reveal: a missing
 #    libva-x11-2 does not stop the server starting, it logs one line and then
@@ -460,9 +471,7 @@ for pkg in libva-x11-2 libva-drm2 libdrm2 libpulse0 libgbm1 libegl1 \
 done
 
 # 4. Finally, run the shipped smoke test -- the installed one, not a copy, so
-#    that the two can never drift apart. It imports the extension modules that
-#    carry the encoders, which is what turns a missing shared library from a
-#    logged line into a failure.
+#    that the two can never drift apart.
 echo -n 'Loading what a session loads...'
 if run /bin/bash -c '
   set -e

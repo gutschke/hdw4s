@@ -1690,15 +1690,6 @@ publisher unit first ran, and never restarted, goes on running without it and is
 reported `active` by everything that looks. A restart fixes one; the check is
 what notices the next one.
 
-The same pass reports any running session that started without the WebRTC it is
-configured to offer. With `HDW4S_WEBRTC=yes`, the default, a session starts
-through an adapter that keeps the streaming server's WebRTC signalling off TCP.
-When an update moves the code that adapter changes, it does not refuse to start
-the desktop, and it does not let WebRTC run unadapted: the desktop starts on the
-WebSocket alone with the transport switch locked off, exactly as with
-`HDW4S_WEBRTC=no`, and says why in the session's journal and here. Update hdw4s,
-or set `HDW4S_WEBRTC=no` for the session, to clear it.
-
 It is run every fifteen minutes by `hdw4s-check.timer`, which marks
 `hdw4s-check.service` failed when it finds anything, so `systemctl --failed` names
 it. Run as root: the record it compares against is readable by root only, and
