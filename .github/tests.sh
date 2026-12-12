@@ -175,6 +175,34 @@ echo '== the stream listens on a path, never a port =='
   else
     ok 'RED ARM: a port put back is caught'
   fi
+  # SHARING IS OFF (owner, 2026-12-11; measured under 2.3.0 on a test desktop). With it on,
+  # a page from another tab JOINS with full input and gets the clipboard and the
+  # audio even while hidden; off, the new page evicts the old one. Read from the
+  # lockdown array with comments stripped -- the paragraph above the flag quotes
+  # both values -- and required EXACTLY once, because a second copy later in the
+  # argv would win silently.
+  sharing_of() {
+    sed -n '/^lockdown=($/,/^)$/p' "$1" | sed 's/#.*//' |
+      grep -o -- "--enable-sharing='[^']*'" || :
+  }
+  is 'sharing is pinned off, once' \
+     "$(sharing_of "${ROOT}/hdw4s-run-session")" "--enable-sharing='false|locked'"
+  # shellcheck disable=SC2016  # the literal argument in the script
+  case "$(stream_argv "${ROOT}/hdw4s-run-session")" in
+    *'"${lockdown[@]}"'*) ok 'and the lockdown array reaches the server';;
+    *) bad 'and the lockdown array reaches the server' 'no "${lockdown[@]}" in its argv';;
+  esac
+  # RED ARMS: flipped back on, and a second copy that contradicts the first.
+  sed "s/--enable-sharing='false|locked'/--enable-sharing='true|locked'/" \
+    "${ROOT}/hdw4s-run-session" > "${TMP}/run-session-sharing-on"
+  [ "$(sharing_of "${TMP}/run-session-sharing-on")" = "--enable-sharing='false|locked'" ] &&
+    bad 'RED ARM: sharing turned back on is caught' 'the check passed it' ||
+    ok 'RED ARM: sharing turned back on is caught'
+  sed "s/^  --enable-sharing='false|locked'$/&\n  --enable-sharing='true|locked'/" \
+    "${ROOT}/hdw4s-run-session" > "${TMP}/run-session-sharing-twice"
+  [ "$(sharing_of "${TMP}/run-session-sharing-twice")" = "--enable-sharing='false|locked'" ] &&
+    bad 'RED ARM: a second, contradicting copy is caught' 'the check passed it' ||
+    ok 'RED ARM: a second, contradicting copy is caught'
   # The relay names the path for every instance, and nothing writes a port over it.
   case "$(grep '^ExecStart=' "${ROOT}/hdw4s-proxy@.service")" in
     *'systemd-socket-proxyd /run/hdw4s/stream/%i/s/stream.sock') ok 'the relay connects to the path';;

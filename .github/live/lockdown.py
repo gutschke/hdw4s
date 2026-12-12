@@ -73,10 +73,13 @@ EXPECTED = {
     "webcam_enabled": (False, True),
     # No uinput device is wired up for a session; refuse rather than half-work.
     "gamepad_enabled": (False, True),
-    # Every form of second viewer. Admitting one still requires a credential:
-    # the view-only password is separate and cannot match while it is unset,
-    # which is asserted below rather than taken on trust.
-    "enable_sharing": (True, True),
+    # A second page of the primary display EVICTS the first (owner, 2026-12-11):
+    # with sharing on it would join with full input and receive the clipboard
+    # and audio while hidden. See hdw4s-run-session for what was measured.
+    "enable_sharing": (False, True),
+    # The other forms of second viewer. Admitting one still requires a
+    # credential: the view-only password is separate and cannot match while it
+    # is unset, which is asserted below rather than taken on trust.
     "enable_shared": (True, True),
     "enable_collab": (True, True),
     "enable_player2": (False, True),
@@ -207,8 +210,9 @@ def check_refusals(base):
 def check_no_anonymous(base):
     """A second viewer still needs a credential.
 
-    Sharing is on, so the question is no longer whether extra viewers are
-    refused but whether one can arrive without a password. The view-only login
+    The viewer roles are on (enable_shared, enable_collab), so the question is
+    not whether extra viewers are refused but whether one can arrive without a
+    password. The view-only login
     is a separate secret that nothing sets here, and the server only accepts it
     when it is non-empty -- so an unauthenticated request must still be
     refused. Asserted rather than read out of the settings, because the

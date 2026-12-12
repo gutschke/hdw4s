@@ -1414,9 +1414,24 @@ lockdown=(
   # re-read there, so those three sentences are from the vanished build and are
   # unverified against rc1.
   #
-  #   enable_sharing  WebRTC ONLY. Nothing on the websockets path reads it, so
-  #                   where websockets is the configured transport this switch
-  #                   is inert and must not be described as a control.
+  #   enable_sharing  RE-READ AT 2.3.0, and no longer WebRTC only: both
+  #                   transports read it, and it decides what a second page of
+  #                   the PRIMARY display does. On, a page from another tab
+  #                   JOINS beside the owner with full input, receives the
+  #                   clipboard and the audio even while hidden, and takes the
+  #                   display over when shown or used -- with no tokens every
+  #                   client counts as "the same credential" for that. Off, the
+  #                   new page EVICTS the old one (KILL, "Superseded by new
+  #                   client"), which the client honours by not reconnecting
+  #                   and the gate shows as its "opened somewhere else" card.
+  #                   OFF, ruled by the owner 2026-12-11 after measuring both
+  #                   on a test desktop, both transports: a forgotten device must
+  #                   be cut off when the desktop is opened elsewhere, not keep
+  #                   input and clipboard unseen. A second SCREEN (#display2)
+  #                   is another display and is not governed by this; it was
+  #                   measured working with sharing off.
+  #   enable_shared, enable_collab -- the two lines below are from 2.0 and were
+  #                   NOT re-read at 2.3.0.
   #   enable_shared   read on BOTH. On websockets it refuses a client asking for
   #                   the viewer role. Turning it off does not make sharing
   #                   read-only -- it removes view-only viewers and leaves the
@@ -1429,7 +1444,7 @@ lockdown=(
   # So "turn the sharing flags off" is neither a no-op nor a way to get
   # read-only sharing, and the flag names do not predict which it is. Check the
   # transport that is configured before reasoning from any of them.
-  --enable-sharing='true|locked'
+  --enable-sharing='false|locked'
   --enable-shared='true|locked'
   --enable-collab='true|locked'
   --enable-player2='false|locked'
