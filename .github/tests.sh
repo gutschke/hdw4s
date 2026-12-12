@@ -474,6 +474,56 @@ echo '== list accounts for every slot, including the ones it cannot resolve =='
   has 'and says what to do about it'    "${out}" 'hdw4s release'
 )
 
+echo '== list counts each desktop'"'"'s browser connections, and never guesses 0 =='
+( set +e; sandbox; . "${SB}/setup.sh"
+  # STATE cannot say whether somebody is on a desktop: an active one is usually a
+  # leftover. CLIENTS can, and "0" is what tells somebody it is safe to connect,
+  # so a count that was not read must say "?", never 0.
+  me="$(id -un)"
+  RUNDIR="${SB}/run"
+  printf '%s\n' "0 ${me}" '1 a' '2 ab' '3 idle' '4 off' > "${SLOTS}"
+  split_instance() { user="$1"; }
+  systemctl() { case "$*" in show*) for u in "${@:6}"; do
+      printf 'Id=%s\nActiveState=%s\n\n' "${u}" \
+        "$(case "${u}" in *@off.*) echo inactive;; *) echo active;; esac)"; done;; esac; }
+  S="${SB}/run/stream"
+  # The shapes are ss -Hxa's, read on a live machine: Netid State Recv-Q Send-Q
+  # Local Inode Peer PeerInode. "a" has two, "ab" one (a prefix match would give
+  # "a" three), a LISTEN row and a row naming the path only as PEER count for
+  # nobody, and a nested path is no instance.
+  FIX="u_str LISTEN 0 4096 /run/systemd/journal/stdout 31 * 0
+u_str ESTAB 0 0 /run/systemd/journal/stdout 41 * 42
+u_str ESTAB 0 0 ${S}/a/s/stream.sock 51 * 52
+u_str ESTAB 0 0 ${S}/a/s/stream.sock 53 * 54
+u_str ESTAB 0 0 ${S}/ab/s/stream.sock 55 * 56
+u_str LISTEN 0 64 ${S}/idle/s/stream.sock 57 * 0
+u_str ESTAB 0 0 * 58 ${S}/idle/s/stream.sock 59
+u_str ESTAB 0 0 ${S}/x/y/s/stream.sock 60 * 61
+u_str ESTAB 0 0 @/tmp/.X11-unix/X1 62 * 63
+u_str ESTAB 0 0 /run/user/1000/bus 64 * 65"
+  SSCALLS="${SB}/sscalls"; : > "${SSCALLS}"
+  ss() { echo ss >> "${SSCALLS}"; printf '%s\n' "${FIX}"; }
+  clients() { awk -v i="$1" '$1 == i { print $8 }' <<<"$2"; }
+  out="$(cmd_list 2>/dev/null)"
+  has 'the table has a CLIENTS column'            "${out}" 'STATE     CLIENTS DISPLAY'
+  is  'two connections are 2'                     "$(clients a "${out}")" '2'
+  is  'a name that prefixes another is not added to it' "$(clients ab "${out}")" '1'
+  is  'a running desktop with none is 0'          "$(clients idle "${out}")" '0'
+  is  'a desktop that is not running is -'        "$(clients off "${out}")" '-'
+  is  'ONE ss for the whole table'                "$(command grep -c . "${SSCALLS}")" '1'
+  # Each way the read can fail is "?", for the running and the stopped alike.
+  for how in fail empty nomark; do
+    case "${how}" in
+      fail)   ss() { return 1; };;
+      empty)  ss() { :; };;
+      nomark) ss() { printf '%s\n' "${FIX}" | command grep -v journal; };;
+    esac
+    out="$(cmd_list 2>/dev/null)"
+    is "an unreadable count ($how) is ?, not 0" \
+       "$(clients idle "${out}") $(clients a "${out}") $(clients off "${out}")" '? ? ?'
+  done
+)
+
 echo '== show can say which file a value came from =='
 ( set +e; sandbox; . "${SB}/setup.sh"
   # "show" is documented as reporting where each setting came from, and could

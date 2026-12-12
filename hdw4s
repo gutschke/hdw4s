@@ -832,6 +832,72 @@ list_preload() {
       '')            cur='';;
     esac
   done < <(systemctl show -p Id -p ActiveState "${units[@]}" 2>/dev/null)
+  list_clients_preload
+}
+
+# CLIENTS: how many browser connections each desktop has, for the question
+# "would connecting now disturb somebody?". STATE cannot answer it -- an active
+# desktop is usually a leftover nobody is looking at -- and the answer matters,
+# because connecting to a desktop in use takes it away from the person on it.
+#
+# ONE READ FOR THE WHOLE TABLE, like the systemd question above: one ss, one awk,
+# however many rows. Measured at 2 ms for 281 sockets.
+#
+# WHAT IS COUNTED. Every browser reaches a session through its relay, which
+# connects to the session's stream socket from this (the host's) network
+# namespace -- and the accepted end of a unix connection is created in the
+# CONNECTING socket's namespace while carrying the listener's name. So each
+# relayed connection is a row HERE, in state ESTAB, whose local address is the
+# stream path; read from inside the desktop's namespace there is no such row at
+# all (measured both ways, 2026-12-11: 0/1/2 here with 0/1/2 tabs; 0 inside with
+# one tab streaming). Only the listener itself lives in that namespace.
+#
+# No -p and no root: listing sockets is not filtered by user (measured: an
+# unprivileged account reads the same rows), and naming their owners would be.
+#
+# A READ THAT SAW NOTHING IS NOT ZERO. The dump has to contain the journal's own
+# socket, which every machine running this has in this namespace; without it --
+# ss failing, ss printing nothing, a caller in some other namespace -- every
+# count is unknown ("?"), never 0, because "0" is what tells somebody it is safe
+# to connect.
+declare -gA _LIST_CLIENTS=()
+_LIST_CLIENTS_READ=0
+list_clients_preload() {
+  local dump inst n status
+  dump="$(ss -Hxa 2>/dev/null)" || return 0
+  while read -r inst n; do
+    case "${inst}" in
+      '') ;;
+      '#seen') status=ok;;
+      *) _LIST_CLIENTS[${inst}]="${n}";;
+    esac
+  done < <(awk -v pre="${HDW4S_STREAM_DIR:-${RUNDIR}/stream}/" \
+               -v suf='/s/stream.sock' \
+               -v mark="${HDW4S_CLIENTS_MARKER:-/run/systemd/journal/stdout}" '
+    # Netid State Recv-Q Send-Q Local Inode Peer PeerInode
+    $5 == mark { seen = 1 }
+    $2 == "ESTAB" && index($5, pre) == 1 &&
+        length($5) > length(pre) + length(suf) &&
+        substr($5, length($5) - length(suf) + 1) == suf {
+      inst = substr($5, length(pre) + 1, length($5) - length(pre) - length(suf))
+      if (inst !~ /\//) n[inst]++
+    }
+    END { if (seen) { print "#seen"; for (i in n) print i, n[i] } }' <<<"${dump}")
+  [ "${status:-}" = ok ] && _LIST_CLIENTS_READ=1
+  return 0
+}
+
+# What the CLIENTS column says for one desktop: a count; "-" when there is no
+# desktop running to connect to; "?" when the read could not be trusted.
+list_clients_of() {
+  local inst="$1" state="$2" n
+  [ "${_LIST_CLIENTS_READ}" = 1 ] || { echo '?'; return 0; }
+  n="${_LIST_CLIENTS[${inst}]:-0}"
+  if [ "${n}" -gt 0 ]; then echo "${n}"; return 0; fi
+  case "${state}" in
+    active|activating|reloading|deactivating) echo 0;;
+    *) echo '-';;
+  esac
 }
 
 # "list --seats": the pool's seats and the authoring slot, one row each -- for
@@ -903,8 +969,8 @@ cmd_list() {
     list_seats
     return 0
   fi
-  printf '%-18s %-10s %-6s %-5s %-8s %-10s %-9s %s\n' \
-    INSTANCE USER PORT AUTH PROFILE TRANSPORT STATE DISPLAY
+  printf '%-18s %-10s %-6s %-5s %-8s %-10s %-9s %-7s %s\n' \
+    INSTANCE USER PORT AUTH PROFILE TRANSPORT STATE CLIENTS DISPLAY
   [ -r "${SLOTS}" ] || return 0
   # Slots are reused as they are released, so the file is not in index order.
   # The trailing "_" absorbs the type field, and every field after it. Without a
@@ -925,8 +991,8 @@ cmd_list() {
     # reachable, so it has to account for every slot, including the ones it
     # cannot say much about.
     if ! split_instance "${inst}" 2>/dev/null; then
-      printf '%-18s %-10s %-6s %-5s %-8s %-10s %-9s %s\n' \
-        "${inst}" '(none)' "${port}" '-' '-' '-' 'orphaned' '-'
+      printf '%-18s %-10s %-6s %-5s %-8s %-10s %-9s %-7s %s\n' \
+        "${inst}" '(none)' "${port}" '-' '-' '-' 'orphaned' '-' '-'
       orphaned=$(( orphaned + 1 ))
       continue
     fi
@@ -942,8 +1008,9 @@ cmd_list() {
       # so the absence of a credential there is not the same warning.
       [ "${trans}" = 'unix' ] || unprotected=$(( unprotected + 1 ))
     fi
-    printf '%-18s %-10s %-6s %-5s %-8s %-10s %-9s %s\n' \
+    printf '%-18s %-10s %-6s %-5s %-8s %-10s %-9s %-7s %s\n' \
       "${inst}" "${user}" "${port}" "${auth}" "${prof}" "${trans}" "${state}" \
+      "$(list_clients_of "${inst}" "${state}")" \
       "$(cat "${RUNDIR}/session/${inst}/display" 2>/dev/null || echo '-')"
   done < <(sort -n "${SLOTS}")
 
@@ -3006,13 +3073,18 @@ clients_of() {
   # because nobody is there, and the difference decides whether a desktop in
   # use gets stopped: connections to the stream with no owner visible anywhere
   # are 'unknown', never 0.
-  # BOTH ENDS, from the two namespaces they live in. The proxy's end is in this
-  # one; the desktop's end -- the row naming the stream path -- is in the
-  # desktop's OWN network namespace (hdw4s-netns), and the kernel's table of
-  # unix sockets is per namespace, so read from here alone it is never listed
-  # and every desktop would count 0 and be reaped while in use. Inodes are
-  # global, so the join below works across the two. A namespace that exists
-  # and cannot be read is 'unknown', never 0.
+  # BOTH ENDS ARE IN THIS NAMESPACE, and the reason given here before was wrong.
+  # It said the desktop's end -- the row naming the stream path -- lives in the
+  # desktop's own network namespace and is never listed from here. Measured
+  # 2026-12-11: the accepted end of a unix connection is created in the
+  # CONNECTING socket's namespace (the proxy's, this one) while carrying the
+  # listener's name, so that row IS listed here -- 0/1/2 with 0/1/2 tabs -- and
+  # read from inside the desktop's namespace there is none (0 with a tab
+  # streaming). Only the listener lives in there. The read of that namespace
+  # below therefore adds no rows; it is kept, for now, only because it makes an
+  # unprivileged caller 'unknown' before the owners test below, which on its
+  # own misfires for one (LOOSE-ENDS: the owners guard). Do not drop it alone.
+  # list_clients_preload counts the same rows by path alone, without owners.
   local rows ns="${HDW4S_NETNS_DIR:-/run/netns}/hdw4s-${inst}"
   rows="$(ss -Hxp state established 2>/dev/null)" || { echo 'unknown'; return 0; }
   if [ -e "${ns}" ]; then

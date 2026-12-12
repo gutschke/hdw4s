@@ -160,12 +160,14 @@ sudo hdw4s list
 ```
 
 ```
-INSTANCE           USER       PORT   AUTH  PROFILE  TRANSPORT  STATE     DISPLAY
-alice              alice      7300   yes   no       tcp        inactive  -
+INSTANCE           USER       PORT   AUTH  PROFILE  TRANSPORT  STATE     CLIENTS DISPLAY
+alice              alice      7300   yes   no       tcp        inactive  -       -
 ```
 
 `inactive` is the normal state: nothing runs until the first connection, and
-the display is assigned when it does. `PROFILE` is `no` until isolation is
+the display is assigned when it does. `CLIENTS` is how many browsers are
+connected; check it before connecting to somebody else's desktop, because
+connecting takes it from them. `PROFILE` is `no` until isolation is
 turned on, below.
 
 Point the proxy at that port. To share a home directory with another desktop,

@@ -52,7 +52,9 @@ Sessions are expected to sit behind a reverse proxy that terminates TLS and iden
 .SH "COMMANDS"
 .TP
 \fBlist\fR [\fB\-\-seats\fR]
-Print every person's desktop with its user, port, whether it has a credential of its own, whether it keeps its settings apart from the home directory, its transport, its unit state and its current display\. The ephemeral pool is one line under the table: how many seats it has and how many are in use, with a warning once 80% of them are, while there is still time to add seats before a visitor is turned away\.
+Print every person's desktop with its user, port, whether it has a credential of its own, whether it keeps its settings apart from the home directory, its transport, its unit state, how many browser connections it has and its current display\. The ephemeral pool is one line under the table: how many seats it has and how many are in use, with a warning once 80% of them are, while there is still time to add seats before a visitor is turned away\.
+.IP
+CLIENTS answers "would connecting now take this desktop from somebody?", which STATE does not: a running desktop is often one nobody is looking at\. It counts browser connections, not people \-\- a second screen is a connection of its own \-\- at the moment of asking\. \fB\-\fR is no desktop running; \fB?\fR is a count that could not be read, never to be taken as 0\.
 .IP
 With \fB\-\-seats\fR, list the pool's seats and the template\-authoring slot instead: each one's unit state, its display, and what is holding it \-\- for finding out what is wrong with the pool, not for configuring it\. LETTING is the first 8 characters of the token in the address of the visitor whose desktop the seat is running now, \fB/s/<token>/\fR: what a visitor can read out of their browser, and what \fBexec\fR accepts\. \fB\-\fR is no visitor's desktop; \fB?\fR is a lookup that failed; it takes root to see\.
 .TP

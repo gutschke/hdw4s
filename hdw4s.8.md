@@ -46,10 +46,17 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
   * `list` [`--seats`]:
     Print every person's desktop with its user, port, whether it has a
     credential of its own, whether it keeps its settings apart from the home
-    directory, its transport, its unit state and its current display. The
+    directory, its transport, its unit state, how many browser connections it
+    has and its current display. The
     ephemeral pool is one line under the table: how many seats it has and how
     many are in use, with a warning once 80% of them are, while there is still
     time to add seats before a visitor is turned away.
+
+    CLIENTS answers "would connecting now take this desktop from somebody?",
+    which STATE does not: a running desktop is often one nobody is looking at.
+    It counts browser connections, not people -- a second screen is a
+    connection of its own -- at the moment of asking. `-` is no desktop
+    running; `?` is a count that could not be read, never to be taken as 0.
 
     With `--seats`, list the pool's seats and the template-authoring slot
     instead: each one's unit state, its display, and what is holding it --
