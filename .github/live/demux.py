@@ -1004,17 +1004,28 @@ class Rig:
         s.close()
         return p
 
+    # Bounded by the clock, not by a count of tries: a hundred refused connects
+    # was about five seconds, and a router whose Python loads from a slow
+    # filesystem took longer and then listened (2026-12-12, from an sshfs
+    # worktree). And the router is stopped before either refusal: it inherits
+    # this process's stdout, so one left running holds open the pipe tests.sh
+    # reads this suite through, and a failure became a hang that never ended.
+    UP_WITHIN_S = 30.0
+
     def wait_up(self):
-        for _ in range(100):
+        deadline = time.monotonic() + self.UP_WITHIN_S
+        while time.monotonic() < deadline:
             if self.proc.poll() is not None:
                 time.sleep(0.2)
+                self.stop()
                 raise RuntimeError("demux exited: %s" % "".join(self.err))
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.2).close()
                 return
             except OSError:
                 time.sleep(0.05)
-        raise RuntimeError("demux never listened")
+        self.stop()
+        raise RuntimeError("demux never listened within %.0f s" % self.UP_WITHIN_S)
 
     def client(self, cookie=None, cred=None):
         return Client(self.port, self.cred if cred is None else cred, cookie)
