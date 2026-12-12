@@ -4842,6 +4842,56 @@ EOF
   has 'and so does the package' "${deb_asset}" "selkies-${known}-"
 )
 
+echo '== the updater refuses an installation dpkg no longer verifies =='
+# smoke_test is what stands between a damaged prefix and a "Selkies is already
+# installed" every night, and the clean-install test only ever sees it pass.
+# Here it is made to refuse: dpkg and the programs it asks about are stubs on
+# PATH, each told what to answer.
+( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
+  eval "$(sed -n '/^smoke_test() {/,/^}/p' "${ROOT}/hdw4s-update")"
+  mkdir -p "${SB}/bin" "${SB}/prefix/bin"
+  cat > "${SB}/bin/dpkg-query" <<'STUB'
+#!/bin/sh
+printf %s "${STUB_STATUS}"
+STUB
+  cat > "${SB}/bin/dpkg" <<'STUB'
+#!/bin/sh
+[ -z "${STUB_VERIFY}" ] || { printf '%s\n' "${STUB_VERIFY}"; exit 1; }
+STUB
+  printf '#!/bin/sh\necho "selkies 2.3.0"\n' > "${SB}/prefix/bin/selkies"
+  for p in xdotool xrandr xrdb; do printf '#!/bin/sh\n' > "${SB}/bin/${p}"; done
+  chmod +x "${SB}"/bin/* "${SB}/prefix/bin/selkies"
+  # Nothing but the stubs and the one tool smoke_test itself runs: a real xrdb
+  # further down PATH would answer for the one taken away below.
+  ln -s "$(command -v head)" "${SB}/bin/head"
+  PREFIX="${SB}/prefix"
+  smoke() { local PATH="${SB}/bin"; smoke_test; }
+  # Each case says both answers: a line of nothing but assignments keeps them.
+  export STUB_STATUS STUB_VERIFY
+  STUB_STATUS=installed; STUB_VERIFY=''
+
+  out="$(smoke)"
+  is  'a clean installation passes'                 "$?" '0'
+  has 'and says dpkg is clean'                      "${out}" 'dpkg clean'
+  STUB_STATUS=installed; STUB_VERIFY='??5??????   /opt/selkies/bin/selkies'
+  out="$(smoke)"
+  is  'a changed file is refused'                   "$?" '1'
+  has 'and named'                                   "${out}" '/opt/selkies/bin/selkies'
+  STUB_STATUS=installed; STUB_VERIFY='missing     /opt/selkies/share/x'
+  out="$(smoke)"
+  is  'a missing file is refused'                   "$?" '1'
+  has 'and named'                                   "${out}" '/opt/selkies/share/x'
+  STUB_STATUS=half-installed; STUB_VERIFY=''
+  out="$(smoke)"
+  is  'a half-installed package is refused'         "$?" '1'
+  has 'and says so'                                 "${out}" 'half-installed'
+  STUB_STATUS=installed; STUB_VERIFY=''
+  rm "${SB}/bin/xrdb"
+  out="$(smoke)"
+  is  'a missing helper program is refused'         "$?" '1'
+  has 'and named'                                   "${out}" 'xrdb'
+)
+
 echo '== the updater picks the 2.3 package and the source tarball by name =='
 ( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
   eval "$(sed -n '/^asset_for_platform() {/,/^}/p;/^sdist_asset() {/,/^}/p;/^asset_url() {/,/^}/p' \

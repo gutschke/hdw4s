@@ -1257,57 +1257,30 @@ case "${known_good}" in
     note 'capture floor' "KNOWN_GOOD=${known_good}" ;;
 esac
 
-# The overlay guard, exercised rather than read.
-#
-# SELKIES_PATCH copies one upstream tree's files onto whatever release is
-# installed, and raising KNOWN_GOOD above moves that release. Nothing used to
-# connect the two. hdw4s-update now refuses the combination, and a refusal
-# nobody has watched happen is not known to happen -- so both arms run here:
-# the ones that must be refused, and the ones that must be allowed. Without the
-# second kind a guard that refuses everything would pass this.
-#
-# Three operands, so the answer comes from what is passed and not from whatever
-# /etc/hdw4s/hdw4s.conf on the build machine happens to say.
+# hdw4s-update takes no arguments, and refuses any rather than ignoring them:
+# an ignored one would still start a full update as root, and configuration
+# files written by earlier releases tell the administrator to run
+# "hdw4s-update --check-patch". Both arms run, unprivileged: the refusals, and
+# a bare run that must get PAST the argument check to the root check behind it
+# -- without that arm a guard that refused everything would pass.
 begin
-probe() {
-  local want="$1" desc="$2"; shift 2
-  local out rc=0
-  out="$(./hdw4s-update --check-patch "$@" 2>&1)" || rc="$?"
-  case "${want}" in
-    refuse)
-      if [ "${rc}" -eq 0 ]; then
-        bad 'overlay guard' "allowed ${desc}"
-      elif ! grep -q 'Nothing has been changed' <<<"${out}"; then
-        bad 'overlay guard' "refused ${desc} without saying nothing was changed"
-      fi ;;
-    allow)
-      [ "${rc}" -eq 0 ] ||
-        bad 'overlay guard' "refused ${desc}: $(printf '%s' "${out}" | head -1)" ;;
-  esac
-}
-probe refuse 'an overlay built for another release' \
-      2.0.0rc1 /etc/hdw4s/selkies-patch 2.0.0rc0
-probe refuse 'an overlay that does not say what it was built for' \
-      2.0.0rc1 /etc/hdw4s/selkies-patch ''
-probe allow  'an overlay built for the release being installed' \
-      2.0.0rc1 /etc/hdw4s/selkies-patch 2.0.0rc1
-probe allow  'a machine with no overlay at all' \
-      2.0.0rc1 '' ''
-# The message has to name the release the overlay was built for. A refusal that
-# does not is a machine somebody has to reverse-engineer at the wrong hour.
-#
-# Into a variable, not down a pipe: the producer exits non-zero here by design,
-# and under "pipefail" that is the status of the whole pipeline however well
-# grep did -- so the test would report a missing version string that is right
-# there in the output.
-guard_says="$(./hdw4s-update --check-patch \
-                2.0.0rc1 /etc/hdw4s/selkies-patch 2.0.0rc0 2>&1 || :)"
-case "${guard_says}" in
-  *2.0.0rc0*) ;;
-  *) bad 'overlay guard' 'the refusal does not name the release the overlay was built for' ;;
-esac
-unset -f probe
-okif 'overlay guard refuses and allows'
+for args in '--check-patch 2.3.0' '--check-patch' 'anything'; do
+  rc=0
+  # shellcheck disable=SC2086  # split on purpose: each case is an argv
+  out="$(./hdw4s-update ${args} 2>&1)" || rc="$?"
+  if [ "${rc}" -ne 1 ] || ! grep -q 'it takes none' <<<"${out}" ||
+     grep -q 'failed unexpectedly' <<<"${out}"; then
+    bad 'argument refusal' "hdw4s-update ${args}: rc ${rc}, $(head -1 <<<"${out}")"
+  fi
+done
+if [ "$(id -u)" -ne 0 ]; then
+  out="$(./hdw4s-update 2>&1 || :)"
+  grep -q 'must be run as "root"' <<<"${out}" ||
+    bad 'argument refusal' "a bare run did not reach the root check: $(head -1 <<<"${out}")"
+else
+  note 'argument refusal, allow arm' 'skipped as root: a bare run would update this machine'
+fi
+okif 'hdw4s-update refuses arguments, and only arguments'
 
 # Defaults are necessarily repeated between the scripts, the sample config and
 # the man page. They drift silently, and only a user notices.

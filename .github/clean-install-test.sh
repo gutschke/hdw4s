@@ -476,15 +476,11 @@ echo -n 'Loading what a session loads...'
 if run /bin/bash -c '
   set -e
   PREFIX=/opt/selkies
-  # smoke_test and every function it calls, lifted from the installed updater.
-  # unexpected_damage arrived beside it and was never lifted here, so this step
-  # failed on every release since ("unexpected_damage: command not found").
-  # PATCH_MANIFEST is what a local Selkies patch writes; a clean install has none.
-  PATCH_MANIFEST=""
-  for f in smoke_test unexpected_damage; do
-    eval "$(sed -n "/^${f}() {/,/^}/p" /usr/lib/hdw4s/hdw4s-update)"
-    declare -F "${f}" >/dev/null || { echo "could not lift ${f} from hdw4s-update"; exit 1; }
-  done
+  # smoke_test, lifted from the installed updater. It calls no other function of
+  # it; one that did would have to be lifted here too ("command not found" on
+  # every release, the last time that was missed).
+  eval "$(sed -n "/^smoke_test() {/,/^}/p" /usr/lib/hdw4s/hdw4s-update)"
+  declare -F smoke_test >/dev/null || { echo "could not lift smoke_test from hdw4s-update"; exit 1; }
   smoke_test' > "${ROOT}/tmp/smoke.log" 2>&1; then
   echo ' done.'
 else
