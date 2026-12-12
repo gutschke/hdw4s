@@ -979,8 +979,13 @@ if command -v ronn >/dev/null; then
   regen="$(mktemp)"
   # The .TH line carries the build date and the leading .\" lines name the
   # generator's version, so both differ between machines and neither says
-  # anything about content. Everything else must match exactly.
-  strip() { grep -v '^\.\\"' "$1" | grep -v '^\.TH '; }
+  # anything about content. So does a list item's bullet glyph: ronn 0.9
+  # (CI's Ubuntu 24.04) writes .IP "\[ci]" and Ronn-NG 0.10 writes .IP "\(bu"
+  # for the same "*" in the source. Everything else must match exactly.
+  strip() {
+    grep -v '^\.\\"' "$1" | grep -v '^\.TH ' |
+      sed -e 's/^\.IP "\\\[ci\]" /.IP BULLET /' -e 's/^\.IP "\\(bu" /.IP BULLET /'
+  }
   for page in "${MANPAGES[@]}"; do
     if ronn --roff --pipe --manual='hdw4s' --organization='hdw4s' \
             --date='2000-01-01' "${page}.md" > "${regen}" 2>/dev/null &&
