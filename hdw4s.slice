@@ -4,7 +4,9 @@ Documentation=man:hdw4s(8)
 Before=slices.target
 
 [Slice]
-CPUAccounting=yes
+# No CPUAccounting=: systemd accounts CPU on cgroup v2 by default
+# (DefaultCPUAccounting=yes, read on Ubuntu 24.04's systemd 255), and newer
+# systemd removed the option and warns about it.
 IOAccounting=yes
 MemoryAccounting=yes
 # A soft limit reclaims and throttles rather than killing, which is what you
