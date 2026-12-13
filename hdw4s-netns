@@ -1631,7 +1631,16 @@ def cmd_check():
         rc = 1
     else:
         r = run(["nft", "-j", "list", "chain", "inet", BACKSTOP, "out"], check=False)
-        if ('"%s"' % SLICE_PATH) not in r.stdout:
+        if ('"%s"' % SLICE_PATH) not in r.stdout and not n and not running_net_units():
+            # Measured 2026-12-12: a reset removes hdw4s-net.slice, nft's rule
+            # keeps naming the cgroup that was, and the check timer cried STALE
+            # for ten hours on an idle box. Nothing is in the slice, so nothing
+            # escapes the stale rule, and "up" rebuilds the table from scratch
+            # (after starting the slice) before "ready" lets a desktop run. A
+            # stale rule with ANY member of the slice is still the alarm below.
+            print("netns       backstop: names a slice that has since been recreated;"
+                  " nothing runs in it, and the next desktop to start rebuilds it")
+        elif ('"%s"' % SLICE_PATH) not in r.stdout:
             print("netns       backstop: STALE -- its rule no longer names %s; run"
                   " 'hdw4s lan reload'" % SLICE_PATH)
             rc = 1
