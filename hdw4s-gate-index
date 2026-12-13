@@ -895,20 +895,32 @@ __ACT__
 
   // --- what a page is, said on the page --------------------------------------------
   // Measured, and every line below is a measurement rather than an intention:
-  //   #shared    cannot type or point -- refused by the SERVER's input authority, not
-  //              by its own page -- and RECEIVES the desktop's clipboard.
+  //   #shared    sees and hears the desktop. Cannot point, type, write the clipboard
+  //              or resize -- refused by the SERVER, each checked against a controller
+  //              that the same messages moved -- and on Selkies 2.3 receives NO
+  //              clipboard (it did on 2.0-2.2). It CAN list, download and upload in
+  //              the account's Downloads folder: those are plain HTTP routes, which
+  //              carry no role, so the server cannot tell a viewer's request from the
+  //              owner's. Confined to Downloads: "..", absolute paths and symlinks out
+  //              were all refused or re-rooted inside it. (2.3.0, 2026-12-13.)
   //   #display2  full pointer, keyboard and clipboard both ways, with no card.
-  //   both       are invisible to the primary, and outlive both the primary's tab and
-  //              the desktop being replaced. There is no revocation.
+  //              (Measured on 2.0-2.2, not re-measured on 2.3.)
+  //   both       are invisible to the primary, and outlive the primary's tab. There
+  //              is no revocation.
+  // Who can be a viewer at all is the front door's decision, not the role's: a pool
+  // desktop answers only the browser that started it (another one gets "Not your
+  // desktop"), and anyone a named desktop's proxy admits could take the desktop
+  // instead of watching it.
   // Today a viewer is told none of this: those fragments boot ungated and the page
   // looks like any other. The badge is the half of "show an overlay when a session is
   // shared" that can honestly be done in the client. The other half -- telling the
   // PRIMARY somebody is there -- is measured NOT available to a page, and the panel
   // below says so instead of pretending.
   var ROLES = {
-    shared:  '<b>You are watching someone’s desktop.</b> You cannot type or move '
-           + 'the pointer. What they copy is shared with you. They are not told you '
-           + 'are here.',
+    shared:  '<b>You are watching someone’s desktop.</b> You can see and hear it, '
+           + 'but you cannot type, move the pointer or use its clipboard. This page '
+           + 'can still list, download and add files in its Downloads folder. They '
+           + 'are not told you are here.',
     display2:'<b>You have full control of someone’s desktop.</b> Keyboard, pointer '
            + 'and clipboard, both ways. They are not told you are here.',
     other:   '<b>You are a second display for someone’s desktop.</b>'
@@ -926,16 +938,17 @@ __ACT__
   var PANELS = {
     view: {
       frag: '#shared',
-      html: '<p>Anyone with this link can <b>watch</b> this desktop.</p>'
-          + '<p>They cannot type or move the pointer: the server refuses their input, '
-          + 'not just their page.</p>'
-          + '<p class="warn">They <b>do</b> receive this desktop’s clipboard. '
-          + 'Everything you copy goes to them.</p>'
+      html: '<p>Anyone who can open this desktop’s address can use this link to '
+          + '<b>watch</b> it and hear its sound.</p>'
+          + '<p>They cannot type, move the pointer or use the clipboard: the server '
+          + 'refuses that, not just their page.</p>'
+          + '<p class="warn">They <b>can</b> list, download and add files in your '
+          + 'Downloads folder.</p>'
     },
     control: {
       frag: '#display2',
-      html: '<p>Anyone with this link gets the <b>keyboard, pointer and clipboard</b> '
-          + 'of this desktop, both ways.</p>'
+      html: '<p>Anyone who can open this desktop’s address can use this link to get '
+          + 'its <b>keyboard, pointer and clipboard</b>, both ways.</p>'
           + '<p class="warn">They arrive with no announcement and no card.</p>'
     }
   };
