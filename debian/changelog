@@ -1,3 +1,25 @@
+hdw4s (2.7.0) unstable; urgency=medium
+
+  * Runs on Selkies 2.3.0, which the updater now installs: one program with
+    its web client built in, no Python. hdw4s fetches the release's source
+    tarball beside the package and serves a copy of the client only after
+    checking, file by file, that it is the one the server embeds. Releases
+    before 2.3.0 can no longer be pinned.
+  * Opening a desktop in a second tab or on another device now always takes
+    it over; the first page stops and says so (Selkies' sharing is off).
+  * `hdw4s list` shows how many browsers each desktop is streaming to.
+  * A tab that loses its connection says so, instead of claiming the
+    desktop was opened somewhere else.
+  * Updates no longer make desktops that start during them fail: the new
+    web client is checked and published before Selkies is replaced, and a
+    desktop that started while it was being replaced is ended so that it
+    comes back consistent. An idle pool desktop is ended rather than
+    restarted, which used to fail and roll the update back.
+  * A pool desktop's web client is built when it starts, so a running one
+    is never changed underneath its server.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Sun, 13 Dec 2026 00:45:00 -0800
+
 hdw4s (2.6.7) unstable; urgency=medium
 
   * "hdw4s check" no longer fails a desktop running Chrome. Chrome, Electron,
