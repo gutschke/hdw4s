@@ -1149,6 +1149,28 @@ echo '== the boot run refuses a table that offers rows that are not seats =='
   is  'a table of seats boots' "${rc}" '0'
   has 'and says what it minted' "${out}" 'minted 0 ephemeral slot(s) from _hdw4s_0'
 
+  # THE SWEEP OF WEB ROOTS NOTHING WILL SERVE (2026-12-12). Pointed at a web root
+  # of its own, never the machine's: boot() sets no HDW4S_WEBROOT_DIR.
+  W="${SB}/web"
+  mkdir -p "${W}/alice" "${W}/_hdw4s_0" "${W}/gone" "${W}/busy" "${W}/x.new.123"
+  # Self-contained on purpose: the minter runs under "set -o nounset" and SB is
+  # not exported, so a stub that writes "${SB}/calls" dies in the minter's
+  # command substitution before it can answer (seen, 2026-12-12).
+  systemctl() { [ "$*" != 'show -p ActiveState --value hdw4s-ephemeral@busy.service' ] || echo active; }
+  export -f systemctl
+  webs() { (cd "${W}" && printf '%s\n' */ | tr -d / | LC_ALL=C sort | paste -sd ' '); }
+  out="$(HDW4S_WEBROOT_DIR="${W}" boot)"
+  is  'the boot run removes web roots no row names and dead staging trees, keeping rows and running desktops' \
+      "$(webs)" '_hdw4s_0 alice busy'
+  has '  and says how many' "${out}" 'removed 2 web root(s)'
+  mkdir "${W}/gone"; mv "${SB}/etc/instances" "${SB}/etc/instances.held"
+  out="$(HDW4S_WEBROOT_DIR="${W}" boot)"
+  is  'RED ARM: with no readable slot table, nothing is swept' "$(webs)" '_hdw4s_0 alice busy gone'
+  has '  though the run reached its end' "${out}" 'minted 0 ephemeral slot(s)'
+  mv "${SB}/etc/instances.held" "${SB}/etc/instances"
+  systemctl() { echo "systemctl $*" >> "${SB}/calls"; }
+  export -f systemctl
+
   # THE OLD NAMES, as an upgraded install has them.
   printf '%s\n' '0 alice' '1 ephemeral0 ephemeral' '2 ephemeral1 ephemeral' \
     '3 _hdw4s_01 ephemeral' > "${SB}/etc/instances"
@@ -9911,7 +9933,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1919  # update when tests are added; a wrong number is the point
+EXPECTED=1923  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then

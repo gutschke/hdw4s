@@ -1418,6 +1418,49 @@ if [ -z "${ONE_SHOT}" ] && [ -r "${ETCDIR}/instances" ]; then
     echo "hdw4s: minted ${_minted} authoring slot(s) from the slot table."
 fi
 
+# WEB ROOTS NOTHING WILL SERVE AGAIN, removed (2026-12-12). Nothing else ever
+# removes one: a slot table row renamed or deleted, a test instance, a pool that
+# shrank, each left its tree under the web root for good -- one development box
+# had thirty -- and a builder killed mid-copy leaves "<name>.new.<pid>", which
+# can hold an UNGATED upstream index.html (hdw4s-gate-index has not run yet).
+# Nothing serves either today; the second is one path mistake away from it.
+#
+# Only on the full run, and only what is provably not wanted: a tree whose name
+# is in no row of the slot table, and whose desktop unit of either kind is not
+# running -- a desktop whose row was deleted while it ran keeps serving until it
+# stops. Under the build lock, so a staging tree seen here belongs to a builder
+# that is dead. No table, no sweep: "keep nothing" must never be read from a
+# file that could not be read. Generated trees only -- every one of them is a
+# copy of the packaged client that the next start of its desktop rebuilds.
+sweep_webroots() {
+  local dir="${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}" keep d n st gone=0
+  [ -d "${dir}" ] && [ -r "${ETCDIR}/instances" ] || return 0
+  # The table's names, and every slot this run minted: a seat built a moment
+  # ago is never swept, whatever the table says about it.
+  keep="$(awk '$1 !~ /^#/ && NF >= 2 { print $2 }' "${ETCDIR}/instances")
+$(printf '%s\n' "${SLOT_SPECS}" | cut -f1)"
+  (
+    umask 077
+    exec 9>"${dir}/.hdw4s-webroot.lock" && flock 9 || exit 0
+    for d in "${dir}"/*/; do
+      [ -d "${d}" ] || continue
+      n="$(basename "${d}")"
+      case "${n}" in
+        *.new.*) ;;
+        *) ! printf '%s\n' "${keep}" | grep -qxF -- "${n}" || continue
+           for st in "$(systemctl show -p ActiveState --value "hdw4s@${n}.service" 2>/dev/null || :)" \
+                     "$(systemctl show -p ActiveState --value "hdw4s-ephemeral@${n}.service" 2>/dev/null || :)"; do
+             case "${st}" in ''|inactive|failed) ;; *) continue 2 ;; esac
+           done ;;
+      esac
+      rm -rf -- "${dir:?}/${n}" && gone=$(( gone + 1 ))
+    done
+    [ "${gone}" -eq 0 ] ||
+      echo "hdw4s-ephemeral-slots: removed ${gone} web root(s) no row of the slot table names." >&2
+  )
+}
+[ -n "${ONE_SHOT}" ] || [ -n "${RETIRED}" ] || sweep_webroots
+
 if [ -n "${SEAT_NAME:-}" ]; then
   echo "hdw4s: minted the pool seat ${SEAT_NAME}."
 elif [ -n "${ONE_SHOT}" ]; then
