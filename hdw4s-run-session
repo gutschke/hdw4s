@@ -973,7 +973,7 @@ stage_fd=''
 stage_pid=''
 stage_armed=''
 hold_outer=''
-# HOW THE HOLD ENDED, as one word, for the page (see "startup hold outcome"
+# HOW THE HOLD ENDED, as one word, for the journal (see "startup hold outcome"
 # below). Anything that does not reach a verdict leaves it "unknown".
 hold_outcome='unknown'
 if [ "${HDW4S_STARTUP_HOLD}" = 'on' ]; then
@@ -1684,21 +1684,9 @@ elif [ "${HDW4S_STARTUP_HOLD}" != 'on' ]; then
   hold_outcome='off'
   echo 'hdw4s: startup hold disabled (HDW4S_STARTUP_HOLD=off)' >&2
 fi
-# THE OUTCOME, ONCE, IN ONE WORD, for the page that decides whether to fit the
-# desktop to the tab. "started" means the hold was released by the desktop's
-# own end-of-startup signal; every other word -- a bound, a deadline, a watcher
-# that died, a hold that was off or skipped -- means nobody knows that startup
-# is over. The owner's rule is "first, do no harm": a screen size change inside
-# GNOME 46's startup can leave the desktop black for good (gnome-shell issue
-# 9018, the defect this hold exists for), a wrong size cannot, so the page
-# resizes on "started" and on nothing else.
-#
-# It is a line in this start's journal rather than a file this script writes,
-# because the only place a page can read it is the web root, and this script
-# runs as the occupant, who must never be able to write the tree its own page is
-# served from. The unit's announced-gate reads this line as root and publishes
-# the word -- see "hdw4s-webroot announced-gate". The occupant CAN print a line
-# like this one too; all that buys is a resize of their own desktop.
+# How the hold ended, in one word, for whoever reads this start's journal:
+# "started" means the desktop's own end-of-startup signal released it; a bound,
+# a deadline, a watcher that died, or a hold that was off say otherwise.
 echo "hdw4s: startup hold outcome: ${hold_outcome}" >&2
 # A stop that arrived during the wait already killed the children; starting
 # the stream now would put it on a dying unit, holding the port with nothing
