@@ -1125,6 +1125,9 @@ echo '== the boot run refuses a table that offers rows that are not seats =='
 # keeps the minting loop empty, so the one thing that varies between the arms below
 # is the table.
 ( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
+  # Exported for the exported systemctl stubs below, which write "${SB}/calls":
+  # the minter they run under has nounset, and an unexported SB killed the stub.
+  export SB
   mkdir -p "${SB}/etc" "${SB}/dconf"
   printf 'HDW4S_EPHEMERAL_SLOTS=0\n' > "${SB}/etc/hdw4s.conf"
   systemctl() { echo "systemctl $*" >> "${SB}/calls"; }
@@ -1630,8 +1633,10 @@ fi
 echo "$*" >> "${CALLS}"
 SH
   chmod +x "${T}/bin/systemctl"
+  # A script that called nothing leaves no file, and "tr < missing 2>/dev/null"
+  # still prints the error: the input is opened before stderr is redirected.
   mscript() { CALLS="${T}/calls" PATH="${T}/bin:${PATH}" sh "${ROOT}/debian/hdw4s-shared-sweep.$1" "$2" >/dev/null 2>&1
-              tr '\n' ';' < "${T}/calls" 2>/dev/null; rm -f "${T}/calls"; }
+              if [ -f "${T}/calls" ]; then tr '\n' ';' < "${T}/calls"; fi; rm -f "${T}/calls"; }
   if [ -d /run/systemd/system ]; then
     is  'an upgrade restarts exactly the instances that were running' \
         "$(mscript postinst configure)" 'daemon-reload;try-restart hdw4s-shared-watch@s.service;'
