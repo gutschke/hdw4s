@@ -1,0 +1,46 @@
+# Build the gated web client a slot of hdw4s-ephemeral@.service serves, at each
+# start of that slot and before anything of it runs.
+#
+# WHY AT START AND NOT ONLY AT MINT. hdw4s-ephemeral-slots once rebuilt every
+# slot's tree in place on each upgrade, busy slots included. Selkies settles its
+# web root once and then reads files from it by path, and the 2.3 client checks
+# its page again on every reconnect and reloads when it changed -- so a visitor
+# on a busy slot was moved onto the NEW client against the OLD running server
+# by their next network blip (measured on a running slot, and read in Selkies
+# 2.3.0's entryPageChanged, 2026-12-12). The minter now leaves a busy
+# slot's tree alone, and this brings it up to date when the slot next starts,
+# against the server that will serve it.
+#
+# A UNIT OF ITS OWN because the desktop's unit cannot do it from any of its
+# lines: inside its namespace /usr is read-only, and "+" keeps its
+# TemporaryFileSystem=/home/user, which dies 226/NAMESPACE where /home is NFS
+# (recorded at the gate line in hdw4s-ephemeral@.service).
+#
+# ORDER: after the minter (which writes this unit's HDW4S_SLOT_LABEL drop-in),
+# before the incarnation unit (which publishes this start's token into the tree,
+# and would otherwise have it carried across a swap or dropped by it). The
+# desktop Requires= this, so a failed build is a failed start: fail closed.
+[Unit]
+Description=HDW4S web client build (%i)
+Documentation=man:hdw4s(8)
+DefaultDependencies=no
+After=hdw4s-ephemeral-slots.service
+Before=hdw4s-incarnation@%i.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hdw4s/hdw4s-webroot slot %i
+# What a build touches: the packaged client under /opt (read), the web roots
+# (written, with their build lock beside them), and the slot's incarnation
+# record under /run (read). Nothing else is writable. The path is the default
+# HDW4S_WEBROOT_DIR, which a unit cannot expand -- as for every unit here.
+ProtectSystem=strict
+ReadWritePaths=/usr/share/hdw4s/webroot
+PrivateTmp=yes
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes

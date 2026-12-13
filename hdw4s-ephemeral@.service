@@ -37,6 +37,14 @@ After=hdw4s-ephemeral-slots.service
 # streaming server can serve a page that asks for it.
 Wants=hdw4s-incarnation@%i.service
 After=hdw4s-incarnation@%i.service
+# THE WEB CLIENT IS BUILT AT EACH START, by a unit of its own because this one
+# cannot: its namespace has /usr read-only, and "+" keeps TemporaryFileSystem=
+# (see the gate line below). Requires=, so a build that fails fails this start
+# -- the tree it would have replaced holds the previous release's client, the
+# mismatch this exists to prevent. That unit orders itself before the
+# incarnation unit, so the token is published into the tree that is served.
+Requires=hdw4s-slot-webroot@%i.service
+After=hdw4s-slot-webroot@%i.service
 
 # WHERE THE STREAMING SERVER LISTENS: a directory only this session's account may
 # create in and only it and the relay's group may enter -- hdw4s-stream-dir says

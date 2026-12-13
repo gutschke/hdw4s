@@ -45,6 +45,7 @@ usage() {
   cat >&2 <<EOF
 usage: hdw4s-webroot build     [--directory] <instance> <web-root> [<session name>]
        hdw4s-webroot provision [--directory] <instance> [<session name>]
+       hdw4s-webroot slot      <pool or authoring slot>
        hdw4s-webroot check     <web-root> [<instance>]
        hdw4s-webroot gate      <instance>
        hdw4s-webroot announced-gate <instance>
@@ -548,6 +549,30 @@ case "$1" in
            cmd_build ${dir_flag} "${1}" \
                      "${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}/${1}" \
                      "${2:-Desktop}" ;;
+  # "slot" is "provision --directory" for a slot of the ephemeral unit, run by
+  # hdw4s-slot-webroot@.service at EVERY start of that slot, before its token is
+  # published. The session name comes from HDW4S_SLOT_LABEL, which
+  # hdw4s-ephemeral-slots writes into that unit's drop-in beside the slot's own,
+  # so the minter stays the one place that says what a slot is called.
+  #
+  # Why at every start (2026-12-12): the minter used to rebuild every slot's tree
+  # in place on each upgrade, busy slots included, and Selkies reads its web root
+  # by path per request while the 2.3 client reloads itself on any reconnect when
+  # its page changed. A visitor's tab was moved onto the NEW client against the
+  # OLD running server. Now the minter leaves a busy slot alone and the tree is
+  # brought up to date here, when the server it is served by is the new one too.
+  #
+  # Refused, not defaulted, without the label: a default would quietly call the
+  # authoring slot "Desktop", and a missing drop-in means the minter has not run
+  # for this slot since boot, which this start should not paper over.
+  slot)    shift; [ "$#" -eq 1 ] || usage
+           [ -n "${HDW4S_SLOT_LABEL:-}" ] ||
+             die "no session name for ${1}: hdw4s-ephemeral-slots has not minted it
+  since boot (it writes HDW4S_SLOT_LABEL into hdw4s-slot-webroot@${1}.service.d).
+  Run /usr/lib/hdw4s/hdw4s-ephemeral-slots."
+           cmd_build --directory "${1}" \
+                     "${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}/${1}" \
+                     "${HDW4S_SLOT_LABEL}" ;;
   announced-gate) shift; [ "$#" -ge 1 ] || usage; cmd_announced_gate "$1" ;;
   *) usage ;;
 esac

@@ -87,6 +87,9 @@ override_dh_installsystemd:
 # The scrub of a slot's records, started by the ephemeral desktop's own unit
 # before and after each visit; never enabled, never started at install.
 	dh_installsystemd -phdw4s --no-enable --no-start hdw4s-slot-scrub@.service
+# The build of a slot's web client, pulled in by the ephemeral desktop's own unit
+# at each start; never enabled, never started at install.
+	dh_installsystemd -phdw4s --no-enable --no-start hdw4s-slot-webroot@.service
 # /shared's expose step and its 30-second re-judgement. Never enabled: the
 # boot run starts the timer when HDW4S_SHARED is on, so a machine with /shared
 # off runs nothing every 30 seconds.
