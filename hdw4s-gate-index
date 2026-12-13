@@ -418,6 +418,21 @@ __ACT__
   var LOST = '<p>This tab was disconnected: the desktop was opened somewhere else.</p>'
     + '<p>Nothing has been lost. The desktop is still running, and you can bring it '
     + 'back here.</p>';
+  // LOST names a cause, so it is shown only for a signal that IS that cause.
+  // Read in Selkies 2.3.0: on the primary display the server's only KILL is the
+  // takeover ("a new primary client connected connection killed", ws/handler.rs),
+  // the client writes "Connection Terminated: <reason>" only from a KILL, and
+  // WebRTC closes a taken signalling socket with 4001. Its alert() also carries
+  // other fatal verdicts (4000) and plain closes, so an alert counts only when it
+  // names a takeover. A stalled stream never does. KEYED ON THE SIGNAL, NOT A
+  // WORD: the first version matched "superseded" and showed a real takeover as a
+  // dropped connection -- 2.3's KILL reason does not say it (seen red, 2026-12-12).
+  // Everything else gets this card, which says what this tab knows and no more.
+  // Measured the same day: a connection dropped at the network, nothing else
+  // connected, ended in "stalled" and was shown LOST, sending its reader to look
+  // for the other device that had taken their desktop.
+  var DROPPED = '<p>This tab lost its connection to the desktop.</p>'
+    + '<p>Nothing in the desktop is lost by that, and you can bring it back here.</p>';
 
   // The button's words are part of the state, not decoration around it. It used to
   // read "Take over and disconnect other sessions" in static markup, on every state
@@ -599,10 +614,13 @@ __ACT__
     var s = document.getElementById('status-display');
     if (s) s.textContent = '';
   }
-  function lost(why){
+  function lost(why, said){
     if (SECONDARY) { window.__hdw4sLost = why; return; }   // recorded, never rendered
     if (!booted || !gate.hidden) return;
-    window.__hdw4sLost = why; quietBanner(); show(LOST, LOST_GO);
+    var taken = why === 'kill' || why === 'close4001' || why === 'status' ||
+                (why === 'alert' && /superseded|primary client/i.test(String(said || '')));
+    window.__hdw4sLost = why; window.__hdw4sLostTaken = taken;
+    quietBanner(); show(taken ? LOST : DROPPED, LOST_GO);
   }
 
   // --- deterministic detection, from the transport, not from upstream's UI ----------
@@ -611,7 +629,7 @@ __ACT__
   function WrappedWS(url, protocols){
     var ws = (protocols === undefined) ? new NativeWS(url) : new NativeWS(url, protocols);
     ws.addEventListener('message', function(ev){
-      if (typeof ev.data === 'string' && ev.data.lastIndexOf('KILL ', 0) === 0) lost('kill');
+      if (typeof ev.data === 'string' && ev.data.lastIndexOf('KILL ', 0) === 0) lost('kill', ev.data);
     });
     ws.addEventListener('close', function(ev){ if (ev.code === 4001) lost('close4001'); });
     return ws;
@@ -626,7 +644,7 @@ __ACT__
   // function, not suppressing upstream's UI, and it turns that modal into our card.
   window.alert = function(msg){
     window.__hdw4sAlert = String(msg);
-    if (/superseded|disconnected/i.test(String(msg))) lost('alert');
+    if (/superseded|disconnected/i.test(String(msg))) lost('alert', msg);
     else { try { console.warn('hdw4s: suppressed alert:', msg); } catch(e){} }
   };
 
@@ -810,7 +828,7 @@ __ACT__
   function checkStatus(){
     if (!statusEl) return;
     var t = statusEl.textContent || '';
-    if (/terminated|superseded|opened elsewhere/i.test(t)) lost('status');
+    if (/terminated|superseded|opened elsewhere/i.test(t)) lost('status', t);
   }
   function watchStatus(){
     statusEl = document.getElementById('status-display');
