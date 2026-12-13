@@ -2332,8 +2332,18 @@ PY
   mkdir "${D}/notable"; mkdir "${T}/wrongbind"; mount --bind "${D}/notable" "${T}/wrongbind"
   is  "a bind of anything but the table is refused" "$(clause "${T}/wrongbind")" "no-sibling"
   rmdir "${D}/notable" 2>/dev/null; umount "${T}/wrongbind"
-  is  "--harden refuses / before remounting anything" \
-      "$("${W}" --harden / 2>&1 | sed -n "s/^hdw4s-shared-sweep: refused [^:]*: \([a-z-]*\): .*/\1/p")" "store-extra"
+  # Which store clause refuses / depends on the host, and both come before the
+  # remount: a / that is a whole filesystem holds more than table (store-extra);
+  # a / that is a subvolume or a bind -- an LXC rootfs on a btrfs subvolume --
+  # is not a filesystem root at all (fs-root). This test pinned store-extra and
+  # failed on such a host while the property held. What it protects is that
+  # nothing is remounted, so that is asserted outright.
+  root_before="$(awk "\$5 == \"/\" { print \$4, \$6 }" /proc/self/mountinfo)"
+  why="$("${W}" --harden / 2>&1 | sed -n "s/^hdw4s-shared-sweep: refused [^:]*: \([a-z-]*\): .*/\1/p")"
+  case "${why}" in fs-root|store-extra) why=store-rule ;; esac
+  is  "--harden refuses / by the store rule" "${why}" "store-rule"
+  is  "--harden leaves / mounted as it was" \
+      "$(awk "\$5 == \"/\" { print \$4, \$6 }" /proc/self/mountinfo)" "${root_before}"
   store "${T}/soft" nodev,noexec,nosuid,strictatime
   "${W}" --harden "${T}/soft" >/dev/null 2>&1
   is  "--harden adds a missing nosymfollow, and the guard then accepts" "$?" "0"
@@ -2764,6 +2774,11 @@ os.close(os.open(os.path.join(sys.argv[1], \"forced\"), os.O_RDONLY | os.O_NOATI
 " "${D}" "${N}"
       for _ in $(seq 30); do [ "$(fresh)" = "${N}" ] && break; sleep 1; done
       echo "burst $(fresh)/${N} $(drops) $(ss -uamn "sport = :${port}" | sed -n "s/.*skmem:(.*,rb\([0-9]*\),.*/\1/p")"
+      # Can this kernel report the memory of a UDP socket at all? Without
+      # CONFIG_INET_UDP_DIAG (ChromeOS kernels, measured 2026-12-12) ss falls
+      # back to /proc and prints no skmem for ANY UDP socket, the server socket
+      # included; then an empty rb is the instrument, not the server.
+      echo "udpdiag $(ss -uamn | grep -c skmem)"
       kill -USR1 "${CP}"; sleep 1.5
       kill -TERM "${CP}"; wait "${CP}"; echo "client-exit $?"
       echo "client-usr1 $(grep -c "counts: .*pending [0-9]*$" "${T}/p36c.log")"
@@ -2782,7 +2797,14 @@ for i in range(1500):
       kill "${P}" 2>/dev/null; umount "${S}"
     ' 2>&1)"
     is  'a burst of 1200 opens at a slow server held at a 212992-byte buffer: every file announced, the socket drops none' \
-        "$(sed -n 's/^burst //p' <<<"${out}" | awk '{print $1, $2, "rb=" $3}')" '1200/1200 0 rb=212992'
+        "$(sed -n 's/^burst //p' <<<"${out}" | awk '{print $1, $2}')" '1200/1200 0'
+    if [ "$(sed -n 's/^udpdiag //p' <<<"${out}")" = 0 ]; then
+      skip '  and its receive buffer reads back at 212992 bytes' \
+           'this kernel reports no UDP socket memory (no CONFIG_INET_UDP_DIAG), so ss cannot read it'
+    else
+      is  '  and its receive buffer reads back at 212992 bytes' \
+          "$(sed -n 's/^burst //p' <<<"${out}" | awk '{print "rb=" $3}')" 'rb=212992'
+    fi
     is  'the client logs its counts on SIGUSR1' "$(sed -n 's/^client-usr1 //p' <<<"${out}")" '1'
     is  'a stopped client exits 0' "$(sed -n 's/^client-exit //p' <<<"${out}")" '0'
     is  '  and logs its counts once at exit, with the forced stat failure counted' \
@@ -9889,7 +9911,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1907  # update when tests are added; a wrong number is the point
+EXPECTED=1919  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then
