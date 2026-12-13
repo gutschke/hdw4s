@@ -4886,6 +4886,86 @@ EOF
   has 'and so does the package' "${deb_asset}" "selkies-${known}-"
 )
 
+echo '== the updater publishes the client before it swaps the server =='
+# Installing first left every start failing until the client was fetched and
+# published -- minutes, on every upgrade. Read from the main body, in order.
+# shellcheck disable=SC2016  # the patterns are the script's literal text
+( body="$(sed -n '/^# --- THE CLIENT BEFORE THE SERVER/,/^# --- RESTART WHAT IS SAFE/p' "${ROOT}/hdw4s-update")"
+  client="$(printf '%s\n' "${body}" | grep -n 'install_client "${workdir}/unpacked' | cut -d: -f1)"
+  deb="$(printf '%s\n' "${body}" | grep -n 'install_deb "${workdir}/${asset}"' | cut -d: -f1)"
+  [ -n "${client}" ] && [ -n "${deb}" ] && [ "${client}" -lt "${deb}" ] &&
+    ok 'the client is verified against the unpacked server before dpkg runs' ||
+    bad 'the client is verified against the unpacked server before dpkg runs' "client@${client:-none} deb@${deb:-none}"
+  is 'and nothing after dpkg fetches it again' \
+    "$(printf '%s\n' "${body}" | grep -c '^if ! install_client')" '1'
+  is 'and no idle pool desktop is restarted, only stopped' \
+    "$(grep -c 'systemctl stop "${pool\[@\]}"' "${ROOT}/hdw4s-update")" '1'
+)
+
+echo '== the updater finds sessions that straddled the swap =='
+# Client and server of different versions: found from the record in the tree
+# and from whether the server still runs the installed binary. Stubs for
+# systemctl and readlink; a real directory stands in for the cgroup tree.
+( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
+  eval "$(sed -n '/^straddled_sessions() {/,/^}/p; /^failed_since() {/,/^}/p; /^settle_starts() {/,/^}/p; /^renew() {/,/^}/p' "${ROOT}/hdw4s-update")"
+  PREFIX=/opt/selkies; wanted=2.4.0
+  export HDW4S_WEBROOT_DIR="${SB}/web" HDW4S_CGROUP_ROOT="${SB}/cg"
+  # name, tree version (- for none), server (new|old|none)
+  mk() {
+    mkdir -p "${SB}/web/$1" "${SB}/cg/u/$1/sub"
+    [ "$2" = - ] || printf '%s\n' "$2" > "${SB}/web/$1/hdw4s-selkies-version"
+    printf '1%s\n' "${#1}" > "${SB}/cg/u/$1/cgroup.procs"
+    case "$3" in
+      none) : > "${SB}/cg/u/$1/sub/cgroup.procs" ;;
+      *) printf '%s\n' "$3-$1" > "${SB}/cg/u/$1/sub/cgroup.procs" ;;
+    esac
+  }
+  mk both-new 2.4.0 new; mk both-old 2.3.0 old; mk old-tree 2.3.0 new
+  mk old-server 2.4.0 old; mk unrecorded - new; mk no-server 2.3.0 none
+  mk _hdw4s_3 2.3.0 new
+  systemctl() {
+    case "$*" in
+      'list-units --plain --no-legend --state=active hdw4s@* hdw4s-ephemeral@*')
+        for u in both-new both-old old-tree old-server unrecorded no-server; do
+          echo "hdw4s@${u}.service loaded active running x"; done
+        echo 'hdw4s-ephemeral@_hdw4s_3.service loaded active running x' ;;
+      'show -p ControlGroup --value '*)
+        u="${5#hdw4s@}"; u="${u#hdw4s-ephemeral@}"; echo "/u/${u%.service}" ;;
+      'list-units --plain --no-legend --state=failed '*)
+        echo 'hdw4s-ephemeral@_hdw4s_1.service loaded failed failed x'
+        echo 'hdw4s@early.service loaded failed failed x' ;;
+      'show -p InactiveEnterTimestamp --value --timestamp=unix hdw4s-ephemeral@_hdw4s_1.service') echo @2000 ;;
+      'show -p InactiveEnterTimestamp --value --timestamp=unix hdw4s@early.service') echo @1000 ;;
+      'list-jobs '*) [ ! -e "${SB}/job" ] || echo '7 hdw4s-ephemeral@_hdw4s_2.service start waiting' ;;
+      'list-units --plain --no-legend --state=activating '*) : ;;
+      'stop '*|'restart '*) echo "$*" >> "${SB}/calls" ;;
+    esac
+  }
+  readlink() {
+    case "$1" in
+      /proc/new-*) echo /opt/selkies/bin/selkies ;;
+      /proc/old-*) echo '/opt/selkies/bin/selkies (deleted)' ;;
+      *) echo /usr/bin/bash ;;
+    esac
+  }
+  is 'exactly the mismatched pairs are found, either way round, either kind' \
+    "$(straddled_sessions | sort | tr '\n' ' ')" \
+    'hdw4s-ephemeral@_hdw4s_3.service hdw4s@old-server.service hdw4s@old-tree.service '
+  is 'a start that failed in the window is named, an older failure is not' \
+    "$(failed_since 1500 | tr '\n' ' ')" 'hdw4s-ephemeral@_hdw4s_1.service '
+  sleep() { :; }
+  touch "${SB}/job"
+  out="$(SETTLE_SECONDS=6 settle_starts)"
+  has 'a start still queued is waited for, then named' "${out}" 'hdw4s-ephemeral@_hdw4s_2.service'
+  rm "${SB}/job"
+  is 'and with nothing starting there is nothing to wait for' "$(settle_starts)" ''
+  # A pool desktop cannot be restarted: the stop half deletes what the start
+  # half reads, and it ends failed (measured). So it is ended instead.
+  renew hdw4s@a.service hdw4s-ephemeral@_hdw4s_3.service
+  is 'a named desktop is restarted and a pool desktop is ended' \
+    "$(tr '\n' ' ' < "${SB}/calls")" 'restart hdw4s@a.service stop hdw4s-ephemeral@_hdw4s_3.service '
+)
+
 echo '== the updater refuses an installation dpkg no longer verifies =='
 # smoke_test is what stands between a damaged prefix and a "Selkies is already
 # installed" every night, and the clean-install test only ever sees it pass.
@@ -7269,6 +7349,11 @@ echo '== the installed app is never named upstream, on either kind of desktop ==
     "$(field "${d}/web/named2/manifest.json" name)" 'Desktop|Desktop'
   run build --directory _hdw4s_0 "${d}/web/_hdw4s_0" Desktop \
     || bad 'a pool slot builds' "$(cat "${d}/err")"
+  # The record hdw4s-update reads to find a start that straddled a swap: the
+  # version of the verified tree it was copied from, not dpkg's second answer.
+  is 'a built web root records the Selkies its client is from' \
+    "$(cat "${d}/web/_hdw4s_0/hdw4s-selkies-version")" '9.9.9'
+  is 'and so does a named one' "$(cat "${d}/web/named1/hdw4s-selkies-version")" '9.9.9'
   is 'a pool desktop'"'"'s app too' \
     "$(field "${d}/web/_hdw4s_0/app.webmanifest" name)" 'Desktop|Desktop'
   is 'and its icon is upstream'"'"'s, untouched' \
@@ -9933,7 +10018,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1923  # update when tests are added; a wrong number is the point
+EXPECTED=1933  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then

@@ -382,7 +382,7 @@ have_client() {
 # said why, when any of that fails; nothing already published is touched
 # until a new tree has passed.
 install_client() {
-  local sdist url want out
+  local sdist url want out selkies="${1:-${PREFIX}/bin/selkies}"
   sdist="$(sdist_asset)"
   if [ -z "${sdist}" ]; then
     echo "hdw4s: upstream's v${wanted} publishes no source tarball" \
@@ -412,7 +412,7 @@ install_client() {
   verify_sha256 "${workdir}/${sdist}" "${want}" 'source tarball' || return 1
   echo ' done.'
   echo -n '  Checking it is the client the installed server serves...'
-  if out="$("${CLIENT}" install "${workdir}/${sdist}" "${PREFIX}/bin/selkies" \
+  if out="$("${CLIENT}" install "${workdir}/${sdist}" "${selkies}" \
               "${CACHE}/${wanted}" "${wanted}" 2>&1)"; then
     echo " yes (${out})."
     rm -f "${workdir}/${sdist}"
@@ -582,6 +582,91 @@ prune_cache() {
     find "${dir}" -maxdepth 1 -type f \
       ! -name "${keep}" ! -name asset ! -name sha256 ! -name web.verified \
       -delete 2>/dev/null || :
+  done
+}
+
+# --- STARTS THAT STRADDLED THE SWAP -----------------------------------------
+# Wait, bounded, for session starts in flight to finish one way or the other:
+# a start that has not yet exec'd its server cannot be judged. A pool desktop
+# waits on its web-root build as a queued JOB with the unit still inactive, so
+# jobs are counted as well as activating units. The bound is past the units'
+# TimeoutStartSec=120; past it, what is still starting is left and said so.
+settle_starts() {
+  local waited=0 busy
+  while :; do
+    busy="$( { systemctl list-jobs --plain --no-legend 2>/dev/null | awk '{print $2}'
+               systemctl list-units --plain --no-legend --state=activating \
+                 'hdw4s@*' 'hdw4s-ephemeral@*' 'hdw4s-slot-webroot@*' 2>/dev/null |
+                 awk '{print $1}'; } |
+             grep -E '^hdw4s(-ephemeral|-slot-webroot)?@' || :)"
+    [ -n "${busy}" ] || return 0
+    [ "${waited}" -lt "${SETTLE_SECONDS:-130}" ] || {
+      echo "  Still starting after ${waited}s, left as they are:" \
+           "$(printf '%s\n' "${busy}" | sort -u | tr '\n' ' ')"
+      return 0
+    }
+    sleep 2; waited=$((waited + 2))
+  done
+}
+
+# The running sessions whose client and server are not the same Selkies. The
+# client's version is what hdw4s-webroot recorded in the tree it built; the
+# server's is whether its process still runs the installed binary or the one
+# dpkg replaced ("(deleted)"). A session on the old pair, or on the new pair,
+# is consistent and is not listed. Anything that cannot be read -- a tree from
+# before the record existed, no server process found -- is not listed either:
+# unknown is not mismatched, and a restart is not a free guess.
+straddled_sessions() {
+  local unit inst stamp cg pid exe server tree
+  local webroot="${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}"
+  local cgroot="${HDW4S_CGROUP_ROOT:-/sys/fs/cgroup}"
+  systemctl list-units --plain --no-legend --state=active \
+    'hdw4s@*' 'hdw4s-ephemeral@*' 2>/dev/null | awk '{print $1}' |
+  while read -r unit; do
+    inst="${unit#hdw4s@}"; inst="${inst#hdw4s-ephemeral@}"; inst="${inst%.service}"
+    stamp="$(cat "${webroot}/${inst}/hdw4s-selkies-version" 2>/dev/null)" || continue
+    [ -n "${stamp}" ] || continue
+    cg="$(systemctl show -p ControlGroup --value "${unit}" 2>/dev/null)" || continue
+    [ -n "${cg}" ] && [ -d "${cgroot}${cg}" ] || continue
+    server=''
+    while read -r pid; do
+      exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || continue
+      case "${exe}" in
+        "${PREFIX}/bin/selkies") server='new'; break ;;
+        "${PREFIX}/bin/selkies (deleted)") server='old'; break ;;
+      esac
+    done < <(find "${cgroot}${cg}" -name cgroup.procs -exec cat {} + 2>/dev/null)
+    [ -n "${server}" ] || continue
+    tree='old'; [ "${stamp}" != "${wanted}" ] || tree='new'
+    [ "${server}" = "${tree}" ] || echo "${unit}"
+  done
+}
+
+# Bring sessions onto the installed version: a named desktop is restarted, a
+# pool desktop is stopped (see the restart section below for why a pool
+# desktop cannot be restarted).
+renew() {
+  local u
+  for u in "$@"; do
+    case "${u}" in
+      hdw4s-ephemeral@*) systemctl stop "${u}" || : ;;
+      *) systemctl restart "${u}" || : ;;
+    esac
+  done
+}
+
+# Session units of either kind that are failed now and failed at or after $1
+# (seconds since the epoch).
+failed_since() {
+  local unit at
+  systemctl list-units --plain --no-legend --state=failed \
+    'hdw4s@*' 'hdw4s-ephemeral@*' 'hdw4s-slot-webroot@*' 2>/dev/null | awk '{print $1}' |
+  while read -r unit; do
+    at="$(systemctl show -p InactiveEnterTimestamp --value --timestamp=unix "${unit}" \
+          2>/dev/null)" || continue
+    at="${at#@}"
+    case "${at}" in ''|*[!0-9]*) continue ;; esac
+    [ "${at}" -lt "$1" ] || echo "${unit}"
   done
 }
 
@@ -959,6 +1044,38 @@ missing="$(unmet_depends "${workdir}/${asset}" | tr '\n' ' ')"
   die
 }
 
+# --- THE CLIENT BEFORE THE SERVER -------------------------------------------
+# Every session start asks dpkg which Selkies is installed and refuses unless a
+# verified client for THAT version is published. Installing first and fetching
+# the client after left a window -- a download of minutes, plus the check --
+# in which every start of either kind failed with "no verified web client",
+# on every upgrade (found by reading, 2026-12-12). So the client is verified
+# against the server unpacked from this very .deb and published before dpkg
+# runs; the window shrinks to dpkg itself, and straddled_sessions() below
+# catches what starts inside that. Measured on 2.3.0: the unpacked binary runs
+# on its own bundled libraries (RUNPATH $ORIGIN/../lib/selkies) and serves
+# its client file for file. A client published for a version that then fails
+# to install is never asked for, because nothing reports that version.
+#
+# The scratch server runs as nobody, so the unpacked tree must be reachable:
+# the private directory is opened to traversal only, never to listing.
+echo -n '  Unpacking the new server to check its web client against...'
+chmod 0711 "${workdir}"
+mkdir -m 0755 "${workdir}/unpacked"
+if ! dpkg-deb -x "${workdir}/${asset}" "${workdir}/unpacked"; then
+  echo ' failed.'
+  echo 'hdw4s: could not unpack the new package; nothing has been changed.' >&2
+  die
+fi
+echo ' done.'
+if ! install_client "${workdir}/unpacked${PREFIX}/bin/selkies"; then
+  echo 'CRITICAL: the new release has no web client this can serve gated.' >&2
+  echo '  Nothing has been installed; the sessions keep the current version.' >&2
+  die
+fi
+rm -rf "${workdir}/unpacked"
+
+swap_began="$(date +%s)"
 echo -n '  Installing...'
 if ! install_deb "${workdir}/${asset}"; then
   echo 'CRITICAL: dpkg could not install the new package.' >&2
@@ -978,17 +1095,29 @@ else
   die
 fi
 
-if ! install_client; then
-  echo 'CRITICAL: the new release has no web client this can serve gated.' >&2
-  rollback "${previous}" || die
-  die
-fi
-
 # Only now, with a package that installs and loads, are the bytes worth
 # keeping: caching a .deb that has never worked would give the next failure a
 # rollback target that is itself broken.
 cache_deb "${wanted}" "${workdir}/${asset}" "${sum}" "${current}"
 refresh_slots
+
+# A start that straddled dpkg runs a client and a server of different
+# versions, and it can come up healthy and be taken by a visitor; nothing else
+# would ever notice. Such a desktop is at most minutes old, so it is restarted
+# even if somebody is on it -- the one exception to the rule below, and the
+# only way it gets a consistent pair. A start that FAILED inside the window is
+# named: a named desktop retries by itself, a pool one (Restart=no) does not.
+settle_starts
+mapfile -t straddled < <(straddled_sessions)
+if [ "${#straddled[@]}" -gt 0 ]; then
+  echo "Ending ${#straddled[@]} session(s) that started during the swap" \
+       "with a mismatched client and server:"
+  printf '  %s\n' "${straddled[@]}"
+  renew "${straddled[@]}"
+fi
+while read -r unit; do
+  echo "  ${unit} failed to start during the swap."
+done < <(failed_since "${swap_began}")
 
 # --- RESTART WHAT IS SAFE TO RESTART ----------------------------------------
 # No --all. Instances stay loaded but inactive because the proxy unit requires
@@ -1000,7 +1129,8 @@ refresh_slots
 # leave exactly one kind of session running the old streaming server, silently
 # and for as long as it stayed up.
 mapfile -t units < <(systemctl list-units --plain --no-legend --state=active \
-                       'hdw4s@*' 'hdw4s-ephemeral@*' | awk '{print $1}')
+                       'hdw4s@*' 'hdw4s-ephemeral@*' | awk '{print $1}' |
+                     grep -vxF -f <(printf '%s\n' "${straddled[@]}" _) || :)
 # Sessions are socket-activated and are not started at boot, so this list is
 # normally empty and this is the branch nearly every upgrade takes. That is why
 # the smoke test above runs unconditionally and before this point: an upgrade
@@ -1120,7 +1250,22 @@ done
   exit 0
 }
 
-units=("${idle[@]}")
+# A pool desktop is ENDED, not restarted: there is nobody on it, and its next
+# visitor gets a fresh one anyway. "systemctl restart" on one is not a restart:
+# the stop half runs the teardown, which deletes the environment file the start
+# half then needs, so it ends FAILED and the health check below read that as a
+# bad upgrade and rolled it back (measured on a test box, 2026-12-12: "Failed to
+# load environment files", unit failed). Only named desktops come back up here.
+mapfile -t pool < <(printf '%s\n' "${idle[@]}" | grep '^hdw4s-ephemeral@' || :)
+mapfile -t units < <(printf '%s\n' "${idle[@]}" | grep -v '^hdw4s-ephemeral@' || :)
+[ "${#pool[@]}" -eq 0 ] || {
+  echo "Ending ${#pool[@]} idle pool desktop(s); their next visitor gets the new version."
+  systemctl stop "${pool[@]}" || :
+}
+[ "${#units[@]}" -gt 0 ] || {
+  echo "Upgrade to v${wanted} successful."
+  exit 0
+}
 echo -n "Restarting ${#units[@]} idle session(s)..."
 systemctl restart "${units[@]}" || :
 

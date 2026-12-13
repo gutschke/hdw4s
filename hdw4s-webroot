@@ -122,6 +122,17 @@ cmd_build() {
   rm -rf "${stage}"
   cp -a "${src}" "${stage}"
 
+  # WHICH SELKIES THIS CLIENT IS, read from the tree just copied: the verified
+  # tree lives at <cache>/<version>/web, so its parent's name is the version it
+  # was proven against -- derived from the copy, never asked of dpkg a second
+  # time, because dpkg's answer can change between two questions while an
+  # upgrade is running. hdw4s-update compares it with the server a session is
+  # actually running, to find a start that straddled a Selkies swap: client
+  # from one version, server from the other. Nothing secret -- the tree is
+  # upstream's client for that version, byte for byte, and says so already.
+  printf '%s\n' "$(basename "$(dirname "${src}")")" > "${stage}/hdw4s-selkies-version" ||
+    die 'could not record the client version'
+
   # Carry the running session's published identity across the swap. The packaged tree
   # has no hdw4s-incarnation, so the copy above silently drops the one the live tree is
   # serving -- measured on a live slot, where a re-mint had stripped it and nothing
