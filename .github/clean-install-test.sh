@@ -457,11 +457,12 @@ else
   fail "no verified web client: ${client}"
 fi
 
-# 3. The libraries the encoders are linked against and the programs the input
-#    path forks, which no amount of reading the scripts can reveal: a missing
-#    libva-x11-2 does not stop the server starting, it logs one line and then
-#    serves a desktop that cannot encode.
-for pkg in libva-x11-2 libva-drm2 libdrm2 libpulse0 libgbm1 libegl1 \
+# 3. The libraries the server opens by name at run time and the programs it
+#    forks, which no amount of reading the scripts can reveal: a missing one
+#    does not stop the server starting, it logs one line and then serves a
+#    desktop that cannot encode, or has no sound. The same list as the second
+#    half of debian/control's Depends.
+for pkg in libpulse0 libva2 libva-drm2 libxcb1 libx11-6 libgbm1 libegl1 \
            xdotool x11-xserver-utils; do
   if [ "$(dpkg_field 'db:Status-Status' "${pkg}")" = 'installed' ]; then
     printf '  %-33s installed\n' "${pkg}"
@@ -529,7 +530,7 @@ else
 fi
 
 echo '  programs the server shells out to:'
-for prog in xdotool xset xrandr; do
+for prog in xdotool xrandr xrdb; do
   if run sh -c "command -v ${prog} >/dev/null"; then
     printf '    %-16s ok\n' "${prog}"
   else

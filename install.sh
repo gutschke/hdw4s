@@ -80,24 +80,21 @@ done
 #
 # The libraries are checked through the package manager rather than by looking
 # for a file, because a missing one does not stop Selkies starting: it logs a
-# single line about striped encoding being unavailable and then serves a desktop
-# that cannot encode. libva-x11-2 is the one that actually goes missing on a
-# server install.
-for pkg in libpulse0 libxcb1 libxkbcommon0 libx11-xcb1 libva2 libva-drm2 \
-           libva-x11-2 libdrm2 libgbm1 libegl1 libwayland-server0 \
-           libpixman-1-0 libxcb-render0 libxcb-shm0 libxcb-dri3-0 libxfixes3 \
-           libxext6 libice6 libsm6; do
+# line and then serves a desktop that cannot encode, or has no sound. These are
+# the libraries the server opens by name at run time (debian/control says how
+# that list was read).
+for pkg in libpulse0 libva2 libva-drm2 libxcb1 libx11-6 libgbm1 libegl1; do
   [ "$(dpkg-query -W -f='${db:Status-Status}' "${pkg}" 2>/dev/null)" = 'installed' ] ||
     missing="${missing} ${pkg}"
 done
 
 # Three programs the streaming server forks, which no library check can see.
-# xdotool is the fallback for every keysym XTEST cannot inject directly, and
-# xset and xrandr are read and driven by the input and resize paths. xsel is
-# gone: the clipboard is handled in-process now.
+# xdotool is the fallback for every keysym XTEST cannot inject directly, xrandr
+# is read and driven by the resize path, and xrdb carries the display density.
+# xset and xsel are gone: Selkies 2.3 runs neither.
 command -v xdotool >/dev/null || missing="${missing} xdotool"
 command -v xrandr  >/dev/null || missing="${missing} x11-xserver-utils"
-command -v xset    >/dev/null || missing="${missing} x11-xserver-utils"
+command -v xrdb    >/dev/null || missing="${missing} x11-xserver-utils"
 # And the one that compiles the visitor desktops' settings policy: without it
 # the pool's desktops start from stock GNOME defaults instead of the lockdown,
 # and nothing fails to say so.
