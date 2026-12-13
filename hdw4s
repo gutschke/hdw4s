@@ -3621,15 +3621,18 @@ ${upstream}
         add_header          Cache-Control "no-cache" always;
 
         # If you add a Content-Security-Policy here -- and a hardened proxy
-        # usually does -- script-src must allow blob:. The streaming server
-        # plays audio through an AudioWorklet it loads from a blob URL, and a
-        # policy without it takes the sound away and nothing else: the picture,
-        # the input and the resizing all keep working, the audio packets go on
-        # arriving, and the page retries loading the worklet for as long as it
-        # is open. Allowing blob: under default-src is not enough, because
-        # script-src overrides it for worklets.
+        # usually does -- script-src must allow both data: and blob:. The
+        # streaming server's client loads its audio playback and microphone
+        # AudioWorklets from data: URLs and its decoder workers from blob: URLs.
+        # A policy without data: takes the sound away in both directions and
+        # nothing else: the picture, the input and the resizing all keep
+        # working, the audio packets go on arriving, and the page retries
+        # loading the worklet for as long as it is open. Allowing them under
+        # default-src is not enough, because script-src overrides it for
+        # worklets and workers. If the policy already allows 'unsafe-inline',
+        # data: adds no new way to run injected script.
         #
-        #   add_header Content-Security-Policy "... script-src 'self' blob: ...";
+        #   add_header Content-Security-Policy "... script-src 'self' data: blob: ...";
 EOF
   if [ -n "${pw}" ]; then
     cat <<EOF

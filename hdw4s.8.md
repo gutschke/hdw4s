@@ -1451,6 +1451,15 @@ runs and always will.
 The remedy for all of it is the same as it has always been, and it is why
 `HDW4S_PROXIES` exists; this only raises what is lost by getting it wrong.
 
+A proxy that adds a `Content-Security-Policy` must allow both `data:` and
+`blob:` in `script-src`. The streaming server's web client loads its audio
+playback and microphone worklets from `data:` URLs and its decoder workers from
+`blob:` URLs, and `script-src` overrides `default-src` for both. Without
+`data:` the desktop has no sound in either direction while everything else
+works, and the page retries the worklet for as long as it is open. Where the
+policy already allows `'unsafe-inline'`, `data:` adds no new way to run injected
+script. `hdw4s proxy` prints the line to adapt.
+
 The package owns one nftables table, `inet hdw4s`. It restricts and does not
 grant. A drop in this table overrides any other table's accept, so the port
 block can be closed reliably. An accept in it is only advisory: if another

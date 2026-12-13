@@ -631,6 +631,8 @@ And the streaming server offers more than a desktop unless it is told not to\. I
 .P
 The remedy for all of it is the same as it has always been, and it is why \fBHDW4S_PROXIES\fR exists; this only raises what is lost by getting it wrong\.
 .P
+A proxy that adds a \fBContent\-Security\-Policy\fR must allow both \fBdata:\fR and \fBblob:\fR in \fBscript\-src\fR\. The streaming server's web client loads its audio playback and microphone worklets from \fBdata:\fR URLs and its decoder workers from \fBblob:\fR URLs, and \fBscript\-src\fR overrides \fBdefault\-src\fR for both\. Without \fBdata:\fR the desktop has no sound in either direction while everything else works, and the page retries the worklet for as long as it is open\. Where the policy already allows \fB'unsafe\-inline'\fR, \fBdata:\fR adds no new way to run injected script\. \fBhdw4s proxy\fR prints the line to adapt\.
+.P
 The package owns one nftables table, \fBinet hdw4s\fR\. It restricts and does not grant\. A drop in this table overrides any other table's accept, so the port block can be closed reliably\. An accept in it is only advisory: if another firewall on the machine drops the packet first, nothing here brings it back, so opening the block to the proxy may need a rule wherever that firewall is configured\.
 .P
 The rules cover the whole port block rather than the ports currently in use\. A rule written per session goes stale the moment a session moves, which is how a firewall ends up guarding a port nothing listens on while live sessions sit unprotected beside it\.
