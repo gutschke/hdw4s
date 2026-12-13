@@ -1440,11 +1440,12 @@ something the session checks. So where an unauthenticated reach at a session
 port once meant a connection that was refused, it now means one that can take a
 running desktop away from the person at it.
 
-And the streaming server offers more than a desktop unless it is told not to.
-Its own defaults serve a file manager over the user's `Desktop` directory,
-accept uploads into it, and admit extra viewers and gamepad players to a live
-session. hdw4s turns each of those off at the server, by name rather than by relying on a default, because
-they share a URL prefix with the stream and a proxy cannot separate them. Two
+And the streaming server offers more than a desktop. hdw4s sets each of those
+features at the server, by name rather than by relying on a default, and locks
+them so a client cannot change them, because they share a URL prefix with the
+stream and a proxy cannot separate them: file transfers are on, in both
+directions, and limited to the account's `Downloads` folder; gamepads, extra
+players, the command and metrics endpoints and the agent interface are off. Two
 endpoints, `/api/status` and `/api/health`, answer before any authentication
 runs and always will.
 
