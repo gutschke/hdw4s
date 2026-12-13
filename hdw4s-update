@@ -627,7 +627,7 @@ straddled_sessions() {
     stamp="$(cat "${webroot}/${inst}/hdw4s-selkies-version" 2>/dev/null)" || continue
     [ -n "${stamp}" ] || continue
     cg="$(systemctl show -p ControlGroup --value "${unit}" 2>/dev/null)" || continue
-    [ -n "${cg}" ] && [ -d "${cgroot}${cg}" ] || continue
+    if [ -z "${cg}" ] || [ ! -d "${cgroot}${cg}" ]; then continue; fi
     server=''
     while read -r pid; do
       exe="$(readlink "/proc/${pid}/exe" 2>/dev/null)" || continue
