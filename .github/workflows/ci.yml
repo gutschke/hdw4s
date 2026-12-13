@@ -43,14 +43,35 @@ jobs:
           # xdg-user-dirs because tests.sh runs the real xdg-user-dirs-update
           # against the guard that keeps it from recreating a home's folders,
           # and fails rather than skips without it.
+          #
+          # Everything comes from Ubuntu's archive, so the runner image's own
+          # packages.microsoft.com sources are set aside first: on 2026-12-13
+          # that host answered 403, apt-get update failed every time, and
+          # nothing was installed.
+          #
+          # And the step fails when the last attempt does. It used to fall
+          # through, so that outage surfaced as a failed build and a skipped
+          # man-page check rather than as what it was.
+          for f in $(sudo grep -rlE 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null); do
+            echo "setting aside ${f}"
+            sudo mv "${f}" "${f}.disabled"
+          done
+          ok=''
           for attempt in 1 2 3; do
-            sudo apt-get update -qq && \
-            sudo apt-get install -y --no-install-recommends \
-              build-essential debhelper dpkg-dev fakeroot groff-base \
-              lintian shellcheck ronn xdg-user-dirs && break
+            if sudo apt-get update -qq &&
+               sudo apt-get install -y --no-install-recommends \
+                 build-essential debhelper dpkg-dev fakeroot groff-base \
+                 lintian shellcheck ronn xdg-user-dirs; then
+              ok=1
+              break
+            fi
             echo "apt attempt ${attempt} failed; retrying"
             sleep 5
           done
+          if [ -z "${ok}" ]; then
+            echo "::error::build and check dependencies could not be installed"
+            exit 1
+          fi
 
       # The /shared tool's tests mount real filesystems with real flags, which an
       # unprivileged user may do only in a user namespace of its own (unshare
