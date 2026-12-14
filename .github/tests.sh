@@ -6772,6 +6772,12 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
     'lets more than a click through'
   arm 'a refusal registered inside boot() is refused' \
     's/^  function boot(){$/  function boot(){ void refuseUnderCard;/' 'registered inside or after'
+  arm 'a withdrawal that clicks the card is refused' \
+    's/^    gate.hidden = true;$/    go.click(); gate.hidden = true;/' 'contains .click('
+  # (d)'s ORDER check, reached: the call count stays at two, so only the order can refuse.
+  arm 'a probe asked before the stream-stopped check is refused' \
+    's/^        if (sendProbe()) { probes++; probeAt = now; return; }$/        if (probes < 0) { probes++; probeAt = now; return; }/; s/^    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }$/    if (0 \&\& sendProbe()) {}\n    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }/' \
+    'sends its probe before it consults streamPaused()'
   arm 'a verdict write spelled without spaces is refused' \
     's/^    hearTransport();$/    hearTransport(); if (0) verdict=0;/' 'only 4 of them in the checked form'
 )
@@ -9977,7 +9983,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1957  # update when tests are added; a wrong number is the point
+EXPECTED=1961  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then

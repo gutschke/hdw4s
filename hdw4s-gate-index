@@ -2092,7 +2092,8 @@ if sorted(_writes) != sorted(["verdict = 0;"] * 3 + ["verdict = level;"]) \
 # (c) THE WITHDRAWAL CONNECTS NOTHING. It takes a card down and that is all: a reload,
 # a boot or a SETTINGS from here would be a reconnect nobody clicked for, which can
 # evict whoever holds the desktop. And it is bound to the socket the card went up on.
-for _bad in ("boot(", "location.reload", "selkiesCoreInitialize", "SETTINGS", ".send("):
+for _bad in ("boot(", "location.reload", "selkiesCoreInitialize", "SETTINGS", ".send(",
+             ".click("):   # a click on the card's button reaches boot() (seat C, S4)
     if _bad in _wd:
         raise SystemExit("hdw4s-gate-index: withdrawDropped() contains %s. Taking a card "
                          "down must not connect anything -- refusing to build" % _bad)
