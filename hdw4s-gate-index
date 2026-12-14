@@ -614,11 +614,27 @@ __ACT__
     var s = document.getElementById('status-display');
     if (s) s.textContent = '';
   }
+  // THE STRONGEST VERDICT WINS (PM ruling 2026-12-13, stall-card repair §2). It used to
+  // be the FIRST: lost() returned as soon as any card was up, so a tab that had shown
+  // "lost its connection" because its screen went still never learned that somebody
+  // then took the desktop -- measured both ways on GNOME 50 (M8): a still tab showed
+  // 'stalled', a moving one 'status'. The dangerous case was the vague one.
+  //
+  // So a verdict is a LEVEL -- 0 none, 1 DROPPED, 2 LOST -- and may only rise. A
+  // takeover arriving under DROPPED replaces it IN PLACE and does nothing else. LOST
+  // is never lowered here: only the card's own button clears it (boot() resets the
+  // level). A card that is up for a reason that is not a verdict -- the arrival card --
+  // has level 0 and is never replaced by one, exactly as before.
+  var verdict = 0;
   function lost(why, said){
     if (SECONDARY) { window.__hdw4sLost = why; return; }   // recorded, never rendered
-    if (!booted || !gate.hidden) return;
+    if (!booted) return;
     var taken = why === 'kill' || why === 'close4001' || why === 'status' ||
+                why === 'superseded' ||
                 (why === 'alert' && /superseded|primary client/i.test(String(said || '')));
+    var level = taken ? 2 : 1;
+    if (!gate.hidden && !(verdict > 0 && level > verdict)) return;   // never lower
+    verdict = level;
     window.__hdw4sLost = why; window.__hdw4sLostTaken = taken;
     quietBanner(); show(taken ? LOST : DROPPED, LOST_GO);
   }
@@ -874,6 +890,58 @@ __ACT__
     return document.hidden;
   }
 
+  // THE TAKEOVER, HEARD ON THE CLIENT'S OWN SOCKET. The WebSocket wrapper above cannot
+  // see it: the socket lives in a worker. But the client publishes its page-side handle
+  // on that socket as window.selkiesTransport (selkies-ws-core.ts, "the page-side handle
+  // on the session socket, which itself runs in a worker"; present in 2.0.0 and 2.3.0),
+  // and that handle re-emits every server text and the close. Selkies 2.3.0 supersedes
+  // a client with a "KILL " text and then close(1000, "Superseded by new client")
+  // (handler.rs kill_superseded). Either is a takeover. The handle is REPLACED on each
+  // in-place reconnect, so it is re-attached whenever it changes; attaching twice to the
+  // same object is avoided, and an absent handle simply leaves #status-display as the
+  // signal, which is what this page had before.
+  var heardTransport = null;
+  function hearTransport(){
+    var t = window.selkiesTransport;
+    if (!t || t === heardTransport || typeof t.addEventListener !== 'function') return;
+    heardTransport = t;
+    t.addEventListener('message', function(ev){
+      var d = ev && ev.data;
+      if (typeof d === 'string' && d.lastIndexOf('KILL ', 0) === 0) lost('kill', d);
+    });
+    t.addEventListener('close', function(ev){
+      if (ev && ev.code === 4001) lost('close4001');
+      else if (ev && /superseded/i.test(String(ev.reason || ''))) lost('superseded', ev.reason);
+    });
+  }
+
+  // NO INPUT LEAVES THIS PAGE WHILE A CARD IS UP, AND THAT IS NOW ON PURPOSE (PM ruling
+  // 2026-12-13, stall-card repair §3). A card that says the connection is lost while
+  // keystrokes still flow underneath misstates the page in the direction that matters;
+  // and if a superseded socket was never told (Selkies writes the KILL only within 2 s),
+  // that input could land in somebody else's desktop. Measured before this existed: 0
+  // chunks after typing under the card (M9) -- moderate evidence of an ACCIDENTAL refusal.
+  //
+  // Captured on the window, in the capture phase, registered before the client's own
+  // listeners exist, so the client never sees the event. The card's own controls are
+  // the one exception: an event whose target is inside the gate passes. Nothing is
+  // queued or replayed. Only after boot: before it the client is not running and the
+  // arrival card needs its keyboard. What it cannot stop: anything the client reads
+  // without a DOM event (it has gamepads off here); R7 checks the wire.
+  function refuseUnderCard(ev){
+    if (!booted || gate.hidden) return;
+    if (ev.target && ev.target.nodeType === 1 && gate.contains(ev.target)) return;
+    ev.stopImmediatePropagation();
+    if (ev.cancelable) ev.preventDefault();
+  }
+  ['keydown','keyup','keypress','beforeinput','input','compositionstart',
+   'compositionupdate','compositionend','paste','cut','copy','drop','dragover',
+   'mousedown','mouseup','mousemove','click','dblclick','auxclick','contextmenu',
+   'pointerdown','pointerup','pointermove','wheel',
+   'touchstart','touchmove','touchend','touchcancel'].forEach(function(t){
+    window.addEventListener(t, refuseUnderCard, {capture: true, passive: false});
+  });
+
   var last = -1, still = 0, everMoved = false;
   // Reset on the way back as well as on the way out. A tab that has just been shown
   // again has a pipeline that is restarting, so the first tick or two after it
@@ -881,12 +949,16 @@ __ACT__
   // step later.
   document.addEventListener('visibilitychange', function(){ still = 0; last = -1; });
   setInterval(function(){
-    if (SECONDARY || !booted || !gate.hidden) { still = 0; return; }
-    if (streamPaused()) { still = 0; last = -1; return; }
-    // Cheap, and it is what makes a repeat loss show the card at once rather than
-    // ten seconds later: lost() no-ops once the card is up, so this costs one
-    // regexp against a short string twice a second.
+    if (SECONDARY || !booted) { still = 0; return; }
+    // THE TAKEOVER DETECTORS RUN FIRST, AND BEHIND ANY CARD. They used to run only with
+    // the card down, so once the backstop had shown DROPPED nothing looked again, and a
+    // takeover that followed was shown as "lost its connection" for ever (M8, GNOME 50,
+    // 2026-12-13). lost() decides whether a reading may replace what is up; this only
+    // has to keep asking. Cheap: one regexp against a short string twice a second.
+    hearTransport();
     checkStatus();
+    if (!gate.hidden) { still = 0; return; }
+    if (streamPaused()) { still = 0; last = -1; return; }
     var n = window.videoChunksReceived || 0;
     if (n > 0) everMoved = true;
     still = (n === last) ? still + 1 : 0; last = n;
@@ -1383,7 +1455,7 @@ __ACT__
       location.reload();
       return;
     }
-    window.__hdw4sBooted = true; window.__hdw4sLost = null;
+    window.__hdw4sBooted = true; window.__hdw4sLost = null; verdict = 0;
     var r = roleOf();
     if (r) notice(r); else mountShare();
     if (BADKNOB.length && !r) notice('ignored: ' + BADKNOB.join('; '));
@@ -1848,6 +1920,65 @@ if _body.index("streamPaused()") > _body.index("still >= 20"):
     raise SystemExit("hdw4s-gate-index: the stall backstop counts before it asks "
                      "whether the stream was stopped on purpose. The question has to "
                      "come first or the count is already wrong -- refusing to build")
+
+# THE TAKEOVER DETECTORS MUST RUN BEHIND A CARD, AND A CARD MAY ONLY GET STRONGER
+# (guards (a), (b) and (g) of PM-RULING-stall-card-repair, 2026-12-13). The defect:
+# "first verdict wins". The tick returned while any card was up, before it asked
+# whether the desktop had been taken, and lost() returned too -- so a tab that had
+# shown "lost its connection" because its screen was still kept saying so after
+# somebody opened the desktop elsewhere (measured both ways on GNOME 50). Each part is
+# an early return or an ordering that a tidy-up would restore without anything in a
+# browser-free suite noticing.
+#
+# WHAT THEY CANNOT SEE: whether the detectors fire. R2 and R2b are the runtime arms.
+for _needle in ("hearTransport()", "checkStatus()"):
+    if _needle not in _body:
+        raise SystemExit("hdw4s-gate-index: the stall backstop's tick no longer calls %s, "
+                         "so a takeover behind a card goes unnoticed -- refusing to build"
+                         % _needle)
+    if "gate.hidden" not in _body or _body.index(_needle) > _body.index("gate.hidden"):
+        raise SystemExit("hdw4s-gate-index: the tick returns for a card before it calls "
+                         "%s. That is 'first verdict wins': a takeover after a DROPPED "
+                         "card is shown as a lost connection for ever -- refusing to build"
+                         % _needle)
+_lost = re.search(r"function lost\(why, said\)\{(.*?)\n  \}", html, re.S)
+if _lost is None:
+    raise SystemExit("hdw4s-gate-index: lost() could not be found in the page about to "
+                     "be written -- refusing to build, because the guards on it would "
+                     "pass by not looking")
+_lost = _lost.group(1)
+if re.search(r"if \(!booted \|\| !gate\.hidden\) return;", _lost):
+    raise SystemExit("hdw4s-gate-index: lost() returns again whenever a card is up, so a "
+                     "takeover can never replace a DROPPED card -- refusing to build")
+if "level > verdict" not in _lost:
+    raise SystemExit("hdw4s-gate-index: lost() no longer compares the new verdict with "
+                     "the one shown. Without it a verdict may be LOWERED -- a takeover "
+                     "card replaced by 'lost its connection' -- refusing to build")
+# (g) LOST IS CLEARED ONLY BY THE CARD'S BUTTON. The level is set in lost() and reset
+# in boot(), which the button reaches; nowhere else may write it. Seat C's R2(v) --
+# "later liveness never lowers LOST" -- cannot be produced at runtime, so this stands in.
+_writes = re.findall(r"(?<![\w.])verdict = [^;]*;", html)
+if sorted(_writes) != sorted(["verdict = 0;", "verdict = 0;", "verdict = level;"]) \
+        or "var verdict = 0;" not in html \
+        or "window.__hdw4sLost = null; verdict = 0;" not in html:
+    raise SystemExit("hdw4s-gate-index: the verdict level is written somewhere other than "
+                     "its declaration, lost() and boot() (found %r). A second writer can "
+                     "take a takeover card down without the person pressing anything -- "
+                     "refusing to build" % (_writes,))
+# AND NO INPUT LEAVES THE PAGE UNDER A CARD (§3 of the same ruling). Checked on the
+# listener, because the defect it prevents -- keystrokes into a desktop the card says is
+# gone, possibly somebody else's -- is invisible to every test that does not type.
+_ref = re.search(r"function refuseUnderCard\(ev\)\{(.*?)\n  \}", html, re.S)
+if _ref is None or "stopImmediatePropagation()" not in _ref.group(1) \
+        or "gate.hidden" not in _ref.group(1) \
+        or "window.addEventListener(t, refuseUnderCard, {capture: true" not in html:
+    raise SystemExit("hdw4s-gate-index: input under a card is no longer refused in the "
+                     "capture phase. Keystrokes would reach a desktop the card says is "
+                     "lost -- refusing to build")
+for _ev in ("'keydown'", "'pointerdown'", "'wheel'", "'paste'", "'touchstart'"):
+    if _ev not in html.split("function refuseUnderCard", 1)[1][:2000]:
+        raise SystemExit("hdw4s-gate-index: input under a card no longer refuses %s -- "
+                         "refusing to build" % _ev)
 
 # THE CARD MAY NOT POINT AT A DOOR THAT DOES NOT SERVE THE PAGE, checked on the bytes
 # about to be written rather than on the template, for the same reason the two guards

@@ -6659,6 +6659,59 @@ echo '== the stall backstop does not read a deliberately stopped stream as a los
     || has 'a backstop the guard cannot find is refused' "$(cat "${d}/rederr")" \
        'could not be found'
 )
+echo '== a card may only get stronger, the detectors run behind it, and no input passes it =='
+# THE DEFECT, from the GNOME 50 build round and then production 2.7.0 (2026-12-13): a
+# still screen ran out the backstop and showed "lost its connection", and from then on
+# nothing looked again -- the tick returned for the card before checkStatus(), and
+# lost() returned for any card -- so a takeover that followed was shown as a lost
+# connection (M8, measured both ways). PM-RULING-stall-card-repair guards (a), (b), (g),
+# and its §3: input under a card is refused on purpose. Each arm below is a tidy-up
+# that would restore the defect while the page still works in every other way.
+#
+# WHAT THIS DOES NOT TEST: whether the detectors fire, or whether the refusal stops
+# what the client reads. Those are the runtime arms R2, R2b and R7.
+(
+  d="$(mktemp -d)"; trap 'rm -rf "${d}"' EXIT
+  printf '%s' '<html><body><script type="module" src="./x.js"></script></body></html>' \
+    > "${d}/in.html"
+  "${ROOT}/hdw4s-gate-index" "${d}/in.html" "${d}/out.html" >/dev/null 2>"${d}/err" \
+    && has 'the shipped page asks about a takeover behind a card' "$(cat "${d}/out.html")" \
+       'hearTransport();' \
+    || bad 'the shipped page asks about a takeover behind a card' \
+       "the generator refused a good page: $(cat "${d}/err")"
+  arm() {   # arm <name> <sed expression> <words the refusal must say>
+    sed "$2" "${ROOT}/hdw4s-gate-index" > "${d}/red"
+    if cmp -s "${d}/red" "${ROOT}/hdw4s-gate-index"; then
+      bad "$1" 'the red arm changed nothing, so it proves nothing'; return
+    fi
+    rm -f "${d}/redout.html"
+    python3 "${d}/red" "${d}/in.html" "${d}/redout.html" >/dev/null 2>"${d}/rederr" \
+      && bad "$1" 'it was accepted' \
+      || has "$1" "$(cat "${d}/rederr")" "$3"
+    hasnt "$1 (and writes no page)" "$(ls "${d}")" 'redout.html'
+  }
+  arm 'a tick that returns for a card before asking is refused' \
+    's/^    hearTransport();$/    if (!gate.hidden) { still = 0; return; }\n    hearTransport();/' \
+    'first verdict wins'
+  arm 'a tick that no longer listens on the transport is refused' \
+    's/^    hearTransport();$//' 'no longer calls hearTransport()'
+  arm 'a lost() that returns for any card is refused' \
+    's/^    if (!booted) return;$/    if (!booted || !gate.hidden) return;/' \
+    'returns again whenever a card is up'
+  arm 'a lost() without the never-lower comparison is refused' \
+    's/!(verdict > 0 \&\& level > verdict)/!(verdict > 0)/' 'no longer compares'
+  arm 'a second writer of the verdict is refused' \
+    's/^  function hearTransport(){$/  function hearTransport(){ verdict = 0;/' \
+    'written somewhere other than'
+  arm 'input refusal outside the capture phase is refused' \
+    's/{capture: true, passive: false}/{passive: false}/' 'no longer refused in the capture phase'
+  arm 'input refusal that lets the event through is refused' \
+    's/^    ev.stopImmediatePropagation();$//' 'no longer refused in the capture phase'
+  arm 'input refusal that forgets a kind of input is refused' \
+    "s/'pointerdown','pointerup'/'pointerup'/" "no longer refuses 'pointerdown'"
+  arm 'a lost() the guard cannot find is refused' \
+    's/^  function lost(why, said){$/  function lost(why, said, x){/' 'could not be found'
+)
 
 echo '== the starting veil keeps every way out it claims to have =='
 # THE DEFECT, reported by the owner 2026-09-26: "frequently, i just get a black
