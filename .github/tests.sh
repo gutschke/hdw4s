@@ -6892,7 +6892,7 @@ echo '== the starting veil keeps every way out it claims to have =='
   # exists to catch, arriving in arm 3. When that line changes again, change this
   # with it, and check the mutation still REMOVES the question rather than merely
   # failing to match.
-  sed "s|      if (document.visibilityState === 'hidden' \|\| streamPaused()) { armCard(); return; }|      if (false) { armCard(); return; }|" \
+  sed "s|      if (document.visibilityState === 'hidden' \|\| streamPaused()) {$|      if (false) {|" \
     "${ROOT}/hdw4s-gate-index" > "${d}/redv3"
   redv "${d}/redv3" \
     && bad 'a veil that counts a stopped stream is refused' 'it was accepted' \

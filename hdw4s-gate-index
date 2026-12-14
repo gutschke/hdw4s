@@ -335,7 +335,7 @@ __ACT__
   // 2026-12-14). Selkies 2.3 keeps isVideoPipelineActive in a module-private variable,
   // so the window places streamPaused() used to read are never filled, and a person who
   // turned video off from the toolbar on a visible tab was told "lost its connection"
-  // (2.7.0: card 6.9 s after the toggle, measured on ct154). The client does say it, on
+  // (2.7.0: card 6.9 s after the toggle, measured on GNOME 46). The client does say it, on
   // this window: pipelineStatusUpdate {video} on every socket open, after the server's
   // VIDEO_STOPPED / VIDEO_STARTED, and when a tab is hidden or shown. Only LISTENED to:
   // the page must never post one, because the client takes that message as an input too.
