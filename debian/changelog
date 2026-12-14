@@ -1,3 +1,38 @@
+hdw4s (2.7.1) unstable; urgency=medium
+
+  * Fixed: a still desktop no longer shows "This tab lost its connection".
+    The page now asks the server for a fresh picture before deciding, and
+    reports a real loss within 15 to 16.5 seconds of the last frame it
+    received (up to 18 seconds after the network or server stops).
+  * Fixed: turning video off from the client's toolbar no longer shows the
+    lost-connection card.
+  * A takeover now replaces a lost-connection card with "opened somewhere
+    else". A lost-connection card is withdrawn by itself only when frames
+    return on the same connection. Input is refused while any card is
+    shown, and is never replayed.
+  * Not covered, said plainly: motion under pointer lock, and returning to
+    the tab with new clipboard text, could not be tested in our automated
+    browser; they are untested, not known safe. Click and wheel cannot
+    reach the desktop under a card because the card covers it; the refusal
+    itself was not exercised for those two. A frozen X11 capture on a live
+    connection is not detected. None of this applies to GNOME 50, which
+    this release does not ship.
+  * A short network drop still shows no card. The client reconnects by
+    itself, and that can take the desktop back from a device that opened it
+    during the drop; that device is told. This is unchanged from 2.7.0.
+  * Cost: an idle tab now receives about 1.7 times the data of 2.7.0 (about
+    3.8 instead of 2.2 Mbit/s on our test desktop, one 10-minute run each).
+  * The comment `hdw4s proxy` prints, and the manual, now say a proxy's
+    Content-Security-Policy must allow data: as well as blob: in script-src,
+    or Selkies 2.3 has no sound in either direction. If the policy already
+    allows 'unsafe-inline', data: adds no new way to run injected script.
+  * The manual says what a #shared page gets on Selkies 2.3. The README
+    describes what is installed today. CI installs its dependencies from
+    Ubuntu alone and fails when it cannot. The test suite no longer prints a
+    missing-file error.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Mon, 14 Dec 2026 02:26:11 -0800
+
 hdw4s (2.7.0) unstable; urgency=medium
 
   * Runs on Selkies 2.3.0, which the updater now installs: one program with
