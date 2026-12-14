@@ -331,6 +331,31 @@ __ACT__
   var body = document.getElementById('hdw4s-body');
   var go   = document.getElementById('hdw4s-go');
   var booted = false;
+  // WHAT THE CLIENT SAYS ABOUT ITS OWN VIDEO (seat A, A-pause-signal.md; PM ruling
+  // 2026-12-14). Selkies 2.3 keeps isVideoPipelineActive in a module-private variable,
+  // so the window places streamPaused() used to read are never filled, and a person who
+  // turned video off from the toolbar on a visible tab was told "lost its connection"
+  // (2.7.0: card 6.9 s after the toggle, measured on ct154). The client does say it, on
+  // this window: pipelineStatusUpdate {video} on every socket open, after the server's
+  // VIDEO_STOPPED / VIDEO_STARTED, and when a tab is hidden or shown. Only LISTENED to:
+  // the page must never post one, because the client takes that message as an input too.
+  //   - Only messages this document posted to itself (source and origin) count.
+  //   - pipelineControl {video, enabled:true} -- the toolbar's Enable -- may only CLEAR a
+  //     pause, at once; its Disable is a request, not a fact, and waits for the server's
+  //     answer, so a Disable pressed at an already wedged server still gets its card.
+  //   - The client also posts video:false when a dropped socket's reconnect fails, so a
+  //     "false" counts only while the socket is OPEN (streamPaused below).
+  var videoSaid = null, videoHeard = false;
+  window.addEventListener('message', function(ev){
+    if (ev.source !== window || ev.origin !== location.origin) return;
+    var d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'pipelineStatusUpdate' && typeof d.video === 'boolean') {
+      videoSaid = d.video; videoHeard = true;
+    } else if (d.type === 'pipelineControl' && d.pipeline === 'video' && d.enabled === true) {
+      videoSaid = true;
+    }
+  });
 
   // --- the two knobs, and why a bad one is loud -------------------------------------
   // CFG is baked at generation; the query string wins over it. A value that is not one
@@ -875,21 +900,27 @@ __ACT__
   // frame counter alone, which is why the repair is not a longer timeout: a longer
   // timeout makes the wrong answer arrive later.
   //
-  // ASK THE CLIENT, DO NOT TIME IT. The client knows -- it tracks
-  // isVideoPipelineActive and logs "Received VIDEO_STOPPED" -- so there is a signal
-  // to consult. It is read through a whitelist of places it has been seen, and a
-  // FALSE reading is only trusted when it is explicit: if nothing here answers, the
-  // fall-back is document.hidden, which is the CAUSE the client acts on and is
-  // always available. An absent flag must not read as "the pipeline is running",
-  // which is the shape that would put this defect straight back.
+  // ASK THE CLIENT, DO NOT TIME IT. The client knows, and says so on this window
+  // (videoSaid, near the top of this script). Until 2026-12-14 this read a whitelist
+  // of window places where the flag "had been seen"; on Selkies 2.3 none of them is
+  // filled, so the guard worked for hidden tabs only, and turning video off from the
+  // toolbar brought the false card it exists to prevent. If nothing has been heard,
+  // the fall-back is document.hidden, which is the CAUSE the client acts on and is
+  // always available. An absent signal must not read as "the pipeline is running" on
+  // a hidden tab, which is the shape that would put the original defect straight back.
   function streamPaused(){
-    var c = window.selkiesCore || window.selkies || window;
-    if (typeof c.isVideoPipelineActive === 'boolean')
-      return !c.isVideoPipelineActive;
-    if (typeof window.isVideoPipelineActive === 'boolean')
-      return !window.isVideoPipelineActive;
+    // Paused = the client said video is off, on a socket that is OPEN, OR the tab is
+    // hidden (the cause the client itself acts on, always available). Nothing heard yet
+    // means document.hidden alone: an absent signal must never read as "paused" on a
+    // visible tab, nor as "running" on a hidden one. A wrong "paused" can delay a
+    // DROPPED card; it can never hide a takeover, whose detectors run before this.
+    if (videoSaid === false) {
+      var t = window.selkiesTransport;
+      if (t && t.readyState === 1) return true;
+    }
     return document.hidden;
   }
+
 
   // THE TAKEOVER, HEARD ON THE CLIENT'S OWN SOCKET. The WebSocket wrapper above cannot
   // see it: the socket lives in a worker. But the client publishes its page-side handle
@@ -990,6 +1021,7 @@ __ACT__
   //     live desktop. That is the Closed-handler repair's, not this page's.
   var probes = 0, probeAt = 0, probedOn = null, droppedOn = null, droppedAt = 0, droppedWhen = 0;
   var wdLast = -1, wdRises = 0;
+  var firstFrameAt = 0, canaried = false;
   // Reset on the way back as well as on the way out. A tab that has just been shown
   // again has a pipeline that is restarting, so the first tick or two after it
   // legitimately see no new frames -- and counting those is the same mistake one
@@ -1051,7 +1083,18 @@ __ACT__
     if (!gate.hidden) { withdrawDropped(window.videoChunksReceived || 0); still = 0; probes = 0; return; }
     if (streamPaused()) { still = 0; last = -1; probes = 0; return; }
     var n = window.videoChunksReceived || 0;
+    if (n > 0 && !everMoved) firstFrameAt = Date.now();
     if (n > 0) everMoved = true;
+    // THE CANARY. The client announces its video state on every socket open, before any
+    // frame, so a second after the first frame silence means the source has stopped
+    // speaking -- a Selkies that no longer posts it -- and the pause guard is back to
+    // document.hidden alone. Said once, where somebody reading the page will see it;
+    // the build cannot know which Selkies the page will run against.
+    if (everMoved && !videoHeard && !canaried && Date.now() - firstFrameAt > 1000) {
+      canaried = true;
+      note('no pipelineStatusUpdate from the client: a deliberate pause on a visible tab '
+           + 'cannot be told from a dead stream');
+    }
     still = (n === last) ? still + 1 : 0; last = n;
     if (still === 0) probes = 0;
     if (everMoved && still >= 20) {   // ~10 s with no frames: now ASK, do not conclude
@@ -1384,7 +1427,7 @@ __ACT__
 
   function veilUp(){
     if (!veilEl) return;
-    var t0 = Date.now();
+    var t0 = Date.now(), pausedFrom = 0;
     var patience = veilPatience();
     var gaveUp = false;
     // THE CARD IS SCHEDULED; THE SAMPLING IS NOT. Everything that could end the
@@ -1441,7 +1484,14 @@ __ACT__
       // Pushing the window out rather than cancelling it: if the stream never
       // resumes, nobody is looking at this tab, and the patience branch below
       // is likewise unreachable while paused. Both stay quiet together.
-      if (document.visibilityState === 'hidden' || streamPaused()) { armCard(); return; }
+      // A pause does not use up patience either (seat A, review of the pause signal):
+      // without this, the first unpaused tick after a long pause found the patience
+      // spent and offered "start another desktop" over a desktop that was fine.
+      if (document.visibilityState === 'hidden' || streamPaused()) {
+        if (!pausedFrom) pausedFrom = Date.now();
+        armCard(); return;
+      }
+      if (pausedFrom) { t0 += Date.now() - pausedFrom; pausedFrom = 0; }
       var n = paintedColours();
       if (n === 'waiting') { /* no surface yet: the patience below still bounds us */ }
       else if (n === null) { stop('cannot sample the picture; revealing'); return; }
@@ -2005,8 +2055,11 @@ if re.search(r"survives? being closed|survive being closed", _card):
 # not preceded by the consultation, where the person who did it is standing.
 #
 # WHAT IT CANNOT SEE: whether streamPaused() answers correctly. It checks that the
-# question is asked, not that the answer is right -- the answer is `unmeasured` and the
-# experiment that settles it is named in private/create-evidence/README.md.
+# question is asked, not that the answer is right. That gap was real: the answer was
+# wrong on a visible tab from the move to Selkies 2.3 until 2026-12-14, with this guard
+# green throughout. Guard (h) below now checks how the answer is formed; whether the
+# client still speaks is the page's runtime canary, because the build cannot see the
+# Selkies it will run against.
 _tick = re.search(r"setInterval\(function\(\)\{(.*?)\}, 500\);", html, re.S)
 if _tick is None:
     raise SystemExit("hdw4s-gate-index: the stall backstop's tick could not be found "
@@ -2204,6 +2257,40 @@ for _needle in ("(t.__hdw4sOpenedAt || 0) > droppedWhen", "if (wdRises < 2) retu
         raise SystemExit("hdw4s-gate-index: withdrawDropped() no longer requires %s. One "
                          "chunk, or frames on a socket that opened under the card, must not "
                          "take it down -- refusing to build" % _needle)
+
+# (h) THE PAUSE IS WHAT THE CLIENT SAID, ON AN OPEN SOCKET, OR A HIDDEN TAB -- and the
+# page only listens (PM ruling 2026-12-14; seat A's A-pause-signal.md). Each clause is
+# one way the defect comes back: reading window places Selkies 2.3 never fills (the
+# visible-tab false card); trusting "video off" on a socket that is not open (the
+# client says that when a reconnect FAILS, which would silence the backstop through an
+# outage); a listener that takes any window's message (a frame could forge a pause); a
+# listener registered after boot() (the first announcement goes unheard); the page
+# posting the message itself (the client takes it as an input and changes its state);
+# the toolbar's Disable taken as fact; and no canary when the client stops speaking.
+_spz = re.search(r"function streamPaused\(\)\{(.*?)\n  \}", html, re.S)
+_spz = _spz.group(1) if _spz else ""
+if not _spz or "isVideoPipelineActive" in _spz \
+        or "if (videoSaid === false) {" not in _spz or "t.readyState === 1" not in _spz \
+        or not _spz.rstrip().endswith("return document.hidden;") \
+        or _spz.index("videoSaid === false") > _spz.index("return document.hidden;"):
+    raise SystemExit("hdw4s-gate-index: streamPaused() no longer answers 'the client said "
+                     "video is off, on an OPEN socket, or the tab is hidden' -- refusing to "
+                     "build")
+_ml = re.search(r"window\.addEventListener\('message', function\(ev\)\{\n    if \(ev\.source "
+                r"!== window \|\| ev\.origin !== location\.origin\) return;(.*?)\n  \}\);", html, re.S)
+if _ml is None or html.index("videoSaid = d.video;") > html.index("function boot(){"):
+    raise SystemExit("hdw4s-gate-index: the pause listener is missing, accepts messages "
+                     "from other windows, or is registered after boot() -- refusing to build")
+if "videoSaid = false" in html or "d.enabled === true) {\n      videoSaid = true;" not in _ml.group(1):
+    raise SystemExit("hdw4s-gate-index: something other than the client's own status "
+                     "message can set a pause (the toolbar's Disable is a request, not a "
+                     "fact) -- refusing to build")
+if re.search(r"postMessage\([^;]*pipeline(StatusUpdate|Control)", html):
+    raise SystemExit("hdw4s-gate-index: the page posts a pipeline message itself. The "
+                     "client takes those as input -- refusing to build")
+if "!videoHeard && !canaried" not in _body or "canaried = true;" not in _body:
+    raise SystemExit("hdw4s-gate-index: the tick no longer reports a client that never "
+                     "announced its video state -- refusing to build")
 
 # THE CARD MAY NOT POINT AT A DOOR THAT DOES NOT SERVE THE PAGE, checked on the bytes
 # about to be written rather than on the template, for the same reason the two guards

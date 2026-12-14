@@ -6778,6 +6778,27 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
   arm 'a probe asked before the stream-stopped check is refused' \
     's/^        if (sendProbe()) { probes++; probeAt = now; return; }$/        if (probes < 0) { probes++; probeAt = now; return; }/; s/^    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }$/    if (0 \&\& sendProbe()) {}\n    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }/' \
     'sends its probe before it consults streamPaused()'
+  # (h) THE PAUSE SIGNAL (PM ruling 2026-12-14). Each arm is one way the visible-tab
+  # false card, or a silenced backstop, comes back.
+  arm 'a pause read from the old window places is refused' \
+    's/^    if (videoSaid === false) {$/    if (window.isVideoPipelineActive === false) return true;\n    if (videoSaid === false) {/' \
+    "no longer answers 'the client said"
+  arm 'a pause trusted on a socket that is not open is refused' \
+    's/^      if (t \&\& t.readyState === 1) return true;$/      return true;/' "no longer answers 'the client said"
+  arm 'a pause listener that takes any window is refused' \
+    's/^    if (ev.source !== window || ev.origin !== location.origin) return;$/    if (!ev) return;/' \
+    'accepts messages from other windows'
+  arm 'a pause listener registered after boot() is refused' \
+    's/^      videoSaid = d.video; videoHeard = true;$/      videoHeard = true;/; s/^  function boot(){$/  function boot(){ var videoSaidLate = 0; videoSaid = d.video;/' \
+    'registered after boot()'
+  arm 'the toolbar Disable taken as fact is refused' \
+    "s/^      videoSaid = true;$/      videoSaid = true;\n    } else if (d.type === 'pipelineControl' \&\& d.enabled === false) {\n      videoSaid = false;/" \
+    'the toolbar'
+  arm 'a page that posts a pipeline message itself is refused' \
+    "s/^  function boot(){$/  function boot(){ window.postMessage({type: 'pipelineStatusUpdate', video: true}, location.origin);/" \
+    'posts a pipeline message itself'
+  arm 'a page with no canary is refused' \
+    's/^      canaried = true;$/      canaried = 1;/' 'never announced its video state'
   arm 'a verdict write spelled without spaces is refused' \
     's/^    hearTransport();$/    hearTransport(); if (0) verdict=0;/' 'only 4 of them in the checked form'
 )
@@ -9983,7 +10004,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1961  # update when tests are added; a wrong number is the point
+EXPECTED=1975  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then
