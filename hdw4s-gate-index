@@ -924,8 +924,10 @@ __ACT__
   // NO INPUT LEAVES THIS PAGE WHILE A CARD IS UP, AND THAT IS NOW ON PURPOSE (PM ruling
   // 2026-12-13, stall-card repair §3). A card that says the connection is lost while
   // keystrokes still flow underneath misstates the page in the direction that matters;
-  // and if a superseded socket was never told (Selkies writes the KILL only within 2 s),
-  // that input could land in somebody else's desktop. Measured before this existed: 0
+  // and around a takeover, input from a tab that no longer owns the desktop is in
+  // flight for a few seconds before Selkies closes its socket (it aborts it if the
+  // KILL cannot be written within 2 s), and that input could land in somebody else's
+  // desktop. Measured before this existed: 0
   // chunks after typing under the card (M9) -- moderate evidence of an ACCIDENTAL refusal.
   //
   // Captured on the window, in the capture phase, registered before the client's own
@@ -975,9 +977,12 @@ __ACT__
   //   - Measured before this was built: a key-frame request on a still screen brought
   //     a frame within 1 s on X11 (+29 at 1 s) and on GNOME 50 (+1); nothing sent
   //     brought nothing, then the card. Bytes over 10 idle X11 minutes: 1.86x 2.7.0's.
-  //   - Bound: the 10 s trigger is unchanged; DROPPED comes at ~15 s (two probes, each
-  //     given 2.5 s). Not a longer timeout -- an unanswered question, which a dead
-  //     transport cannot answer.
+  //   - Bound: the 10 s trigger is unchanged; two probes follow, each given 2.5 s but
+  //     checked on the 500 ms tick, so up to 3.0 s. DROPPED comes at most 16.5 s after
+  //     the counter last changed (0.5 + 10 + 2 x 3.0), and at most 18 s after a failure,
+  //     allowing for a counter that a video worker updates only once a second (PM
+  //     ruling on the review, call 1). Not a longer timeout -- an unanswered question,
+  //     which a dead transport cannot answer.
   //   - No handle, or a closed one: the answer is UNKNOWN, and unknown shows the card
   //     at once, exactly as before. It never reads as "alive".
   //   - KNOWN BLIND SPOT, measured: after GNOME 50's screen-sharing indicator is pressed
@@ -2059,6 +2064,15 @@ if "level > verdict" not in _lost:
 # refuse unless the level is exactly 1 and the card came from the silence path.
 _wd = re.search(r"function withdrawDropped\(n\)\{(.*?)\n  \}", html, re.S)
 _writes = re.findall(r"(?<![\w.])verdict = [^;]*;", html)
+# ...and every write however it is spelled, so "verdict=0" or "verdict++" cannot slip past
+# the exact-spacing list above (seats A N1, C S4).
+# (++ and -- must touch the name: a comment's dash, "a verdict -- the arrival card",
+# is not a decrement, and this guard refused the shipped page until it said so.)
+_any = re.findall(r"(?<![\w.$])verdict(?:\s*[-+*/%|&^]?=(?!=)|\+\+|--)|(?:\+\+|--)verdict\b", html)
+if len(_any) != len(_writes):
+    raise SystemExit("hdw4s-gate-index: the verdict level is written %d times but only %d of "
+                     "them in the checked form. A write the guard cannot read is one it "
+                     "cannot refuse -- refusing to build" % (len(_any), len(_writes)))
 if _wd is None:
     raise SystemExit("hdw4s-gate-index: withdrawDropped() could not be found in the page "
                      "about to be written -- refusing to build, because the guards on the "

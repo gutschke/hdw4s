@@ -6772,6 +6772,8 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
     'lets more than a click through'
   arm 'a refusal registered inside boot() is refused' \
     's/^  function boot(){$/  function boot(){ void refuseUnderCard;/' 'registered inside or after'
+  arm 'a verdict write spelled without spaces is refused' \
+    's/^    hearTransport();$/    hearTransport(); if (0) verdict=0;/' 'only 4 of them in the checked form'
 )
 
 echo '== the starting veil keeps every way out it claims to have =='
@@ -9975,7 +9977,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1899  # update when tests are added; a wrong number is the point
+EXPECTED=1957  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then
