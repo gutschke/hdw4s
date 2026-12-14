@@ -6630,7 +6630,7 @@ echo '== the stall backstop does not read a deliberately stopped stream as a los
   # 1. The question deleted -- which is what a tidy-up of an odd-looking early return
   #    looks like in a diff, and it is the exact shape that shipped the defect.
   rm -f "${d}/redout.html"
-  sed 's|if (streamPaused()) { still = 0; last = -1; return; }|// tidied away|' \
+  sed 's|if (streamPaused()) { still = 0; last = -1; probes = 0; return; }|// tidied away|' \
     "${ROOT}/hdw4s-gate-index" > "${d}/red1"
   redb "${d}/red1" \
     && bad 'a backstop that stopped asking is refused' 'it was accepted' \
@@ -6641,8 +6641,8 @@ echo '== the stall backstop does not read a deliberately stopped stream as a los
   # 2. The question asked AFTER the count, which reads as a fix and is not one: the
   #    card is already up by the time the counter is reset.
   rm -f "${d}/redout.html"
-  sed -e 's|    if (streamPaused()) { still = 0; last = -1; return; }||' \
-      -e "s|    if (everMoved \&\& still >= 20) lost('stalled');.*|    if (everMoved \&\& still >= 20) lost('stalled');\n    if (streamPaused()) { still = 0; }|" \
+  sed -e 's|    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }||' \
+      -e "s|^      lost('stalled');$|      lost('stalled');\n    if (streamPaused()) { still = 0; }|" \
     "${ROOT}/hdw4s-gate-index" > "${d}/red2"
   redb "${d}/red2" \
     && bad 'a backstop that asks too late is refused' 'it was accepted' \
@@ -6708,7 +6708,7 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
   arm 'input refusal that lets the event through is refused' \
     's/^    ev.stopImmediatePropagation();$//' 'no longer refused in the capture phase'
   arm 'input refusal that forgets a kind of input is refused' \
-    "s/'pointerdown','pointerup'/'pointerup'/" "no longer refuses 'pointerdown'"
+    "s/'pointerdown','pointerup'/'pointerup'/" "no longer refuses ['pointerdown'"
   arm 'a lost() the guard cannot find is refused' \
     's/^  function lost(why, said){$/  function lost(why, said, x){/' 'could not be found'
   # THE PROBE AND THE WITHDRAWAL (guards (c)-(f), and (g) as updated). Each sed is scoped
@@ -6726,7 +6726,7 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
     's/^    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }$/    sendProbe();\n    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }/' \
     'sent from somewhere other than'
   arm 'a probe off the client handle is refused' \
-    "s/t.send('REQUEST_KEYFRAME'); return true;/t.send('X'); return true;/" \
+    "s/t.send('REQUEST_KEYFRAME'); probedOn = t;/t.send('X'); probedOn = t;/" \
     'no longer goes through window.selkiesTransport.send'
   arm 'a probe whose failure reads as alive is refused' \
     's/^        if (sendProbe()) { probes++; probeAt = now; return; }$/        sendProbe(); probes++; probeAt = now; return;/' \
@@ -6745,6 +6745,33 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
     && bad 'a withdrawal with sharing pinned ON is refused' 'it was accepted' \
     || has 'a withdrawal with sharing pinned ON is refused' "$(cat "${d}/liberr")" 'no longer pins sharing OFF'
   hasnt 'a withdrawal with sharing pinned ON is refused (and writes no page)' "$(ls "${d}")" 'libout.html'
+  # THE REVIEW'S BLOCKERS (seats A and C, 2026-12-13), each guard seen refusing.
+  # A card bound to a socket the probes did not go out on, or one still connecting:
+  # the client's own reconnect would then withdraw it.
+  arm 'a card bound without two probes is refused' \
+    's/droppedOn = (probes === 2 \&\& held \&\& /droppedOn = (held \&\& /' 'bound to a socket the probes did not go out on'
+  arm 'two probes on different sockets are refused' \
+    's/^    if (probes > 0 \&\& t !== probedOn) return false;.*$//' 'may go out on different sockets'
+  arm 'a withdrawal over a socket that opened under the card is refused' \
+    's/ || (t.__hdw4sOpenedAt || 0) > droppedWhen)/)/' 'no longer requires (t.__hdw4sOpenedAt'
+  arm 'a withdrawal on one chunk is refused' \
+    's/^    if (wdRises < 2) return;$/    if (wdRises < 1) return;/' 'no longer requires if (wdRises < 2)'
+  arm 'a withdrawal that does not need the socket open is refused' \
+    's/ || t.readyState !== 1 || n <= droppedAt/ || n <= droppedAt/' 'no longer requires t.readyState'
+  arm 'a withdrawal that does not need new frames is refused' \
+    's/ || n <= droppedAt$//' 'no longer requires n <= droppedAt'
+  arm 'a withdrawal that boots is refused' \
+    's/^    gate.hidden = true;$/    gate.hidden = true; boot();/' 'must not connect anything'
+  # The input routes the review found open, and the two rules about the list.
+  arm 'a refusal that misses the window focus is refused' \
+    "s/'dragover','focus',/'dragover',/" "no longer refuses ['focus'"
+  arm 'a refusal that misses pointer-lock motion is refused' \
+    "s/'pointerrawupdate',//" "no longer refuses ['pointerrawupdate'"
+  arm 'a refusal that lets keys through inside the card is refused' \
+    "s/^    if (inGate \&\& ev.type === 'click') return;$/    if (inGate) return;/" \
+    'lets more than a click through'
+  arm 'a refusal registered inside boot() is refused' \
+    's/^  function boot(){$/  function boot(){ void refuseUnderCard;/' 'registered inside or after'
 )
 
 echo '== the starting veil keeps every way out it claims to have =='

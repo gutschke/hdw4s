@@ -636,6 +636,7 @@ __ACT__
     if (!gate.hidden && !(verdict > 0 && level > verdict)) return;   // never lower
     verdict = level;
     window.__hdw4sLost = why; window.__hdw4sLostTaken = taken;
+    note('card: ' + why + (taken ? ' (taken over)' : ''));
     quietBanner(); show(taken ? LOST : DROPPED, LOST_GO);
   }
 
@@ -904,7 +905,12 @@ __ACT__
   function hearTransport(){
     var t = window.selkiesTransport;
     if (!t || t === heardTransport || typeof t.addEventListener !== 'function') return;
+    if (heardTransport && !gate.hidden) note('the connection was replaced under the card');
     heardTransport = t;
+    // When this socket OPENED. A socket that opened after a card went up is a connection
+    // nobody clicked for (the client's reconnect sends SETTINGS, which can evict the
+    // holder), and frames on it never withdraw the card.
+    t.addEventListener('open', function(){ t.__hdw4sOpenedAt = Date.now(); });
     t.addEventListener('message', function(ev){
       var d = ev && ev.data;
       if (typeof d === 'string' && d.lastIndexOf('KILL ', 0) === 0) lost('kill', d);
@@ -928,16 +934,32 @@ __ACT__
   // queued or replayed. Only after boot: before it the client is not running and the
   // arrival card needs its keyboard. What it cannot stop: anything the client reads
   // without a DOM event (it has gamepads off here); R7 checks the wire.
+  //
+  // Reviewed 2026-12-13 against the client's source (seats A and C):
+  //   - INSIDE the card only a click passes. The client's keyboard listeners sit on the
+  //     window and look only at a class name, so a key pressed with focus on the card's
+  //     button -- Enter, which activates it -- used to reach the desktop. Stopping the
+  //     event's propagation does not stop the button's own activation (that is the
+  //     default action), so the card still works from the keyboard.
+  //   - Tab keeps its default outside the card too, so the button can be reached.
+  //   - 'focus': on Chromium the client sends the local clipboard on every window focus.
+  //     'pointerrawupdate': relative motion under pointer lock. 'textInput': IME and
+  //     Android keyboards, which can arrive with no keydown. 'pointercancel' for
+  //     completeness.
+  //   - Releases are refused like presses. A key held as the card went up may stay down
+  //     on the server after a withdrawal; that is a known cost, not an oversight.
   function refuseUnderCard(ev){
     if (!booted || gate.hidden) return;
-    if (ev.target && ev.target.nodeType === 1 && gate.contains(ev.target)) return;
+    var inGate = ev.target && ev.target.nodeType === 1 && gate.contains(ev.target);
+    if (inGate && ev.type === 'click') return;
     ev.stopImmediatePropagation();
+    if (inGate || (ev.type === 'keydown' && ev.key === 'Tab')) return;   // native default only
     if (ev.cancelable) ev.preventDefault();
   }
-  ['keydown','keyup','keypress','beforeinput','input','compositionstart',
-   'compositionupdate','compositionend','paste','cut','copy','drop','dragover',
+  ['keydown','keyup','keypress','beforeinput','input','textInput','compositionstart',
+   'compositionupdate','compositionend','paste','cut','copy','drop','dragover','focus',
    'mousedown','mouseup','mousemove','click','dblclick','auxclick','contextmenu',
-   'pointerdown','pointerup','pointermove','wheel',
+   'pointerdown','pointerup','pointermove','pointerrawupdate','pointercancel','wheel',
    'touchstart','touchmove','touchend','touchcancel'].forEach(function(t){
     window.addEventListener(t, refuseUnderCard, {capture: true, passive: false});
   });
@@ -947,7 +969,7 @@ __ACT__
   // Ten quiet seconds used to BE the verdict, and on Selkies 2.3 quiet is what a still
   // desktop looks like: its capture sends nothing until something changes, so a person
   // who stopped touching the desktop for ~30 s was told "lost its connection" -- the
-  // owner's report from production 2.7.0, reproduced on ct154 and CT 100. Silence is now
+  // owner's report from production 2.7.0, reproduced on GNOME 46 and GNOME 50. Silence is now
   // only the TRIGGER: the page asks the server for a key frame, through the client's
   // own handle on the socket, and only two unanswered questions make a verdict.
   //   - Measured before this was built: a key-frame request on a still screen brought
@@ -961,7 +983,8 @@ __ACT__
   //   - KNOWN BLIND SPOT, measured: after GNOME 50's screen-sharing indicator is pressed
   //     the capture is dead but Selkies answers from a retained frame, so this sees a
   //     live desktop. That is the Closed-handler repair's, not this page's.
-  var probes = 0, probeAt = 0, droppedOn = null, droppedAt = 0;
+  var probes = 0, probeAt = 0, probedOn = null, droppedOn = null, droppedAt = 0, droppedWhen = 0;
+  var wdLast = -1, wdRises = 0;
   // Reset on the way back as well as on the way out. A tab that has just been shown
   // again has a pipeline that is restarting, so the first tick or two after it
   // legitimately see no new frames -- and counting those is the same mistake one
@@ -970,7 +993,16 @@ __ACT__
   function sendProbe(){
     var t = window.selkiesTransport;
     if (!t || typeof t.send !== 'function' || t.readyState !== 1) return false;
-    try { t.send('REQUEST_KEYFRAME'); return true; } catch(e){ return false; }
+    if (probes > 0 && t !== probedOn) return false;   // both questions on ONE socket
+    try { t.send('REQUEST_KEYFRAME'); probedOn = t; return true; } catch(e){ return false; }
+  }
+  // What happened to the cards on this page, oldest first, for whoever reads the
+  // console or the page's state afterwards. Bounded so a long-open tab cannot grow it.
+  window.__hdw4sHistory = window.__hdw4sHistory || [];
+  function note(what){
+    var h = window.__hdw4sHistory = window.__hdw4sHistory || []; h.push(new Date().toISOString() + ' ' + what);
+    if (h.length > 50) h.shift();
+    try { console.log('[hdw4s gate] ' + what); } catch(e){}
   }
   // WITHDRAWING A CARD THAT WAS WRONG, narrowly (same ruling, §2). Only a DROPPED that
   // the silence path produced; only when frames arrive on the SAME socket object the
@@ -979,17 +1011,28 @@ __ACT__
   // nobody chose. A new socket (the client's own reconnect after a drop) keeps the card,
   // because that connection may have evicted somebody. LOST is never withdrawn.
   // Measured reason it exists: on X11 frames resumed under the card with nobody
-  // touching anything (ct154, PM-3) and the card stayed up for ever.
+  // touching anything (GNOME 46, PM-3) and the card stayed up for ever.
+  //
+  // How much evidence (seat C, review B2): frames must rise on TWO consecutive ticks,
+  // the socket still open on the later one. One chunk is not enough, because Selkies
+  // keeps feeding a superseded socket until it closes it -- queued frames, then a 1006
+  // -- and a single tick between the two would take the card down over a takeover.
+  // Which socket (seats A and C, B1/A2): only one that BOTH probes went out on, open at
+  // the time, and that has not opened since. A card that went up any other way (no
+  // handle, a socket still connecting during the client's own reconnect) is bound to
+  // nothing and is never withdrawn.
   function withdrawDropped(n){
     if (verdict !== 1 || window.__hdw4sLost !== 'stalled') return;
     var t = window.selkiesTransport;
-    if (!droppedOn || t !== droppedOn || t.readyState !== 1 || n <= droppedAt) return;
+    if (!droppedOn || t !== droppedOn || t.readyState !== 1 || n <= droppedAt
+        || (t.__hdw4sOpenedAt || 0) > droppedWhen) { wdRises = 0; wdLast = n; return; }
+    wdRises = (wdLast >= 0 && n > wdLast) ? wdRises + 1 : 0; wdLast = n;
+    if (wdRises < 2) return;
     verdict = 0; window.__hdw4sLost = null; window.__hdw4sLostTaken = false;
-    droppedOn = null; still = 0; probes = 0; last = n;
+    droppedOn = null; probedOn = null; still = 0; probes = 0; last = n; wdRises = 0; wdLast = -1;
     gate.hidden = true;
     window.__hdw4sWithdrawn = (window.__hdw4sWithdrawn || 0) + 1;
-    try { console.log('[hdw4s gate] withdrew the lost-connection card: frames came back '
-                      + 'on the same open connection'); } catch(e){}
+    note('withdrew the lost-connection card: frames came back on the same open connection');
   }
   setInterval(function(){
     if (SECONDARY || !booted) { still = 0; probes = 0; return; }
@@ -1012,7 +1055,10 @@ __ACT__
         if (sendProbe()) { probes++; probeAt = now; return; }
         // No usable handle: unknown, and unknown shows the card. Never "alive".
       } else if (now - probeAt < 2500) return;
-      droppedOn = window.selkiesTransport || null; droppedAt = n;
+      var held = window.selkiesTransport;
+      droppedOn = (probes === 2 && held && held === probedOn && held.readyState === 1)
+                  ? held : null;
+      droppedAt = n; droppedWhen = now; wdRises = 0; wdLast = -1; probedOn = null;
       lost('stalled');
     }
   }, 500);
@@ -2093,10 +2139,56 @@ if _ref is None or "stopImmediatePropagation()" not in _ref.group(1) \
     raise SystemExit("hdw4s-gate-index: input under a card is no longer refused in the "
                      "capture phase. Keystrokes would reach a desktop the card says is "
                      "lost -- refusing to build")
-for _ev in ("'keydown'", "'pointerdown'", "'wheel'", "'paste'", "'touchstart'"):
-    if _ev not in html.split("function refuseUnderCard", 1)[1][:2000]:
-        raise SystemExit("hdw4s-gate-index: input under a card no longer refuses %s -- "
-                         "refusing to build" % _ev)
+# EVERY kind the client reads, not a sample (seat A, review S3): the list in the page
+# must contain each of these. The four after 'touchcancel' are the routes the review
+# found open -- clipboard on window focus, pointer-lock motion, IME text, and cancel.
+_reg = re.search(r"\[([^\]]*)\]\.forEach\(function\(t\)\{\s*window\.addEventListener\(t, "
+                 r"refuseUnderCard", html)
+_kinds = set(re.findall(r"'([A-Za-z]+)'", _reg.group(1))) if _reg else set()
+_need = {"keydown", "keyup", "keypress", "beforeinput", "input", "compositionstart",
+         "compositionupdate", "compositionend", "paste", "cut", "copy", "drop", "dragover",
+         "mousedown", "mouseup", "mousemove", "click", "dblclick", "auxclick",
+         "contextmenu", "pointerdown", "pointerup", "pointermove", "wheel", "touchstart",
+         "touchmove", "touchend", "touchcancel",
+         "focus", "pointerrawupdate", "textInput", "pointercancel"}
+if not _reg or _need - _kinds:
+    raise SystemExit("hdw4s-gate-index: input under a card no longer refuses %s -- "
+                     "refusing to build" % (sorted(_need - _kinds) or "anything (the list "
+                     "could not be found)",))
+# ORDER IS LOAD-BEARING: the client's own keyboard listeners are window capture listeners
+# too, so the refusal wins only because it is registered first, at the page's top level
+# and not inside boot() (which runs after the client is already loading).
+_bt = re.search(r"\n  function boot\(\)\{(.*?)\n  \}", html, re.S)
+if _bt is None or "refuseUnderCard" in _bt.group(1) \
+        or html.index("refuseUnderCard, {capture") > html.index("function boot(){"):
+    raise SystemExit("hdw4s-gate-index: the input refusal is registered inside or after "
+                     "boot(). It must be registered before the client's own listeners -- "
+                     "refusing to build")
+# Inside the card only a click passes: a key with focus on the card's button would
+# otherwise reach the desktop through the client's window listeners.
+if "if (inGate && ev.type === 'click') return;" not in _ref.group(1) \
+        or _ref.group(1).index("ev.type === 'click'") > _ref.group(1).index("stopImmediatePropagation"):
+    raise SystemExit("hdw4s-gate-index: the input refusal lets more than a click through "
+                     "inside the card -- refusing to build")
+# THE WITHDRAWAL'S BINDING (seats A and C, review A2/B1). A card is bound only to the
+# socket BOTH probes went out on, open when the card goes up; anything else binds to
+# nothing. Frames must rise on two consecutive ticks, and a socket that opened after
+# the card went up never withdraws it -- that is the client's own reconnect, whose
+# SETTINGS may have evicted the holder.
+_bind = re.search(r"droppedOn = \(([^;]*)\)\s*\? held : null;", html)
+if _bind is None or not all(x in _bind.group(1) for x in
+                            ("probes === 2", "held === probedOn", "held.readyState === 1")):
+    raise SystemExit("hdw4s-gate-index: a lost-connection card can be bound to a socket "
+                     "the probes did not go out on, or one that was not open. Frames on "
+                     "the client's own reconnect would then withdraw it -- refusing to build")
+if "if (probes > 0 && t !== probedOn) return false;" not in _sp.group(1):
+    raise SystemExit("hdw4s-gate-index: the two probes may go out on different sockets "
+                     "-- refusing to build")
+for _needle in ("(t.__hdw4sOpenedAt || 0) > droppedWhen", "if (wdRises < 2) return;"):
+    if _needle not in _wd:
+        raise SystemExit("hdw4s-gate-index: withdrawDropped() no longer requires %s. One "
+                         "chunk, or frames on a socket that opened under the card, must not "
+                         "take it down -- refusing to build" % _needle)
 
 # THE CARD MAY NOT POINT AT A DOOR THAT DOES NOT SERVE THE PAGE, checked on the bytes
 # about to be written rather than on the template, for the same reason the two guards
