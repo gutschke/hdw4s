@@ -639,6 +639,11 @@ def main():
                 bitrate = value
             else:
                 framerate = int(value)
+    # A flag this does not know is refused, not left in argv: a gate once named
+    # "--bitrate-ceiling", which this silently ignored, and checked the default.
+    unknown = [a for a in argv if a.startswith("-")] + argv[1:]
+    if unknown:
+        sys.exit(f"lockdown: not understood: {' '.join(unknown)}")
     base = argv[0] if argv else "http://127.0.0.1:7303"
     print(f"lockdown: {base}")
     adopt_configured(unit)

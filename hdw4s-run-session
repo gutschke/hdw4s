@@ -1180,13 +1180,14 @@ esac
 # HDW4S_RATE_CONTROL and HDW4S_VIDEO_BITRATE: how the picture is spent.
 #
 # crf (the default since 2.7.1, owner 2026-12-14: "default towards preserving
-# bandwidth") sends next to nothing while the screen is still; cbr refines a
-# changed screen at the full rate for half a minute after every change, a ticking
-# clock included. Measured on one test desktop, 2026-12-14: still, crf ~0.08
-# Mbit/s against cbr's 3.65-3.90. The user may still switch in the dashboard, and
+# bandwidth") sends little while the screen is still; cbr refines a changed
+# screen at the full rate for up to half a minute after every change, a ticking
+# clock included. Measured on one test desktop encoding on its GPU (VAAPI),
+# 2026-12-14: still, crf ~0.08 Mbit/s against cbr's 3.65-3.90. The user may still switch in the dashboard, and
 # their pick then outranks this for ever in that browser; nothing here locks.
 #
-# HDW4S_VIDEO_BITRATE, in kilobits per second, is cbr's rate AND crf's ceiling:
+# HDW4S_VIDEO_BITRATE, in kilobits per second: N is where cbr starts, and the
+# top of the range (N itself, for a bare N) is crf's ceiling AND cbr's maximum:
 # Selkies uses the top of one range for both, and stock 2.3 cannot split them. It
 # caps crf only on encoders that take a cap (x264, libvpx, SVT-AV1, NVENC); on
 # VA-API, OpenH264, x265 and kvazaar crf runs uncapped.
@@ -1204,7 +1205,8 @@ esac
 # The same grammar is checked by "hdw4s set" (rule "bitrate"); a hand-edited
 # value this cannot honour falls back to the shipped default, with one line in
 # the journal naming the key -- a bandwidth setting must not stop a desktop, and
-# the fallback is the pinned, capped one. .github/tests.sh feeds both readers the
+# the fallback is the pinned, capped one. (An EMPTY value is the default before
+# this sees it, by the ":=" above, and so says nothing.) .github/tests.sh feeds both readers the
 # same values and requires that they agree.
 #
 # --congestion-control and --enable-rate-control equal Selkies' defaults and are
@@ -1243,8 +1245,11 @@ rate_control_flags() {
     --enable-rate-control=true
   )
 }
-# rate-control: end
+# Inside the block on purpose: tests.sh runs the block as it stands, so a lost
+# call fails there. Outside, an unset "${rate_control[@]}" expands to nothing
+# even under nounset, and the session starts on cbr, uncapped, without a word.
 rate_control_flags
+# rate-control: end
 
 # What the streaming server is told to switch off.
 #

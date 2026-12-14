@@ -343,7 +343,7 @@ echo '== configuration is validated before it is trusted =='
     local block; block="$(rc_block "$1")"
     [ -n "${block}" ] || { echo 'NO BLOCK'; return; }
     HDW4S_RATE_CONTROL="$2" HDW4S_VIDEO_BITRATE="$3" bash -c \
-      "${block}"$'\n''rate_control_flags; printf "%s\n" "${rate_control[@]}"' 2>&1
+      "${block}"$'\n''printf "%s\n" "${rate_control[@]}"' 2>&1
   }
   rc_set() {  # 0 if "hdw4s set" takes KEY=VALUE
     HDW4S_ETCDIR="${SB}/etc" "${ROOT}/hdw4s" set "$1=$2" >/dev/null 2>&1
@@ -383,12 +383,13 @@ echo '== configuration is validated before it is trusted =='
       fi
     done
   }
-  is 'hdw4s set and run-session agree on every bitrate' "$(rc_agree "${RS}")" ''
+  is 'hdw4s set and run-session agree on every bitrate in this corpus' "$(rc_agree "${RS}")" ''
   # Each flag reaches the server exactly once (a second copy later in argv wins
   # silently), and the array is in the streaming server's argv.
-  rc_once() {  # prints each flag's count, comments stripped
-    local f; for f in rate-control-mode video-bitrate congestion-control enable-rate-control; do
-      printf '%s=%s ' "${f}" "$(sed 's/#.*//' "$1" | grep -o -- "--${f}=" | wc -l)"; done
+  rc_once() {  # prints each flag's count, comments stripped: "--a-b=", "--a_b=", "--a-b VALUE"
+    local f re; for f in rate-control-mode video-bitrate congestion-control enable-rate-control; do
+      re="--${f//-/[-_]}([= ]|\$)"
+      printf '%s=%s ' "${f}" "$(sed 's/#.*//' "$1" | grep -o -E -- "${re}" | wc -l)"; done
   }
   is 'each of the four flags appears once' "$(rc_once "${RS}")" \
      'rate-control-mode=1 video-bitrate=1 congestion-control=1 enable-rate-control=1 '
@@ -413,6 +414,18 @@ echo '== configuration is validated before it is trusted =='
   [ "$(rc_once "${TMP}/rs-twice")" = 'rate-control-mode=1 video-bitrate=1 congestion-control=1 enable-rate-control=1 ' ] &&
     bad 'RED ARM: a second, contradicting --video-bitrate is caught' 'the check passed it' ||
     ok 'RED ARM: a second, contradicting --video-bitrate is caught'
+  # The call deleted: an unset "${rate_control[@]}" expands to NOTHING under
+  # nounset, so every check of the text would pass while the server ran cbr.
+  sed '/^rate_control_flags$/d' "${RS}" > "${TMP}/rs-nocall"
+  [ "$(rc_run "${TMP}/rs-nocall" crf 8000 | head -1)" = '--rate-control-mode=crf,cbr' ] &&
+    bad 'RED ARM: the call that fills the flags, deleted, is caught' 'the check passed it' ||
+    ok 'RED ARM: the call that fills the flags, deleted, is caught'
+  # A second copy spelled with an underscore and a space still wins in Selkies.
+  # shellcheck disable=SC2016  # the literal line to insert
+  sed 's/^  "\${rate_control\[@\]}" \\$/&\n  --video_bitrate 1000000 \\/' "${RS}" > "${TMP}/rs-spelled"
+  [ "$(rc_once "${TMP}/rs-spelled")" = 'rate-control-mode=1 video-bitrate=1 congestion-control=1 enable-rate-control=1 ' ] &&
+    bad 'RED ARM: a second copy in another spelling is caught' 'the check passed it' ||
+    ok 'RED ARM: a second copy in another spelling is caught'
   # shellcheck disable=SC2016  # literal source text, not an expansion
   sed 's/\[ "\${lo}" -ge 100 \] && \[ "\${lo}" -le "\${n}" \]/[ "${lo}" -ge 1 ] \&\& [ "${lo}" -le "${n}" ]/; s/^      lo=100 hi="\${n}"$/      lo=1 hi="${n}"/' \
     "${RS}" > "${TMP}/rs-disagree"
@@ -10093,7 +10106,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2021  # update when tests are added; a wrong number is the point
+EXPECTED=2023  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then
