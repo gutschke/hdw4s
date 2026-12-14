@@ -943,13 +943,56 @@ __ACT__
   });
 
   var last = -1, still = 0, everMoved = false;
+  // THE BACKSTOP ASKS BEFORE IT CONCLUDES (PM-RULING-stall-card-repair, 2026-12-13).
+  // Ten quiet seconds used to BE the verdict, and on Selkies 2.3 quiet is what a still
+  // desktop looks like: its capture sends nothing until something changes, so a person
+  // who stopped touching the desktop for ~30 s was told "lost its connection" -- the
+  // owner's report from production 2.7.0, reproduced on ct154 and CT 100. Silence is now
+  // only the TRIGGER: the page asks the server for a key frame, through the client's
+  // own handle on the socket, and only two unanswered questions make a verdict.
+  //   - Measured before this was built: a key-frame request on a still screen brought
+  //     a frame within 1 s on X11 (+29 at 1 s) and on GNOME 50 (+1); nothing sent
+  //     brought nothing, then the card. Bytes over 10 idle X11 minutes: 1.86x 2.7.0's.
+  //   - Bound: the 10 s trigger is unchanged; DROPPED comes at ~15 s (two probes, each
+  //     given 2.5 s). Not a longer timeout -- an unanswered question, which a dead
+  //     transport cannot answer.
+  //   - No handle, or a closed one: the answer is UNKNOWN, and unknown shows the card
+  //     at once, exactly as before. It never reads as "alive".
+  //   - KNOWN BLIND SPOT, measured: after GNOME 50's screen-sharing indicator is pressed
+  //     the capture is dead but Selkies answers from a retained frame, so this sees a
+  //     live desktop. That is the Closed-handler repair's, not this page's.
+  var probes = 0, probeAt = 0, droppedOn = null, droppedAt = 0;
   // Reset on the way back as well as on the way out. A tab that has just been shown
   // again has a pipeline that is restarting, so the first tick or two after it
   // legitimately see no new frames -- and counting those is the same mistake one
   // step later.
-  document.addEventListener('visibilitychange', function(){ still = 0; last = -1; });
+  document.addEventListener('visibilitychange', function(){ still = 0; last = -1; probes = 0; });
+  function sendProbe(){
+    var t = window.selkiesTransport;
+    if (!t || typeof t.send !== 'function' || t.readyState !== 1) return false;
+    try { t.send('REQUEST_KEYFRAME'); return true; } catch(e){ return false; }
+  }
+  // WITHDRAWING A CARD THAT WAS WRONG, narrowly (same ruling, §2). Only a DROPPED that
+  // the silence path produced; only when frames arrive on the SAME socket object the
+  // card went up on, still open; and all it does is take the card down. It never
+  // reloads, boots or sends SETTINGS: a reconnect nobody clicked for is a takeover
+  // nobody chose. A new socket (the client's own reconnect after a drop) keeps the card,
+  // because that connection may have evicted somebody. LOST is never withdrawn.
+  // Measured reason it exists: on X11 frames resumed under the card with nobody
+  // touching anything (ct154, PM-3) and the card stayed up for ever.
+  function withdrawDropped(n){
+    if (verdict !== 1 || window.__hdw4sLost !== 'stalled') return;
+    var t = window.selkiesTransport;
+    if (!droppedOn || t !== droppedOn || t.readyState !== 1 || n <= droppedAt) return;
+    verdict = 0; window.__hdw4sLost = null; window.__hdw4sLostTaken = false;
+    droppedOn = null; still = 0; probes = 0; last = n;
+    gate.hidden = true;
+    window.__hdw4sWithdrawn = (window.__hdw4sWithdrawn || 0) + 1;
+    try { console.log('[hdw4s gate] withdrew the lost-connection card: frames came back '
+                      + 'on the same open connection'); } catch(e){}
+  }
   setInterval(function(){
-    if (SECONDARY || !booted) { still = 0; return; }
+    if (SECONDARY || !booted) { still = 0; probes = 0; return; }
     // THE TAKEOVER DETECTORS RUN FIRST, AND BEHIND ANY CARD. They used to run only with
     // the card down, so once the backstop had shown DROPPED nothing looked again, and a
     // takeover that followed was shown as "lost its connection" for ever (M8, GNOME 50,
@@ -957,12 +1000,21 @@ __ACT__
     // has to keep asking. Cheap: one regexp against a short string twice a second.
     hearTransport();
     checkStatus();
-    if (!gate.hidden) { still = 0; return; }
-    if (streamPaused()) { still = 0; last = -1; return; }
+    if (!gate.hidden) { withdrawDropped(window.videoChunksReceived || 0); still = 0; probes = 0; return; }
+    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }
     var n = window.videoChunksReceived || 0;
     if (n > 0) everMoved = true;
     still = (n === last) ? still + 1 : 0; last = n;
-    if (everMoved && still >= 20) lost('stalled');   // ~10 s with no frames at all
+    if (still === 0) probes = 0;
+    if (everMoved && still >= 20) {   // ~10 s with no frames: now ASK, do not conclude
+      var now = Date.now();
+      if (probes < 2 && (probes === 0 || now - probeAt >= 2500)) {
+        if (sendProbe()) { probes++; probeAt = now; return; }
+        // No usable handle: unknown, and unknown shows the card. Never "alive".
+      } else if (now - probeAt < 2500) return;
+      droppedOn = window.selkiesTransport || null; droppedAt = n;
+      lost('stalled');
+    }
   }, 500);
 
   // --- what a page is, said on the page --------------------------------------------
@@ -1957,14 +2009,80 @@ if "level > verdict" not in _lost:
 # (g) LOST IS CLEARED ONLY BY THE CARD'S BUTTON. The level is set in lost() and reset
 # in boot(), which the button reaches; nowhere else may write it. Seat C's R2(v) --
 # "later liveness never lowers LOST" -- cannot be produced at runtime, so this stands in.
+# withdrawDropped() is the one other writer, and it may only lower DROPPED: it must
+# refuse unless the level is exactly 1 and the card came from the silence path.
+_wd = re.search(r"function withdrawDropped\(n\)\{(.*?)\n  \}", html, re.S)
 _writes = re.findall(r"(?<![\w.])verdict = [^;]*;", html)
-if sorted(_writes) != sorted(["verdict = 0;", "verdict = 0;", "verdict = level;"]) \
+if _wd is None:
+    raise SystemExit("hdw4s-gate-index: withdrawDropped() could not be found in the page "
+                     "about to be written -- refusing to build, because the guards on the "
+                     "withdrawal would pass by not looking")
+_wd = _wd.group(1)
+if sorted(_writes) != sorted(["verdict = 0;"] * 3 + ["verdict = level;"]) \
         or "var verdict = 0;" not in html \
-        or "window.__hdw4sLost = null; verdict = 0;" not in html:
+        or "window.__hdw4sLost = null; verdict = 0;" not in html \
+        or _wd.count("verdict = 0;") != 1 \
+        or "if (verdict !== 1 || window.__hdw4sLost !== 'stalled') return;" not in _wd \
+        or _wd.index("verdict !== 1") > _wd.index("verdict = 0;"):
     raise SystemExit("hdw4s-gate-index: the verdict level is written somewhere other than "
-                     "its declaration, lost() and boot() (found %r). A second writer can "
-                     "take a takeover card down without the person pressing anything -- "
-                     "refusing to build" % (_writes,))
+                     "its declaration, lost(), boot() and a withdrawal that can only lower "
+                     "a silence-made DROPPED (found %r). A second writer can take a "
+                     "takeover card down without the person pressing anything -- refusing "
+                     "to build" % (_writes,))
+# (c) THE WITHDRAWAL CONNECTS NOTHING. It takes a card down and that is all: a reload,
+# a boot or a SETTINGS from here would be a reconnect nobody clicked for, which can
+# evict whoever holds the desktop. And it is bound to the socket the card went up on.
+for _bad in ("boot(", "location.reload", "selkiesCoreInitialize", "SETTINGS", ".send("):
+    if _bad in _wd:
+        raise SystemExit("hdw4s-gate-index: withdrawDropped() contains %s. Taking a card "
+                         "down must not connect anything -- refusing to build" % _bad)
+for _needle in ("t !== droppedOn", "t.readyState !== 1", "n <= droppedAt"):
+    if _needle not in _wd:
+        raise SystemExit("hdw4s-gate-index: withdrawDropped() no longer requires %s. A card "
+                         "may be withdrawn only for frames on the same open socket it went "
+                         "up on -- refusing to build" % _needle)
+# (f) ...and only while sharing is pinned OFF. With sharing on, frames on a tab's socket
+# no longer prove it holds the desktop (a second page JOINS rather than evicts), so the
+# withdrawal's reasoning fails. The pin lives in hdw4s-run-session, beside this file.
+try:
+    _rs = open(os.path.join(_lib, "hdw4s-run-session"), encoding="utf-8").read()
+except OSError as e:
+    raise SystemExit("hdw4s-gate-index: cannot read hdw4s-run-session (%s) to check the "
+                     "sharing pin the card withdrawal depends on -- refusing to build" % e)
+if "--enable-sharing='false|locked'" not in _rs or "--enable-sharing='true" in _rs:
+    raise SystemExit("hdw4s-gate-index: hdw4s-run-session no longer pins sharing OFF "
+                     "(--enable-sharing='false|locked'). The card withdrawal trusts frames "
+                     "on a tab's socket only because a second page evicts the first -- "
+                     "refusing to build")
+# (d) THE PROBE IS ASKED ONLY WHERE THE QUIET HAS ALREADY BEEN EXPLAINED AWAY: after the
+# tick has ruled out a secondary page, a card, and a stream the client stopped on
+# purpose. A probe from a hidden tab or a viewer is traffic for nothing, and R4 counts
+# probes on the wire.
+if html.count("sendProbe()") != 2 or "sendProbe()" not in _body:
+    raise SystemExit("hdw4s-gate-index: the key-frame probe is sent from somewhere other "
+                     "than the backstop's tick -- refusing to build")
+for _first in ("SECONDARY", "streamPaused()", "gate.hidden"):
+    if _body.index(_first) > _body.index("sendProbe()"):
+        raise SystemExit("hdw4s-gate-index: the tick sends its probe before it consults "
+                         "%s -- refusing to build" % _first)
+# (e) THE PROBE GOES THROUGH THE CLIENT'S OWN HANDLE, and a missing one is UNKNOWN, which
+# shows the card. Never a hook on Worker.prototype (fragile, and measured only as the
+# known positive), and never "no handle, so assume it is fine".
+_sp = re.search(r"function sendProbe\(\)\{(.*?)\n  \}", html, re.S)
+if _sp is None or "window.selkiesTransport" not in _sp.group(1) \
+        or "t.send('REQUEST_KEYFRAME')" not in _sp.group(1) \
+        or "return false;" not in _sp.group(1):
+    raise SystemExit("hdw4s-gate-index: the probe no longer goes through "
+                     "window.selkiesTransport.send, or no longer reports a missing handle "
+                     "-- refusing to build")
+if "Worker.prototype" in html:
+    raise SystemExit("hdw4s-gate-index: the page patches Worker.prototype. The probe's "
+                     "route is the client's published handle -- refusing to build")
+if "if (sendProbe()) { probes++; probeAt = now; return; }" not in _body \
+        or _body.index("sendProbe()") > _body.index("lost('stalled')"):
+    raise SystemExit("hdw4s-gate-index: a probe that could not be sent no longer falls "
+                     "through to the card. Unknown must show the card, never read as "
+                     "alive -- refusing to build")
 # AND NO INPUT LEAVES THE PAGE UNDER A CARD (§3 of the same ruling). Checked on the
 # listener, because the defect it prevents -- keystrokes into a desktop the card says is
 # gone, possibly somebody else's -- is invisible to every test that does not type.

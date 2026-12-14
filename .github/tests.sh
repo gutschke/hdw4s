@@ -6711,6 +6711,40 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
     "s/'pointerdown','pointerup'/'pointerup'/" "no longer refuses 'pointerdown'"
   arm 'a lost() the guard cannot find is refused' \
     's/^  function lost(why, said){$/  function lost(why, said, x){/' 'could not be found'
+  # THE PROBE AND THE WITHDRAWAL (guards (c)-(f), and (g) as updated). Each sed is scoped
+  # to the PAGE's line -- anchored at its indentation -- because the guard carries some of
+  # the same words, and an unscoped edit rewrites both into agreement (it happened here,
+  # once, and the arm crashed instead of refusing).
+  arm 'a withdrawal that reloads is refused' \
+    's/^    gate.hidden = true;$/    gate.hidden = true; location.reload();/' 'must not connect anything'
+  arm 'a withdrawal not bound to the same socket is refused' \
+    's/!droppedOn || t !== droppedOn || /!droppedOn || /' 'no longer requires t !== droppedOn'
+  arm 'a withdrawal that could lower LOST is refused' \
+    "s/^    if (verdict !== 1 || window.__hdw4sLost !== 'stalled') return;$/    if (window.__hdw4sLost !== 'stalled') return;/" \
+    'written somewhere other than'
+  arm 'a probe sent before the quiet is explained is refused' \
+    's/^    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }$/    sendProbe();\n    if (streamPaused()) { still = 0; last = -1; probes = 0; return; }/' \
+    'sent from somewhere other than'
+  arm 'a probe off the client handle is refused' \
+    "s/t.send('REQUEST_KEYFRAME'); return true;/t.send('X'); return true;/" \
+    'no longer goes through window.selkiesTransport.send'
+  arm 'a probe whose failure reads as alive is refused' \
+    's/^        if (sendProbe()) { probes++; probeAt = now; return; }$/        sendProbe(); probes++; probeAt = now; return;/' \
+    'falls through to the card'
+  # (f) needs the SIBLING changed, not the generator: a copy of the library with sharing
+  # pinned on. Its control is the same copy with the pin as shipped.
+  mkdir -p "${d}/lib"; cp "${ROOT}"/*.js "${ROOT}/hdw4s-run-session" "${d}/lib/"
+  HDW4S_LIBDIR="${d}/lib" "${ROOT}/hdw4s-gate-index" "${d}/in.html" "${d}/libout.html" \
+      >/dev/null 2>"${d}/liberr" \
+    && ok 'the library copy builds with sharing pinned off (control)' \
+    || bad 'the library copy builds with sharing pinned off (control)' "$(cat "${d}/liberr")"
+  sed -i "s/--enable-sharing='false|locked'/--enable-sharing='true|locked'/" "${d}/lib/hdw4s-run-session"
+  rm -f "${d}/libout.html"
+  HDW4S_LIBDIR="${d}/lib" "${ROOT}/hdw4s-gate-index" "${d}/in.html" "${d}/libout.html" \
+      >/dev/null 2>"${d}/liberr" \
+    && bad 'a withdrawal with sharing pinned ON is refused' 'it was accepted' \
+    || has 'a withdrawal with sharing pinned ON is refused' "$(cat "${d}/liberr")" 'no longer pins sharing OFF'
+  hasnt 'a withdrawal with sharing pinned ON is refused (and writes no page)' "$(ls "${d}")" 'libout.html'
 )
 
 echo '== the starting veil keeps every way out it claims to have =='
