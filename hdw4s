@@ -2191,6 +2191,8 @@ SESSION_SETTINGS=(
   'HDW4S_SESSION:gnome-session'
   'HDW4S_ENCODER:h264enc'
   'HDW4S_FRAMERATE:30,8-60'
+  'HDW4S_RATE_CONTROL:crf'
+  'HDW4S_VIDEO_BITRATE:8000'
   'HDW4S_RESIZE:true'
   'HDW4S_DPI:follow'
   'HDW4S_INDEXING:off'
@@ -2238,6 +2240,8 @@ declare -A SETTABLE=(
   [HDW4S_TURN_SECRET]='any'
   [HDW4S_SESSION]='any'
   [HDW4S_FRAMERATE]='framerate'
+  [HDW4S_RATE_CONTROL]='crf|cbr'
+  [HDW4S_VIDEO_BITRATE]='bitrate'
   [HDW4S_RESIZE]='true|false'
   [HDW4S_DPI]='dpi'
   [HDW4S_INDEXING]='off|on'
@@ -2463,6 +2467,25 @@ check_value() {
     framerate)
             [[ "${value}" =~ ^[0-9]+(,[0-9]+-[0-9]+)?$ ]] ||
               die "hdw4s: ${key} takes a number or an 'N,LOW-HIGH' range, not '${value}'";;
+    # Kilobits per second: a bare N (a ceiling: hdw4s-run-session passes
+    # "N,100-N") or "N,LOW-HIGH". The bounds are the point, not decoration:
+    # "8" is what someone meaning 8 Mbit/s types, and Selkies would swap
+    # "8,100-8" into a 100 kbps span; a start outside its span is clamped, a
+    # backwards span swapped, and a span with equal ends LOCKS the setting --
+    # each silently. hdw4s-run-session re-checks a hand-edited value with the
+    # same grammar (rate_control_flags), and .github/tests.sh requires that the
+    # two agree on one corpus.
+    bitrate)
+            local n lo hi ok=''
+            if [[ "${value}" =~ ^([0-9]{1,7})(,([0-9]{1,7})-([0-9]{1,7}))?$ ]]; then
+              n=$((10#${BASH_REMATCH[1]}))
+              if [ -z "${BASH_REMATCH[2]}" ]; then lo=100 hi="${n}"
+              else lo=$((10#${BASH_REMATCH[3]})) hi=$((10#${BASH_REMATCH[4]})); fi
+              [ "${lo}" -ge 100 ] && [ "${lo}" -le "${n}" ] && [ "${n}" -le "${hi}" ] &&
+                [ "${lo}" -lt "${hi}" ] && [ "${hi}" -le 1000000 ] && ok=1
+            fi
+            [ -n "${ok}" ] ||
+              die "hdw4s: ${key} takes kilobits per second from 101 to 1000000 (8 Mbit/s is 8000), or 'N,LOW-HIGH' with LOW<=N<=HIGH and LOW<HIGH, not '${value}'";;
     dpi)    case "${value}" in follow) :;; ''|*[!0-9]*)
               die "hdw4s: ${key} takes 'follow' or a number, not '${value}'";; esac;;
     # A tmpfs size, as mount(8) takes it: bytes, a K/M/G suffix, or a percentage

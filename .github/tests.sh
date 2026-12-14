@@ -330,6 +330,95 @@ echo '== configuration is validated before it is trusted =='
     HDW4S_ETCDIR="${SB}/etc" "${ROOT}/hdw4s" set "HDW4S_FRAMERATE=${v}" >/dev/null 2>&1 \
       && bad "framerate ${v} refused" || ok "framerate ${v} refused"
   done
+
+  # HDW4S_RATE_CONTROL and HDW4S_VIDEO_BITRATE (2.7.1: crf by default, under a
+  # ceiling). Two readers share one grammar -- "hdw4s set" and run-session's
+  # rate_control_flags, which re-checks a hand-edited file -- so the same corpus
+  # goes to both and they must agree. run-session's block is RUN, not grepped.
+  rc_block() { sed -n '/^# rate-control: begin$/,/^# rate-control: end$/p' "$1"; }
+  TMP="${SB}"
+  # shellcheck disable=SC2016  # matching the literal source text, as in the group above
+  stream_argv() { sed -n '/^"\${stream\[@\]}" \\$/,/&$/p' "$1"; }
+  rc_run() {  # $1 the script, $2 mode, $3 bitrate -> the flags, one a line, then stderr
+    local block; block="$(rc_block "$1")"
+    [ -n "${block}" ] || { echo 'NO BLOCK'; return; }
+    HDW4S_RATE_CONTROL="$2" HDW4S_VIDEO_BITRATE="$3" bash -c \
+      "${block}"$'\n''rate_control_flags; printf "%s\n" "${rate_control[@]}"' 2>&1
+  }
+  rc_set() {  # 0 if "hdw4s set" takes KEY=VALUE
+    HDW4S_ETCDIR="${SB}/etc" "${ROOT}/hdw4s" set "$1=$2" >/dev/null 2>&1
+  }
+  for v in crf cbr; do rc_set HDW4S_RATE_CONTROL "${v}" && ok "rate control ${v} accepted" || bad "rate control ${v} accepted"; done
+  for v in CRF cfr crf,cbr 'crf|locked' ''; do
+    rc_set HDW4S_RATE_CONTROL "${v}" && bad "rate control '${v}' refused" || ok "rate control '${v}' refused"
+  done
+  RC_GOOD='8000 101 1000000 6000,100-8000 100,100-8000 8000,100-8000 008000'
+  RC_BAD="100 8 99 8M 8000k 9000,100-8000 8000,9000-100 100-8000 1000001 8000,100-1000001 8000,8000-8000 8000,99-9000 abc 12345678 ''"
+  for v in ${RC_GOOD}; do rc_set HDW4S_VIDEO_BITRATE "${v}" && ok "bitrate ${v} accepted" || bad "bitrate ${v} accepted"; done
+  for v in ${RC_BAD}; do v="${v//\'/}"
+    rc_set HDW4S_VIDEO_BITRATE "${v}" && bad "bitrate '${v}' refused" || ok "bitrate '${v}' refused"
+  done
+  RS="${ROOT}/hdw4s-run-session"
+  is 'crf is passed with cbr allowed, never alone' "$(rc_run "${RS}" crf 8000 | head -1)" '--rate-control-mode=crf,cbr'
+  is 'cbr likewise'                               "$(rc_run "${RS}" cbr 8000 | head -1)" '--rate-control-mode=cbr,crf'
+  is 'a bare bitrate becomes a ceiling'           "$(rc_run "${RS}" crf 8000 | sed -n 2p)" '--video-bitrate=8000,100-8000'
+  is 'a range passes through'                     "$(rc_run "${RS}" crf 6000,100-8000 | sed -n 2p)" '--video-bitrate=6000,100-8000'
+  is 'congestion control is pinned on'            "$(rc_run "${RS}" crf 8000 | sed -n 3p)" '--congestion-control=true'
+  is 'rate control is pinned on'                  "$(rc_run "${RS}" crf 8000 | sed -n 4p)" '--enable-rate-control=true'
+  out="$(rc_run "${RS}" cfr 8)"
+  has 'a hand-edited mode falls back to crf'      "${out}" '--rate-control-mode=crf,cbr'
+  has 'and says so, naming the key'               "${out}" "HDW4S_RATE_CONTROL='cfr' is not crf or cbr"
+  has 'a hand-edited bitrate falls back to 8000'  "${out}" '--video-bitrate=8000,100-8000'
+  has 'and says so, naming the key'               "${out}" "HDW4S_VIDEO_BITRATE='8'"
+  # THE TWO READERS AGREE: every value "hdw4s set" takes, run-session honours
+  # without a fallback line, and every value it refuses, run-session replaces.
+  rc_agree() {  # $1 the run-session copy; prints the first disagreement
+    local v out
+    for v in ${RC_GOOD} ${RC_BAD}; do v="${v//\'/}"
+      out="$(rc_run "$1" crf "${v}")"
+      if rc_set HDW4S_VIDEO_BITRATE "${v}"; then
+        case "${out}" in *'is not kilobits'*|'NO BLOCK') echo "${v}"; return;; esac
+      else
+        case "${out}" in *'is not kilobits'*) :;; *) echo "${v}"; return;; esac
+      fi
+    done
+  }
+  is 'hdw4s set and run-session agree on every bitrate' "$(rc_agree "${RS}")" ''
+  # Each flag reaches the server exactly once (a second copy later in argv wins
+  # silently), and the array is in the streaming server's argv.
+  rc_once() {  # prints each flag's count, comments stripped
+    local f; for f in rate-control-mode video-bitrate congestion-control enable-rate-control; do
+      printf '%s=%s ' "${f}" "$(sed 's/#.*//' "$1" | grep -o -- "--${f}=" | wc -l)"; done
+  }
+  is 'each of the four flags appears once' "$(rc_once "${RS}")" \
+     'rate-control-mode=1 video-bitrate=1 congestion-control=1 enable-rate-control=1 '
+  # shellcheck disable=SC2016  # the literal argument in the script
+  case "$(stream_argv "${RS}")" in
+    *'"${rate_control[@]}"'*) ok 'and the rate-control flags reach the server';;
+    *) bad 'and the rate-control flags reach the server' 'no "${rate_control[@]}" in its argv';;
+  esac
+  # RED ARMS, each against an edited copy.
+  # shellcheck disable=SC2016  # literal source text, not an expansion
+  sed 's/^      lo=100 hi="\${n}"$/      rate="${n}"; lo=100 hi=1000000/; s/^      rate="\${n},\${lo}-\${hi}"$/      rate="${rate:-${n},${lo}-${hi}}"/' \
+    "${RS}" > "${TMP}/rs-bare"
+  [ "$(rc_run "${TMP}/rs-bare" crf 8000 | sed -n 2p)" = '--video-bitrate=8000,100-8000' ] &&
+    bad 'RED ARM: a bare bitrate passed through is caught' 'the check passed it' ||
+    ok 'RED ARM: a bare bitrate passed through is caught'
+  sed "s/^    crf) mode='crf,cbr' ;;$/    crf) mode='crf' ;;/" "${RS}" > "${TMP}/rs-alone"
+  [ "$(rc_run "${TMP}/rs-alone" crf 8000 | head -1)" = '--rate-control-mode=crf,cbr' ] &&
+    bad 'RED ARM: a mode passed alone (a lock) is caught' 'the check passed it' ||
+    ok 'RED ARM: a mode passed alone (a lock) is caught'
+  # shellcheck disable=SC2016  # the literal line to insert
+  sed 's/^  "\${rate_control\[@\]}" \\$/&\n  --video-bitrate=1000000 \\/' "${RS}" > "${TMP}/rs-twice"
+  [ "$(rc_once "${TMP}/rs-twice")" = 'rate-control-mode=1 video-bitrate=1 congestion-control=1 enable-rate-control=1 ' ] &&
+    bad 'RED ARM: a second, contradicting --video-bitrate is caught' 'the check passed it' ||
+    ok 'RED ARM: a second, contradicting --video-bitrate is caught'
+  # shellcheck disable=SC2016  # literal source text, not an expansion
+  sed 's/\[ "\${lo}" -ge 100 \] && \[ "\${lo}" -le "\${n}" \]/[ "${lo}" -ge 1 ] \&\& [ "${lo}" -le "${n}" ]/; s/^      lo=100 hi="\${n}"$/      lo=1 hi="${n}"/' \
+    "${RS}" > "${TMP}/rs-disagree"
+  [ -z "$(rc_agree "${TMP}/rs-disagree")" ] &&
+    bad 'RED ARM: the two readers disagreeing is caught' 'the check passed it' ||
+    ok 'RED ARM: the two readers disagreeing is caught'
 )
 
 echo '== a setting owned by a command names a command that exists =='
@@ -10004,7 +10093,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=1975  # update when tests are added; a wrong number is the point
+EXPECTED=2021  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then

@@ -3,6 +3,7 @@
 
   .github/live/lockdown.py [http://host:port] [--unit hdw4s@INSTANCE]
                            [--home DIR] [--framerate N]
+                           [--rate-control crf|cbr] [--bitrate N[,LOW-HIGH]]
 
 The package hands a browser a desktop that is already logged in as a real
 account. Everything the streaming server offers beyond pixels, sound and input
@@ -131,7 +132,7 @@ def check_settings(base):
     return settings
 
 
-def check_ceilings(settings, framerate):
+def check_ceilings(settings, framerate, rate_control, bitrate):
     """Two controls that are a ceiling rather than a switch.
 
     A range setting publishes the bounds a client may move inside, so these
@@ -157,6 +158,8 @@ def check_ceilings(settings, framerate):
                          f"{json.dumps(fr, sort_keys=True)}")
     else:
         ok(f"framerate is a ceiling: 8-{framerate}, not a client's choice")
+
+    check_rate_control(settings, rate_control, bitrate)
 
     enc = settings.get("encoder")
     if not enc:
@@ -565,13 +568,61 @@ def adopt_configured(unit):
                   f"{'locked' if locked else 'unlocked so its control is reachable'}")
 
 
+def check_rate_control(settings, mode, bitrate):
+    """crf by default with cbr still on offer, under a bitrate ceiling (2.7.1).
+
+    Passed in, like the framerate, and for the same reason: read out of the
+    payload, the expected values agree with whatever the server says. Every
+    entry must also be "overridden": Selkies takes a misspelled flag with one
+    log line, so a session that lost --video-bitrate starts healthy, uncapped at
+    up to 1 Gbit/s, and only this notices. A mode published with one allowed
+    value is a lock, which the owner ruled out.
+    """
+    want_allowed = sorted({mode, "crf", "cbr"})
+    rc = settings.get("rate_control_mode")
+    if not rc:
+        bad("rate_control_mode", "the server publishes no rate control mode")
+    elif not rc.get("overridden"):
+        bad("rate_control_mode", "the mode is upstream's default, not ours")
+    elif rc.get("value") != mode or sorted(rc.get("allowed") or []) != want_allowed:
+        bad("rate_control_mode", f"expected {mode} with {want_allowed} allowed, server reports "
+                                 f"{json.dumps(rc, sort_keys=True)}")
+    else:
+        ok(f"rate control defaults to {mode}, with {want_allowed} on offer")
+
+    n, _, span = bitrate.partition(",")
+    lo, hi = span.split("-") if span else ("100", n)
+    n, lo, hi = int(n), int(lo), int(hi)
+    vb = settings.get("video_bitrate")
+    if not vb:
+        bad("video_bitrate", "the server publishes no bitrate range")
+    elif not vb.get("overridden"):
+        bad("video_bitrate", "the range is upstream's default, not ours")
+    elif vb.get("value") != [lo, hi] or vb.get("default") != n:
+        bad("video_bitrate", f"expected {n} within [{lo}, {hi}], server reports "
+                             f"{json.dumps(vb, sort_keys=True)}")
+    else:
+        ok(f"the bitrate ceiling is {hi} kbps, starting at {n}")
+
+    for name in ("congestion_control", "enable_rate_control"):
+        e = settings.get(name)
+        if not e:
+            bad(name, "the server publishes no such setting")
+        elif e.get("value") is not True or not e.get("overridden"):
+            bad(name, f"expected on and pinned, server reports {json.dumps(e, sort_keys=True)}")
+        else:
+            ok(f"{name} is pinned on")
+
+
 def main():
     argv = sys.argv[1:]
     unit = None
     home = None
     framerate = 30
+    rate_control = "crf"
+    bitrate = "8000"
     probe = None
-    for flag in ("--unit", "--home", "--framerate", "--probe-file"):
+    for flag in ("--unit", "--home", "--framerate", "--probe-file", "--rate-control", "--bitrate"):
         if flag in argv:
             i = argv.index(flag)
             value = argv[i + 1]
@@ -582,6 +633,10 @@ def main():
                 home = value
             elif flag == "--probe-file":
                 probe = value
+            elif flag == "--rate-control":
+                rate_control = value
+            elif flag == "--bitrate":
+                bitrate = value
             else:
                 framerate = int(value)
     base = argv[0] if argv else "http://127.0.0.1:7303"
@@ -593,7 +648,7 @@ def main():
         bad("server_settings", f"{type(exc).__name__}: {exc}")
         settings = {}
     if settings:
-        check_ceilings(settings, framerate)
+        check_ceilings(settings, framerate, rate_control, bitrate)
     check_refusals(base)
     check_no_anonymous(base)
     check_defeat(base, unit)

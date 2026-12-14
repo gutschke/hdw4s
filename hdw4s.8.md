@@ -597,6 +597,27 @@ belongs to the copy of the streaming server, of which there is one.
     machine that can encode in hardware, and costs about half a core per session
     that asks for it on one that cannot. 120 measured at 27% on hardware.
 
+  * `HDW4S_RATE_CONTROL`:
+    How the picture is spent: `crf` (the default) or `cbr`. Under `crf` a still
+    screen costs next to nothing and moving content is coded to a constant
+    quality; under `cbr` the stream is sent at the full bitrate, and every change
+    on screen -- a clock ticking over included -- is refined at that rate for
+    about half a minute. Either way the other mode stays on offer in the
+    browser's settings panel, nothing here locks it, and a user who picks one
+    there keeps their pick in that browser, whatever this is later changed to.
+
+  * `HDW4S_VIDEO_BITRATE`:
+    In kilobits per second: `8000` is 8 Mbit/s, the default. It is the most a
+    `crf` stream may peak at and also the rate, and the most, a `cbr` user may
+    pick -- the streaming server uses one number for both. A bare number is a
+    ceiling; `N,LOW-HIGH` starts `cbr` at `N` and lets a user move between `LOW`
+    and `HIGH` (from 100 to 1000000, `LOW` below `HIGH`). The ceiling holds `crf`
+    only where the stream is encoded by x264, libvpx, SVT-AV1 or NVENC; on a VAAPI
+    (GPU), OpenH264, x265 or kvazaar encoder `crf` runs uncapped, and the number
+    then bounds `cbr` alone. A value edited into the file by hand that is not one
+    of these forms is replaced by the default when the desktop starts, with a
+    line in the journal naming the setting.
+
   * `HDW4S_ENCODER`:
     Passed through to the streaming server. Leave it alone unless the picture is
     visibly wrong.

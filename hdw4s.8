@@ -1,6 +1,6 @@
 .\" generated with Ronn-NG/v0.9.1
 .\" http://github.com/apjanke/ronn-ng/tree/0.9.1
-.TH "HDW4S" "8" "November 2026" "hdw4s" "hdw4s"
+.TH "HDW4S" "8" "December 2026" "hdw4s" "hdw4s"
 .SH "NAME"
 \fBhdw4s\fR \- headless GNOME desktop streamed to a web browser
 .SH "SYNOPSIS"
@@ -293,6 +293,10 @@ Setting 0 without an instance name is refused too, on a machine that has ephemer
 \fBHDW4S_FRAMERATE\fR: Where a session starts, and how far a client may move it from the video settings panel\. Defaults to \fB30,8\-60\fR: it starts at 30, and someone who wants smoother motion can ask for up to 60\. A bare number is a hard ceiling instead, so \fB30\fR means 30 and nothing else \-\- which is what an administrator who pinned a rate gets to keep\.
 .IP
 Measured on one session at 1280x656, over 25 seconds, both reaching the rate they were given: with a GPU, 30fps cost 16% of a core and 60fps 19%; without one, 34% and 49%\. So the upper half of the default range is nearly free on a machine that can encode in hardware, and costs about half a core per session that asks for it on one that cannot\. 120 measured at 27% on hardware\.
+.IP "\[ci]" 4
+\fBHDW4S_RATE_CONTROL\fR: How the picture is spent: \fBcrf\fR (the default) or \fBcbr\fR\. Under \fBcrf\fR a still screen costs next to nothing and moving content is coded to a constant quality; under \fBcbr\fR the stream is sent at the full bitrate, and every change on screen \-\- a clock ticking over included \-\- is refined at that rate for about half a minute\. Either way the other mode stays on offer in the browser's settings panel, nothing here locks it, and a user who picks one there keeps their pick in that browser, whatever this is later changed to\.
+.IP "\[ci]" 4
+\fBHDW4S_VIDEO_BITRATE\fR: In kilobits per second: \fB8000\fR is 8 Mbit/s, the default\. It is the most a \fBcrf\fR stream may peak at and also the rate, and the most, a \fBcbr\fR user may pick \-\- the streaming server uses one number for both\. A bare number is a ceiling; \fBN,LOW\-HIGH\fR starts \fBcbr\fR at \fBN\fR and lets a user move between \fBLOW\fR and \fBHIGH\fR (from 100 to 1000000, \fBLOW\fR below \fBHIGH\fR)\. The ceiling holds \fBcrf\fR only where the stream is encoded by x264, libvpx, SVT\-AV1 or NVENC; on a VAAPI (GPU), OpenH264, x265 or kvazaar encoder \fBcrf\fR runs uncapped, and the number then bounds \fBcbr\fR alone\. A value edited into the file by hand that is not one of these forms is replaced by the default when the desktop starts, with a line in the journal naming the setting\.
 .IP "\[ci]" 4
 \fBHDW4S_ENCODER\fR: Passed through to the streaming server\. Leave it alone unless the picture is visibly wrong\.
 .IP "\[ci]" 4

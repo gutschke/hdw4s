@@ -22,6 +22,8 @@ instance="${1:?usage: hdw4s-run-session <instance>}"
 : "${HDW4S_TURN_HOST:=}"
 : "${HDW4S_TURN_PORT:=3478}"
 : "${HDW4S_FRAMERATE:=30,8-60}"
+: "${HDW4S_RATE_CONTROL:=crf}"
+: "${HDW4S_VIDEO_BITRATE:=8000}"
 : "${HDW4S_DPI:=follow}"
 : "${HDW4S_INDEXING:=off}"
 : "${HDW4S_SCREEN_LOCK:=off}"
@@ -1175,6 +1177,75 @@ case "${HDW4S_FRAMERATE}" in
   *)        framerate="${HDW4S_FRAMERATE},8-${HDW4S_FRAMERATE}" ;;
 esac
 
+# HDW4S_RATE_CONTROL and HDW4S_VIDEO_BITRATE: how the picture is spent.
+#
+# crf (the default since 2.7.1, owner 2026-12-14: "default towards preserving
+# bandwidth") sends next to nothing while the screen is still; cbr refines a
+# changed screen at the full rate for half a minute after every change, a ticking
+# clock included. Measured on one test desktop, 2026-12-14: still, crf ~0.08
+# Mbit/s against cbr's 3.65-3.90. The user may still switch in the dashboard, and
+# their pick then outranks this for ever in that browser; nothing here locks.
+#
+# HDW4S_VIDEO_BITRATE, in kilobits per second, is cbr's rate AND crf's ceiling:
+# Selkies uses the top of one range for both, and stock 2.3 cannot split them. It
+# caps crf only on encoders that take a cap (x264, libvpx, SVT-AV1, NVENC); on
+# VA-API, OpenH264, x265 and kvazaar crf runs uncapped.
+#
+# TRANSLATED, NEVER PASSED THROUGH, because Selkies' own grammar reads three of
+# the obvious things an administrator might write as something else, silently:
+#   * a single mode, "crf", LOCKS it (the dashboard control disappears), so the
+#     mode the admin names goes first and the other is always allowed;
+#   * a mode it cannot read ("cfr") is dropped with one warning, leaving cbr;
+#   * a bare bitrate "8000" keeps the built-in span 100-1000000, which leaves crf
+#     uncapped at up to 1 Gbit/s -- the HDW4S_FRAMERATE lesson above, again -- so a
+#     bare N becomes "N,100-N", a ceiling. And a span whose ends are equal LOCKS,
+#     so "100" (which would become 100-100) is refused like any value outside the
+#     grammar.
+# The same grammar is checked by "hdw4s set" (rule "bitrate"); a hand-edited
+# value this cannot honour falls back to the shipped default, with one line in
+# the journal naming the key -- a bandwidth setting must not stop a desktop, and
+# the fallback is the pinned, capped one. .github/tests.sh feeds both readers the
+# same values and requires that they agree.
+#
+# --congestion-control and --enable-rate-control equal Selkies' defaults and are
+# pinned anyway: off, the first leaves crf uncapped, and the second forces crf on
+# everyone, which is a lock. No client can change either.
+# rate-control: begin
+rate_control_flags() {
+  local mode rate n lo hi
+  case "${HDW4S_RATE_CONTROL}" in
+    crf) mode='crf,cbr' ;;
+    cbr) mode='cbr,crf' ;;
+    *)   echo "hdw4s: HDW4S_RATE_CONTROL='${HDW4S_RATE_CONTROL}' is not crf or cbr; using crf" >&2
+         mode='crf,cbr' ;;
+  esac
+  rate=''
+  if [[ "${HDW4S_VIDEO_BITRATE}" =~ ^([0-9]{1,7})(,([0-9]{1,7})-([0-9]{1,7}))?$ ]]; then
+    n=$((10#${BASH_REMATCH[1]}))
+    if [ -z "${BASH_REMATCH[2]}" ]; then
+      lo=100 hi="${n}"
+    else
+      lo=$((10#${BASH_REMATCH[3]})) hi=$((10#${BASH_REMATCH[4]}))
+    fi
+    if [ "${lo}" -ge 100 ] && [ "${lo}" -le "${n}" ] && [ "${n}" -le "${hi}" ] &&
+       [ "${lo}" -lt "${hi}" ] && [ "${hi}" -le 1000000 ]; then
+      rate="${n},${lo}-${hi}"
+    fi
+  fi
+  if [ -z "${rate}" ]; then
+    echo "hdw4s: HDW4S_VIDEO_BITRATE='${HDW4S_VIDEO_BITRATE}' is not kilobits per second from 101 to 1000000, or 'N,LOW-HIGH' with LOW<=N<=HIGH and LOW<HIGH; using 8000" >&2
+    rate='8000,100-8000'
+  fi
+  rate_control=(
+    --rate-control-mode="${mode}"
+    --video-bitrate="${rate}"
+    --congestion-control=true
+    --enable-rate-control=true
+  )
+}
+# rate-control: end
+rate_control_flags
+
 # What the streaming server is told to switch off.
 #
 # The security contract of this package is that a session authenticates nobody,
@@ -1707,6 +1778,7 @@ fi
   --enable-resize="${HDW4S_RESIZE}" \
   --encoder="${HDW4S_ENCODER}" \
   --framerate="${framerate}" \
+  "${rate_control[@]}" \
   "${dpi[@]}" "${hidpi[@]}" "${lockdown[@]}" &
 children+=($!)
 stream_pid="$!"
