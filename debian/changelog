@@ -20,8 +20,36 @@ hdw4s (2.7.1) unstable; urgency=medium
   * A short network drop still shows no card. The client reconnects by
     itself, and that can take the desktop back from a device that opened it
     during the drop; that device is told. This is unchanged from 2.7.0.
-  * Cost: an idle tab now receives about 1.7 times the data of 2.7.0 (about
-    3.8 instead of 2.2 Mbit/s on our test desktop, one 10-minute run each).
+  * New default: video is sent at constant quality (crf) under an 8 Mbit/s
+    ceiling, instead of at a constant 8 Mbit/s (cbr). On our test desktop
+    with a software (x264) encoder, a still desktop costs about 0.10 Mbit/s,
+    against 4.23 with cbr chosen in this release (one 10-minute run each).
+    A YouTube video averaged 2.9 to 5.1 Mbit/s, peaking at 9.7 in one
+    second with sound. We measured on both a software (x264) and a GPU
+    (VAAPI) encoder; on this video their figures were alike.
+  * The server is given the ceiling. Selkies caps crf on x264 by design,
+    and lets a single second run somewhat above it, with sound on top. We
+    have not yet seen the ceiling hold at a lower setting.
+  * Admins: HDW4S_RATE_CONTROL (crf or cbr) chooses the default, and
+    HDW4S_VIDEO_BITRATE (kbps, default 8000) the ceiling. One number serves
+    as crf's ceiling and as the most a user who picks cbr may choose: a
+    cbr pick above it is held to it, and raising it for cbr raises crf's
+    ceiling too. For the old behaviour: HDW4S_RATE_CONTROL=cbr, and an
+    explicit range such as 8000,100-1000000 for the old freedom.
+  * Users can still switch between the two in the settings panel. A browser
+    that has picked a mode keeps it, and does not follow a later change of
+    the admin's default. The desktop, too, keeps the mode last picked in it
+    until the desktop ends: clearing the browser's data does not switch it
+    back.
+  * The ceiling does not apply to crf on a GPU (VAAPI), OpenH264, x265 or
+    kvazaar encoder: there crf runs uncapped, by Selkies' design.
+  * A hand-edited setting that cannot be read falls back to crf and 8000,
+    with one line in the session's journal; "hdw4s set" refuses such
+    values. Running sessions keep their old settings until restarted.
+  * Cost of the lost-connection check: while the screen is still under crf,
+    it fetches one fresh picture about every 10 seconds (about 140 kB on our
+    test desktop, less on a plainer screen): nearly all (99%) of the 0.10
+    Mbit/s.
   * The comment `hdw4s proxy` prints, and the manual, now say a proxy's
     Content-Security-Policy must allow data: as well as blob: in script-src,
     or Selkies 2.3 has no sound in either direction. If the policy already
@@ -31,7 +59,7 @@ hdw4s (2.7.1) unstable; urgency=medium
     Ubuntu alone and fails when it cannot. The test suite no longer prints a
     missing-file error.
 
- -- Markus Gutschke <gutschke@users.noreply.github.com>  Mon, 14 Dec 2026 02:26:11 -0800
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Mon, 14 Dec 2026 17:28:10 -0800
 
 hdw4s (2.7.0) unstable; urgency=medium
 
