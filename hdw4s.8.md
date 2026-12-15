@@ -602,9 +602,9 @@ belongs to the copy of the streaming server, of which there is one.
     screen costs little and moving content is coded to a constant quality; under
     `cbr` the stream is sent at the chosen bitrate, and a change on screen -- a
     clock ticking over included -- may be refined at that rate for up to half a
-    minute. Either way the other mode stays on offer in the
-    browser's settings panel, nothing here locks it, and a user who picks one
-    there keeps their pick in that browser, whatever this is later changed to.
+    minute. Nothing here locks it: the other mode stays on offer in the
+    browser's settings panel. A pick there stays with that browser whatever
+    this is later changed to, and with the desktop until it ends.
 
   * `HDW4S_VIDEO_BITRATE`:
     In kilobits per second: `8000` is 8 Mbit/s, the default. A bare number is
