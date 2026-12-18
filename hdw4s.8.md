@@ -185,8 +185,10 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
     are in use and why, and anything about the pool that does not agree with
     `HDW4S_EPHEMERAL_SLOTS`. With a number, make the pool that size **now**,
     with no reboot: new seats are set up and offered to visitors at once, and
-    seats are taken away from the highest-numbered down. See **THE EPHEMERAL
-    POOL**.
+    seats are taken away from the highest-numbered down. Either way, where the
+    desktops' network fence is built from `iptables` marks, it says whether
+    the seats will start there (`HDW4S_EPHEMERAL_ON_IPTABLES`). See **THE
+    EPHEMERAL POOL**.
 
     A seat a visitor is using is never taken away, whether or not anybody is
     looking at it at the moment. The pool then stops one above it, the command
@@ -456,10 +458,12 @@ Two files are read in order, the second overriding the first:
 `hdw4s show` <instance> prints the settings that apply to one session.
 
 Most settings work per session for free, because a session reads the shared file
-and then its own. Seven do not, and `hdw4s set` refuses to write them to a
+and then its own. Eight do not, and `hdw4s set` refuses to write them to a
 session's file rather than accepting something that would have no effect:
 `HDW4S_PROXIES`, `HDW4S_BASE_PORT`, `HDW4S_BLOCK_SIZE`, `HDW4S_MEDIA_PORTS` and
 `HDW4S_BACKSTOP` are read when the firewall is applied, which happens once for the machine;
+`HDW4S_EPHEMERAL_ON_IPTABLES` is read from this file alone, so that no other can
+lower the fence around a visitor;
 `HDW4S_ALLOW_SYSTEM_USER` is read before a session exists; and `SELKIES_VERSION`
 belongs to the copy of the streaming server, of which there is one.
 
@@ -584,6 +588,19 @@ belongs to the copy of the streaming server, of which there is one.
     uses `nft` where the kernel can and `iptables` where it cannot and that
     package is installed. Either other value forces that one, and where it
     cannot be built no desktop starts. Machine-wide only.
+
+  * `HDW4S_EPHEMERAL_ON_IPTABLES`:
+    `no`, the default, or `yes`. Whether visitors' desktops (the pool, and the
+    template being edited) start where the table above is built from
+    `iptables` marks. Between strangers that is the weaker guarantee: a tool
+    that flushes the `mangle` table leaves a desktop that has got out of its
+    own namespace unfenced for up to 15 minutes. `yes` is meant for a machine
+    one person uses, such as a Chromebook running Linux on ChromeOS, where the
+    pool is the only way to get a throwaway desktop. Read from `hdw4s.conf`
+    alone, by every start; a value in the pool's or a desktop's own file is not
+    read. While the marks are in force, `hdw4s check` and `hdw4s pool size` say
+    which way it is set, and a visitor whose desktop is refused is told that
+    visitors' desktops are not offered here.
 
   * `HDW4S_NET_ALLOW`:
     Essentials: destinations every desktop this setting applies to may reach
@@ -718,24 +735,25 @@ belongs to the copy of the streaming server, of which there is one.
     SHARED HOME DIRECTORIES for why the desktop does not scale itself.
 
   * `HDW4S_MICROPHONE`:
-    Whether these desktops may be heard. Defaults to `no`, which passes
+    Whether these desktops may be heard. Defaults to `yes`: the browser asks its
+    user for the microphone when a program on the desktop opens it, and lets go
+    of it when the program does. The side menu can switch it off. Nothing is
+    asked for, or sent, as the page connects. `no` passes
     `microphone-enabled=false|locked` to the streaming server -- the one
     condition on which it refuses microphone data outright, so a desktop cannot
-    be listened to by a client that asks nicely or through a flaw in the page.
-    With `yes` the browser asks its user for the microphone when a program on
-    the desktop opens it, and lets go of it when the program does. The side menu
-    can switch it off. Nothing is asked for as the page connects. Read when a
-    session starts, so a restart applies it.
+    be listened to by a client that asks nicely or through a flaw in the page;
+    it was the default in 2.8 and earlier. Read when a session starts, so a restart
+    applies it.
 
   * `HDW4S_WEBCAM`:
-    Whether these desktops may see a camera. Defaults to `no`, which passes
-    `webcam-enabled=false|locked`, refused in the same way. With `yes` the
-    browser asks when a program opens the camera, and the V4L2 interposer is
+    Whether these desktops may see a camera. Defaults to `yes`: the browser asks
+    when a program opens the camera, and the V4L2 interposer is
     preloaded into the session's applications: a container has no camera and no
     kernel device for one, so the interposer answers a program's camera calls,
     out of a socket the streaming server serves. It is deliberately **not**
-    preloaded into the streaming server, the other end of that socket. Read when
-    a session starts.
+    preloaded into the streaming server, the other end of that socket. `no`
+    passes `webcam-enabled=false|locked`, refused as the microphone's is; it was
+    the default in 2.8 and earlier. Read when a session starts.
 
   * `SELKIES_VERSION`:
     Pin a Selkies release and stop following upstream.
@@ -998,6 +1016,13 @@ single hostname for the whole pool and are given a session from it.
     session they already have rather than a new desktop on every arrival, and
     where that cannot be decided safely the visitor is asked rather than acted
     on. Reaching a slot directly skips that decision entirely.
+
+  * **A desktop that does not start says so.** The visitor waits on a page
+    that says it is starting; if the start fails, that page says it could not
+    be started (or, where `HDW4S_EPHEMERAL_ON_IPTABLES` keeps visitors off this
+    machine, that visitors' desktops are not offered here) and the seat is
+    free again at once. The page names no reason; the journal of
+    `hdw4s-net@<seat>` and `hdw4s-ephemeral@<seat>` has it.
 
   * **A slot must not be reached directly.** Not by a reverse proxy, not by
     anything else. The sockets under `/run/hdw4s/proxy/` belong to the pool.
@@ -1443,7 +1468,8 @@ The marks refuse the same destinations, and every start proves it by trying to
 reach this machine from where pasta runs. They give up three things. The marks
 are in the `mangle` table, which other firewall tools use too: one that flushes it opens
 the local network to the running desktops until `hdw4s firewall --restore` runs,
-which a timer does every 15 minutes. Visitors' desktops do not start. And
+which a timer does every 15 minutes. Visitors' desktops do not start, unless
+`HDW4S_EPHEMERAL_ON_IPTABLES=yes`. And
 `HDW4S_MEDIA_PORTS=proxied` drops new inbound UDP in the ephemeral port range for
 every program on the machine, as it does on any kernel this old.
 

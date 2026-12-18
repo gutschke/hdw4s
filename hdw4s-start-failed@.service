@@ -1,0 +1,21 @@
+[Unit]
+Description=Tell the HDW4S front door that the desktop in slot %i did not start
+Documentation=man:hdw4s(8)
+DefaultDependencies=no
+# Named by OnFailure= on hdw4s-ephemeral@%i.service, never started on its own.
+# It leaves one word in /run/hdw4s/start-failed/%i, so that the visitor waiting
+# for that desktop is told it is not coming instead of being told it is starting
+# for ever. The word, never the reason: the router serves strangers, and the
+# reason is in the journal for the administrator. hdw4s-netns writes a more
+# precise word first where it knows one; the first word of a start stands.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hdw4s/hdw4s-netns start-failed %i
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes

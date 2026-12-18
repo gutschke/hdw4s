@@ -40,5 +40,16 @@ mv -f "${req}" "${taken}/${slot}" 2>/dev/null || {
   echo "hdw4s-start: no request for ${slot} (already taken)" >&2
   exit 0
 }
+# The word the LAST start of this slot left for the router, if it failed: this
+# start has not failed (yet), and the router reads only words written after it
+# asked, so a word from before cannot end a later visitor's wait.
+# And THIS start is in flight until its desktop is up: a word may be left only
+# while this marker is, so a desktop that started and failed later -- a crash, a
+# visitor's logout -- leaves none, and cannot end the next visitor's wait (review
+# of the branch, 2026-12-18). hdw4s-ephemeral@ removes it as its last step up.
+failed_dir="${HDW4S_START_FAILED_DIR:-${RUNDIR}/start-failed}"
+install -d -m 0755 "${failed_dir}"
+rm -f "${failed_dir}/${slot}"
+: > "${failed_dir}/.${slot}.starting"
 systemctl start --no-block "hdw4s-ephemeral@${slot}.service"
 echo "hdw4s-start: asked for the desktop in ${slot} to be started"

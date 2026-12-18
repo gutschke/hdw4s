@@ -28,7 +28,7 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          hdw4s-relay-dropin
          hdw4s-teardown hdw4s-teardown@.service hdw4s-teardown@.path
          hdw4s-slot-scrub@.service hdw4s-slot-webroot@.service
-         hdw4s-start hdw4s-start@.service hdw4s-start@.path
+         hdw4s-start hdw4s-start@.service hdw4s-start@.path hdw4s-start-failed@.service
          hdw4s-incarnation hdw4s-incarnation@.service
          hdw4s-enter hdw4s-root hdw4s-session-environment shared-stores hdw4s-background hdw4s-stage-wait
          hdw4s-stream-dir hdw4s-stream@.service hdw4s-sysusers.conf

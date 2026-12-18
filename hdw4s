@@ -2231,6 +2231,9 @@ declare -A GLOBAL_ONLY=(
   [HDW4S_PROXIES]=1 [HDW4S_BASE_PORT]=1 [HDW4S_BLOCK_SIZE]=1
   [HDW4S_MEDIA_PORTS]=1 [HDW4S_ALLOW_SYSTEM_USER]=1 [SELKIES_VERSION]=1
   [HDW4S_BACKSTOP]=1
+  # Read by hdw4s-firewall for hdw4s-netns, from hdw4s.conf alone: a pool's or a
+  # desktop's own file must not be able to lower what the pool promises.
+  [HDW4S_EPHEMERAL_ON_IPTABLES]=1
   # Read by the slot-minting service, which runs once for the machine. A
   # per-instance value would be read by nothing and would look like it worked.
   [HDW4S_EPHEMERAL_SLOTS]=1 [HDW4S_EPHEMERAL_HOME_SIZE]=1
@@ -2259,8 +2262,8 @@ declare -A GLOBAL_ONLY=(
 # show. Kept in the order an administrator is likely to want them; the defaults
 # are checked against the scripts by .github/checks.sh.
 SESSION_SETTINGS=(
-  'HDW4S_MICROPHONE:no'
-  'HDW4S_WEBCAM:no'
+  'HDW4S_MICROPHONE:yes'
+  'HDW4S_WEBCAM:yes'
   'HDW4S_WEBRTC:yes'
   'HDW4S_TURN_PORT:3478'
   'HDW4S_SESSION:gnome-session'
@@ -2328,6 +2331,7 @@ declare -A SETTABLE=(
   [HDW4S_IDLE_DAYS]='duration'
   [HDW4S_MEDIA_PORTS]='proxied|direct'
   [HDW4S_BACKSTOP]='auto|nft|iptables'
+  [HDW4S_EPHEMERAL_ON_IPTABLES]='no|yes'
   [HDW4S_NET_ALLOW]='netlist'
   [HDW4S_NET_LAN]='refused|open'
   [HDW4S_DEBUG_DESKTOP]='off|on'
@@ -2817,7 +2821,7 @@ config_comment_out() {
 # files get a reputation for not working.
 set_hint() {
   local inst="$1" pair firewall='' session='' updater='' atenable='' relay='' \
-        atenable2='' atboot='' atedit=''
+        atenable2='' atboot='' atedit='' atstart=''
   shift
   for pair in "$@"; do
     case "${pair%%=*}" in
@@ -2856,6 +2860,9 @@ set_hint() {
       # nothing that runs in a session; "restart the affected sessions" was
       # printed for it, and no restart touches it.
       HDW4S_EPHEMERAL_URL) atedit='yes';;
+      # Asked afresh by every start of a visitor's desktop; one that is waiting
+      # on the starting page is started again by its next visitor.
+      HDW4S_EPHEMERAL_ON_IPTABLES) atstart='yes';;
       *) session='yes';;
     esac
   done
@@ -2863,6 +2870,8 @@ set_hint() {
     echo '  Read only at boot, by hdw4s-ephemeral-slots.service: reboot to use it.'
   [ -z "${atedit}" ] ||
     echo "  Used by the next 'hdw4s template edit'; nothing needs restarting."
+  [ -z "${atstart}" ] ||
+    echo '  Read by the next start of a visitor'"'"'s desktop; nothing needs restarting.'
   [ -z "${firewall}" ] || echo "  Run 'hdw4s firewall --apply' to use it."
   [ -z "${updater}" ] || echo "  Run '/usr/lib/hdw4s/hdw4s-update' to use it."
   [ -z "${atenable}" ] || echo '  Applies to sessions created after this.'
@@ -4251,6 +4260,31 @@ seat_busy() {
 
 # Print the pool: its size, which seats are in use, and anything that does not
 # agree. Reads only.
+# Said wherever the pool is sized or shown: on a machine whose backstop is built
+# from iptables marks, a visitor's desktop starts only where the administrator
+# has said so, and a pool that cannot start is otherwise only found by a visitor.
+# hdw4s-firewall gives both answers, as it does to hdw4s-netns.
+pool_backstop_note() {
+  local fw="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-firewall" mode answer
+  [ "${1:-0}" -gt 0 ] || return 0
+  mode="$("${fw}" --backstop-mode 2>/dev/null)" || return 0
+  [ "${mode%% *}" = 'iptables' ] || return 0
+  answer="$("${fw}" --ephemeral-on-iptables 2>/dev/null)" || answer=''
+  if [ "${answer}" = 'yes' ]; then
+    printf '%s\n' \
+      'Visitors'"'"' desktops start on the iptables backstop here, as' \
+      'HDW4S_EPHEMERAL_ON_IPTABLES=yes allows: the weaker guarantee between' \
+      'strangers (hdw4s(8), NETWORK).'
+  else
+    printf '%s\n' \
+      'These seats will not start: this machine'"'"'s backstop is built from iptables' \
+      'marks, and visitors'"'"' desktops start on it only once the administrator says' \
+      'so -- the weaker guarantee between strangers (hdw4s(8), NETWORK). On a' \
+      'machine one person uses, such as Linux on ChromeOS:' \
+      '    hdw4s set HDW4S_EPHEMERAL_ON_IPTABLES=yes'
+  fi
+}
+
 pool_show() {
   local conf="${HDW4S_EPHEMERAL_SLOTS:-1}" prefix="${SEAT_PREFIX}"
   local rows inst why busy=0 n=0 i inuse='' missing='' strays=''
@@ -4264,6 +4298,7 @@ pool_show() {
   done
   echo "The ephemeral pool has ${n} seat(s); ${busy} in use."
   printf '%s' "${inuse}"
+  pool_backstop_note "${n}"
   # Where the three descriptions disagree, said with the one command that makes
   # them agree. An install sized by hand before "pool size" existed can be here.
   for (( i = 0; i < conf; i++ )); do
@@ -4457,6 +4492,7 @@ pool_resize() {
   systemctl daemon-reload
 
   echo "The ephemeral pool has ${achieved} seat(s)."
+  pool_backstop_note "${achieved}"
   if [ -n "${blocked}" ]; then
     printf '%s\n' \
       "  Not ${want}: ${blocked}." \
@@ -4514,7 +4550,7 @@ pool_stop_at() {
 declare -A POOL_MACHINE=(
   [HDW4S_EPHEMERAL_HOME_SIZE]=1 [HDW4S_EPHEMERAL_PROFILE_SIZE]=1
   [HDW4S_EPHEMERAL_SHM_SIZE]=1 [HDW4S_EPHEMERAL_BACKGROUND]=1
-  [HDW4S_EPHEMERAL_URL]=1
+  [HDW4S_EPHEMERAL_URL]=1 [HDW4S_EPHEMERAL_ON_IPTABLES]=1
 )
 
 # Settings a pool desktop has a fixed answer to, and why. Each would be read --
