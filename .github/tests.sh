@@ -5613,6 +5613,360 @@ echo '== firewall ruleset shape =='
   has   'direct keeps the input chain' "${out}" 'chain input'
 )
 
+echo '== HDW4S_BACKSTOP: the backstop on a kernel without the nft matches =='
+( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
+  # Linux on ChromeOS: no "socket", no "fib". No root here, so no rule is loaded;
+  # that the rules refuse was seen on such a kernel, and every start proves it.
+  mkdir -p "${SB}/etc" "${SB}/lib" "${SB}/bin" "${SB}/run"
+  export HDW4S_ETCDIR="${SB}/etc" HDW4S_LIBDIR="${SB}/lib" HDW4S_RUNDIR="${SB}/run"
+  export HDW4S_NETNS_OWN='192.0.2.10' HDW4S_NETNS_RESOLV="${SB}/resolv"
+  printf 'nameserver 192.168.77.1\n' > "${SB}/resolv"
+  printf '0 alice desktop\n4 bob desktop\n9 _hdw4s_0 ephemeral\n' > "${SB}/etc/instances"
+  printf '#!/bin/sh\necho "60900 60999"\n' > "${SB}/lib/hdw4s-ephemeral-slots"
+  printf '#!/bin/sh\nexit 1\n' > "${SB}/lib/hdw4s-is-slot"
+  chmod +x "${SB}/lib/"*
+
+  # Which one a machine gets. "nft" must win wherever it works.
+  mode() { # $1 kernel new enough, $2 nft takes the matches, $3 the setting, $4 iptables there
+    # shellcheck disable=SC2034,SC2317,SC2329
+    ( sed '/^case "${1:-}" in/,$d' "${ROOT}/hdw4s-firewall" > "${SB}/fw.sh"; . "${SB}/fw.sh" 2>/dev/null
+      trap - ERR INT TERM QUIT HUP EXIT; set +e
+      eval "kernel_cgroup_level_ok() { [ $1 = y ]; }"
+      eval "native_matches_load() { [ $2 = y ]; }"
+      eval "command() { [ $4 = y ]; }"
+      HDW4S_BACKSTOP="$3"; "backstop_${5:-mode}" )
+  }
+  # Unset or "auto": whichever the kernel can do, nft first.
+  is 'a kernel that can: nft'                                "$(mode y y '' y)"       'nft'
+  is 'and "auto" is the same as unset'                       "$(mode y y auto y)"     'nft'
+  is 'nft even without iptables installed'                   "$(mode y y '' n)"       'nft'
+  is 'a kernel that cannot: iptables, unasked'               "$(mode n n '' y)"       'iptables'
+  is 'a new kernel built without the matches: the same'      "$(mode y n '' y)"       'iptables'
+  is 'neither: none (refuses)'                               "$(mode n n '' n)"       'none'
+  is 'nor a new kernel without the matches'                  "$(mode y n auto n)"     'none'
+  # Forced: that one or none, never the other.
+  is 'nft forced where the kernel can: nft'                  "$(mode y y nft y)"      'nft'
+  is 'nft forced where it cannot: none, not iptables'        "$(mode n n nft y)"      'none'
+  is 'nor on a new kernel without the matches'               "$(mode y n nft y)"      'none'
+  is 'iptables forced is honoured where nft would work'      "$(mode y y iptables y)" 'iptables'
+  is 'and where it would not'                                "$(mode n n iptables y)" 'iptables'
+  is 'iptables forced without iptables installed: none'      "$(mode y y iptables n)" 'none'
+  is 'any other value is refused, "off" included'            "$(mode n n off y)"      'bad'
+  # The reason, said wherever the mode is.
+  has 'auto says it chose'            "$(mode n n '' y choice)"       'iptables auto this kernel lacks'
+  has 'and why nft'                   "$(mode y y '' y choice)"       'nft auto this kernel has'
+  has 'forced says so'                "$(mode y y nft y choice)"      'nft forced HDW4S_BACKSTOP=nft'
+  has 'and a forced weaker one that nft would work' "$(mode y y iptables y choice)" 'iptables forced HDW4S_BACKSTOP=iptables, although nft would work here'
+  has 'neither says what is missing'  "$(mode n n '' n choice)"       'none auto this kernel lacks'
+  has 'and what to install'           "$(mode n n '' n choice)"       'iptables is not installed'
+  has 'forced nft without the kernel says which' "$(mode n n nft y choice)" 'none forced HDW4S_BACKSTOP=nft, and this kernel lacks'
+  is  'a bad value is not auto, so nothing overrules it' "$(mode y y off y choice | cut -d' ' -f1-2)" 'bad bad'
+
+  # The firewall's own cgroup rules follow the kernel, not the backstop: forcing
+  # the marks costs the main table nothing (review B2, 2026-12-17).
+  usable() { # $1 kernel new enough, $2 nft takes the matches, $3 the setting
+    # shellcheck disable=SC2034,SC2317,SC2329
+    ( . "${SB}/fw.sh" 2>/dev/null; trap - ERR INT TERM QUIT HUP EXIT; set +e
+      eval "kernel_cgroup_level_ok() { [ $1 = y ]; }"
+      eval "native_matches_load() { [ $2 = y ]; }"
+      slice_exists() { :; }; command() { :; }; dirname() { echo "${SB}/lib"; }
+      HDW4S_BACKSTOP="$3"
+      if cgroup_level_usable; then echo 'cgroups: yes'; else echo 'cgroups: no'; fi
+      generate 2>/dev/null ); }
+  o="$(usable y y iptables)"
+  has 'forced iptables on a kernel that can keeps the cgroup rules' "${o}" 'cgroups: yes'
+  has 'and the cross-reach chain'               "${o}" 'chain sessions_out'
+  has 'and the printers matched by fib'         "${o}" 'tcp dport 631 fib daddr type local'
+  o="$(usable n n '')"
+  has 'a kernel that cannot has none of them'   "${o}" 'cgroups: no'
+  hasnt 'nor the chain'                         "${o}" 'chain sessions_out'
+  has 'and its printers rule needs no fib'      "${o}" 'tcp dport 631 oifname "lo"'
+
+  # The restore timer re-keys a table left on marks once nft is in force, and
+  # leaves alone one that is keyed right (review P6b).
+  restore() { # $1 mode, $2 the backstop table's text, $3 a mangle chain is left
+    # shellcheck disable=SC2034,SC2153,SC2317,SC2329
+    ( . "${SB}/fw.sh" 2>/dev/null; trap - ERR INT TERM QUIT HUP EXIT; set +e
+      eval "backstop_mode() { echo $1; }"
+      cgroup_level_usable() { :; }; slice_exists() { :; }; dirname() { echo "${SB}/lib"; }
+      nft() {
+        case "$*" in
+          'list table inet hdw4s_net') printf '%s\n' "${TABLE}";;
+          'list table inet hdw4s') :;;
+          'list chain '*' mangle HDW4S') [ "${LEFT}" = y ];;
+          *) return 1;;
+        esac; }
+      TABLE="$2" LEFT="$3" cmd_restore 2>&1 ) }
+  printf '#!/bin/sh\necho "netns $*"\n' > "${SB}/lib/hdw4s-netns"; chmod +x "${SB}/lib/hdw4s-netns"
+  has   'nft over a marks table: rebuilt'       "$(restore nft 'meta mark & 0xff000000 == 0x5d000000 goto pasta' n)" 'netns backstop --if-broken'
+  has   'nft with marks left in mangle: rebuilt' "$(restore nft 'socket cgroupv2 level 2 "x" goto pasta' y)" 'netns backstop --if-broken'
+  hasnt 'nft over a cgroup table: left alone'   "$(restore nft 'socket cgroupv2 level 2 "x" goto pasta' n)" 'netns'
+  has   'iptables: always asked'                "$(restore iptables 'meta mark' n)" 'netns backstop --if-broken'
+  for v in off none ''"'x y'"; do
+    HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set "HDW4S_BACKSTOP=${v}" >/dev/null 2>&1 \
+      && bad "hdw4s set refuses ${v}" || ok "hdw4s set refuses ${v}"
+  done
+  HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set alice HDW4S_BACKSTOP=iptables >/dev/null 2>&1 \
+    && bad 'and refuses it for one desktop' || ok 'and refuses it for one desktop'
+
+  # The firewall's own table: one match the kernel lacks would lose all of it.
+  table() { # shellcheck disable=SC1091,SC2317,SC2329
+    ( . "${SB}/fw.sh" 2>/dev/null; trap - ERR INT TERM QUIT HUP EXIT; set +e
+      dirname() { echo "${SB}/lib"; }
+      eval "backstop_mode() { echo $1; }"
+      eval "native_matches_load() { [ $1 = nft ]; }"; generate 2>/dev/null ); }
+  mode y y '' y >/dev/null
+  hasnt 'the substitute leaves no "fib" in the firewall' "$(table iptables | grep -v '^ *#')" 'fib '
+  has   'and still closes the printers to visitors'      "$(table iptables)" 'tcp dport 631 oifname "lo"'
+  has   'nft keeps the match it had'                     "$(table nft)" 'tcp dport 631 fib daddr type local'
+
+  # The rules. Marks come from the slot table, so they do not move when another
+  # desktop starts; the slice's comes first, so a unit's own is what stays.
+  b="$("${ROOT}/hdw4s-netns" print-backstop --iptables bob 2>&1)"
+  hasnt 'the substitute needs neither match' "$(grep -v '^ *#' <<<"${b}")" 'fib '
+  hasnt 'nor the other'                      "${b}" 'socket cgroupv2'
+  has   'this machine is refused by the way out' "${b}" 'oifname "lo" goto refuse'
+  has   'a unit keeps its number with nobody else running' "${b}" 'meta mark 0x5d000005 jump u0'
+  has   'the rest of the slice is refused'   "${b}" 'meta mark and 0xff000000 == 0x5d000000 goto pasta'
+  is    'the slice is marked first, then the unit' \
+        "$(sed -n 's/^-A HDW4S .*--path \([^ ]*\) .*xmark \(0x[0-9a-f]*\).*/\1 \2/p' <<<"${b}" | tr '\n' ';')" \
+        'hdw4s.slice/hdw4s-net.slice 0x5d000000;hdw4s.slice/hdw4s-net.slice/hdw4s-net@bob.service 0x5d000005;'
+  "${ROOT}/hdw4s-netns" print-backstop --iptables carol >/dev/null 2>&1 \
+    && bad 'a desktop without a row gets no mark' || ok 'a desktop without a row gets no mark'
+
+  # Starting. The kernel, the tools and the cgroups are stand-ins; what refuses is not.
+  cat > "${SB}/t.py" <<'PY'
+import importlib.machinery, importlib.util, sys, os
+l = importlib.machinery.SourceFileLoader("netns", sys.argv[1])
+sys.dont_write_bytecode = True
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("netns", l)); l.exec_module(m)
+def tell(what, f, *a):
+    try: print(what, "->", f(*a))
+    except m.Refusal as e: print(what, "-> REFUSED", e)
+def firewall(text):
+    with open(os.path.join(m.LIBDIR, "hdw4s-firewall"), "w") as f: f.write("#!/bin/sh\necho %s\n" % text)
+    os.chmod(f.name, 0o755)
+class K:
+    def __init__(s, rc=0, out=""): s.returncode = rc; s.stdout = out; s.stderr = ""
+# A stand-in kernel: the backstop table as loaded, whether marks are left in mangle,
+# and what iptables lists. Everything hdw4s-netns runs goes through here.
+W = {"table": None, "left": False, "S": "", "calls": [], "loaded": []}
+def fake(argv, input=None, check=True):
+    a = " ".join(argv); W["calls"].append(a)
+    if a == "nft list table inet hdw4s_net":
+        return K(0, W["table"]) if W["table"] is not None else K(1)
+    if a.startswith("nft list chain") and a.endswith("mangle HDW4S"):
+        return K(0 if W["left"] else 1)
+    if a.startswith("nft -a list chain"):
+        return K(0, "table ip mangle {\n\tchain OUTPUT {\n\t\tcounter packets 0 bytes 0 jump HDW4S # handle 7\n"
+                    "\t\tjump HDW4S-x # handle 9\n\t}\n}\n" if W["left"] else "")
+    if a.endswith("-t mangle -S"):
+        return K(0, W["S"])
+    if a == "nft -f -":
+        W["loaded"].append(input); W["table"] = input
+    return K(0)
+m.run = fake
+for t in ("nft yes auto this kernel has the matches", "iptables yes auto this kernel lacks them",
+          "iptables no auto this kernel lacks them", "none yes auto this kernel lacks them, and iptables is not installed",
+          "none yes forced HDW4S_BACKSTOP=nft, and this kernel lacks them", "bad yes bad HDW4S_BACKSTOP must be auto, nft or iptables",
+          "nft yes forced HDW4S_BACKSTOP=nft", ""):
+    firewall(t); tell("state[%s]" % t, m.backstop_state)
+    tell("said[%s]" % t, m.backstop_said)
+# B1: a probe that fails once must not move a capable machine onto marks.
+marked = m.backstop_ruleset([], "iptables"); keyed = m.backstop_ruleset([], "nft")
+firewall("iptables yes auto this kernel lacks them")
+W["table"] = keyed; tell("flaky probe over a cgroup table", m.backstop_state)
+W["table"] = None; open(m.NFT_SEEN, "w").close(); tell("flaky probe after nft this boot", m.backstop_state)
+firewall("none yes auto this kernel lacks them, and iptables is not installed")
+tell("flaky probe, no iptables, after nft this boot", m.backstop_state)
+os.unlink(m.NFT_SEEN); tell("flaky probe, no iptables, nothing seen", m.backstop_state)
+firewall("iptables yes forced HDW4S_BACKSTOP=iptables"); W["table"] = keyed
+tell("forced iptables over a cgroup table", m.backstop_state)
+firewall("iptables yes auto this kernel lacks them"); W["table"] = None
+tell("flaky probe, nothing seen", m.backstop_state)
+# ... and a stop that rebuilds the table then keeps it on cgroups.
+real_sp = m.subprocess.run
+def sp(argv, *a, **k):
+    if argv[0] == "systemctl": return K(0)
+    return real_sp(argv, *a, **k)
+m.subprocess.run = sp
+m.running_net_units = lambda: ["alice", "bob"]; m.slice_id = lambda: "77"
+W["table"] = keyed; W["loaded"] = []; m.rebuild_backstop(exclude=("bob",))
+print("stop rebuilt:", "marks" if "meta mark" in W["loaded"][-1] else "cgroups")
+os.unlink(m.NFT_SEEN); W["table"] = None; W["loaded"] = []; m.rebuild_backstop(exclude=("bob",))
+print("cold rebuilt:", "marks" if "meta mark" in W["loaded"][-1] else "cgroups")
+firewall("nft yes auto this kernel has the matches"); W["loaded"] = []; m.rebuild_backstop()
+print("nft rebuilt:", "marks" if "meta mark" in W["loaded"][-1] else "cgroups", "| seen", os.path.exists(m.NFT_SEEN))
+os.unlink(m.NFT_SEEN)
+# One start asks once: the rebuild builds what "up" decided, not what it would ask now.
+W["table"] = None; W["loaded"] = []
+m.rebuild_backstop(choice=("iptables", "yes", "auto", "this kernel lacks them"))
+print("told iptables, asked nft:", "marks" if "meta mark" in W["loaded"][-1] else "cgroups")
+# ... carried from "up": a firewall that answers iptables once, then nft.
+with open(os.path.join(m.LIBDIR, "hdw4s-firewall"), "w") as f:
+    f.write('#!/bin/sh\nif [ -e "$0.asked" ]; then echo nft yes auto now; else : > "$0.asked"; echo iptables yes auto once; fi\n')
+saved = {k: getattr(m, k) for k in ("session_unit", "unit_active", "apply_keepalive", "load_ns_table",
+                                    "tun_refusal", "PASTA", "pick_media_port")}
+m.session_unit = lambda i, k=None: "x.service"; m.unit_active = lambda u: False
+m.apply_keepalive = lambda i: None; m.load_ns_table = lambda i, p: None
+m.tun_refusal = lambda: None; m.PASTA = "/bin/sh"; m.pick_media_port = lambda: 40000
+m.os.geteuid = lambda: 0; m.NETNS_DIR = os.path.join(m.RUNDIR, "netns")
+W["table"] = None; W["loaded"] = []
+try: m.cmd_up("alice")
+except Exception as e: print("up raised", type(e).__name__, e)
+print("up built:", ("marks" if "meta mark" in W["loaded"][-1] else "cgroups") if W["loaded"] else "nothing")
+for k, v in saved.items(): setattr(m, k, v)
+os.unlink(os.path.join(m.LIBDIR, "hdw4s-firewall.asked"))
+if os.path.exists(m.NFT_SEEN): os.unlink(m.NFT_SEEN)
+# "ready": the loaded table against the mode in force.
+m.ns_has_link = lambda i: True; m.in_ns = lambda *a, **k: K(0); m.recorded_media = lambda i: None
+for who in ("alice", "_hdw4s_0"):
+    os.makedirs(os.path.join(m.inst_dir(who), "net"), exist_ok=True)
+    open(os.path.join(m.inst_dir(who), "net", "unix"), "w").close()
+proved = []; real_prove = m.prove_backstop
+m.prove_backstop = lambda f: proved.append(1)
+for fw, table, who in (("none yes auto this kernel lacks them, and iptables is not installed", None, "alice"),
+                       ("none yes forced HDW4S_BACKSTOP=nft, and this kernel lacks them", keyed, "alice"),
+                       ("bad yes bad HDW4S_BACKSTOP must be auto, nft or iptables", keyed, "alice"),
+                       ("nft no auto this kernel has the matches", keyed, "alice"),
+                       ("nft yes auto this kernel has the matches", None, "alice"),
+                       ("nft yes auto this kernel has the matches", marked, "alice"),
+                       ("iptables yes forced HDW4S_BACKSTOP=iptables", keyed, "alice"),
+                       ("iptables yes auto this kernel lacks them", marked, "_hdw4s_0"),
+                       ("iptables yes auto this kernel lacks them", marked, "alice"),
+                       ("nft yes auto this kernel has the matches", keyed, "_hdw4s_0")):
+    firewall(fw); W["table"] = table
+    tell("ready[%s|%s|%s]" % (fw.split()[0], {None: "none", keyed: "cgroups", marked: "marks"}[table], who),
+         m.cmd_ready, who)
+print("proved", len(proved))
+m.prove_backstop = real_prove
+# "hdw4s check" says a mismatch, red only with desktops in it.
+firewall("nft yes auto this kernel has the matches"); W["table"] = marked
+print("check busy:", m.report_backstop(1))
+firewall("none yes forced HDW4S_BACKSTOP=nft, and this kernel lacks them")
+print("check none:", m.report_backstop(1))
+firewall("nft yes auto this kernel has the matches"); m.running_net_units = lambda: []
+print("check idle:", m.report_backstop(0))
+m.subprocess.run = real_sp
+# The proof: here nothing refuses, so the listener is reached.
+m.refused_count = lambda: 0
+tell("open", m.prove_backstop)
+# Refused, by something that is not the backstop: its counter does not move.
+class Shut(m.socket.socket):
+    def connect(self, a): raise ConnectionRefusedError()
+    def sendto(self, *a): raise PermissionError()
+real = m.socket.socket; m.socket.socket = Shut
+tell("other", m.prove_backstop)
+n = [0]
+def moving(): n[0] += 10; return n[0]
+m.refused_count = moving
+tell("shut", m.prove_backstop)
+m.socket.socket = real
+# A visitor's desktop.
+firewall("iptables yes auto x"); m.tun_refusal = lambda: None; m.PASTA = "/bin/sh"; m.os.geteuid = lambda: 0
+class Stop(Exception): pass
+with open(os.path.join(m.LIBDIR, "hdw4s-is-slot"), "w") as f: f.write('#!/bin/sh\n[ "$1" = _hdw4s_7 ]\n')
+def stop(*a): raise Stop()
+m.session_unit = stop
+tell("visitor", m.cmd_up, "_hdw4s_0")
+tell("rowless", m.cmd_up, "_hdw4s_7")
+for mode, who in (("iptables", "alice"), ("nft", "_hdw4s_0")):
+    firewall(mode + " yes auto x")
+    try: m.cmd_up(who); print("start", mode, who, "-> returned")
+    except Stop: print("start", mode, who, "-> goes on")
+# Reading the marks back.
+m.running_net_units = lambda: ["alice"]; m.slice_id = lambda: "77"
+class R: returncode = 0; stderr = ""
+good = "-A OUTPUT -j HDW4S\n" + m.marks_ruleset(["alice"])
+def have(text, ino):
+    r = R(); r.stdout = text; m.run = lambda *a, **k: r
+    with open(m.MARKED_SLICE, "w") as f: f.write(ino)
+have(good, "77"); tell("marks good", m.marks_problem)
+have(good.replace("-A OUTPUT -j HDW4S\n", ""), "77"); tell("marks unlinked", m.marks_problem)
+have("\n".join(x for x in good.split("\n") if "alice" not in x), "77"); tell("marks one missing", m.marks_problem)
+have("", "77"); tell("marks flushed", m.marks_problem)
+have(good, "76"); tell("marks old slice", m.marks_problem)
+# Which table is loaded, read back: the one the mode asks for, or a problem.
+m.run = fake; m.running_net_units = lambda: ["alice"]
+with open(m.MARKED_SLICE, "w") as f: f.write("77")
+W["S"] = good; W["left"] = False
+W["table"] = marked; tell("nft over marks", m.backstop_problem, "nft")
+W["table"] = keyed; tell("nft over nft", m.backstop_problem, "nft")
+W["left"] = True; tell("nft with marks left", m.backstop_problem, "nft"); W["left"] = False
+W["table"] = keyed; tell("iptables over cgroups", m.backstop_problem, "iptables")
+W["table"] = marked; tell("iptables over marks", m.backstop_problem, "iptables")
+W["table"] = None; tell("no table", m.backstop_problem, "nft")
+# Moving to nft leaves no marks behind; nothing is touched where there are none.
+W["calls"] = []; W["left"] = True; open(m.MARKED_SLICE, "w").close(); m.drop_marks()
+print("dropped:", "; ".join(W["calls"]), "| file", os.path.exists(m.MARKED_SLICE))
+W["calls"] = []; W["left"] = False; m.drop_marks()
+print("untouched:", "; ".join(W["calls"]))
+PY
+  o="$(python3 "${SB}/t.py" "${ROOT}/hdw4s-netns" 2>&1)"
+  has 'the mode is the firewall'"'"'s answer' "${o}" 'state[iptables yes auto this kernel lacks them] -> iptables'
+  has 'no slice yet is not a fault'           "${o}" 'state[iptables no auto this kernel lacks them] -> slice'
+  has 'neither: the refusal says why'         "${o}" '-> no backstop can be built here: this kernel lacks them, and iptables is not installed'
+  has 'forced nft without the kernel: says so' "${o}" '-> no backstop can be built here: HDW4S_BACKSTOP=nft, and this kernel lacks them'
+  has 'a bad value is said to be one'         "${o}" '-> no backstop can be built here: HDW4S_BACKSTOP must be'
+  has 'no answer is a refusal, not a pass'    "$(grep '^state\[\]' <<<"${o}")" '-> no backstop can be built here: hdw4s-firewall gave no answer'
+  has 'a start says which one, and why'       "${o}" 'said[nft yes auto this kernel has the matches] -> nft (chosen: this kernel has the matches)'
+  has 'iptables likewise'                     "${o}" 'said[iptables yes auto this kernel lacks them] -> iptables (chosen: this kernel lacks them)'
+  has 'and a forced one says so'              "${o}" 'said[nft yes forced HDW4S_BACKSTOP=nft] -> nft (forced: HDW4S_BACKSTOP=nft)'
+  has 'B1: a failed probe does not outweigh a table loaded on cgroups' "${o}" 'flaky probe over a cgroup table -> nft'
+  has 'nor one loaded earlier this boot'      "${o}" 'flaky probe after nft this boot -> nft'
+  has 'nor without iptables'                  "${o}" 'flaky probe, no iptables, after nft this boot -> nft'
+  has 'with nothing seen, no iptables is none' "${o}" 'flaky probe, no iptables, nothing seen -> no backstop'
+  has 'a forced iptables is not overruled'    "${o}" 'forced iptables over a cgroup table -> iptables'
+  has 'nothing seen: the probe stands'        "${o}" 'flaky probe, nothing seen -> iptables'
+  has 'a stop after a failed probe keeps the table on cgroups' "${o}" 'stop rebuilt: cgroups'
+  has 'with nothing seen it builds on marks'  "${o}" 'cold rebuilt: marks'
+  has 'a start builds what it decided, once' "${o}" 'told iptables, asked nft: marks'
+  has 'and up hands its decision to the rebuild' "${o}" 'up built: marks'
+  has 'loading on cgroups is recorded for the boot' "${o}" 'nft rebuilt: cgroups | seen True'
+  has 'ready refuses when no backstop can be built' "${o}" 'ready[none|none|alice] -> REFUSED no backstop can be built here: this kernel lacks'
+  has 'and when a forced one cannot, whatever is loaded' "${o}" 'ready[none|cgroups|alice] -> REFUSED no backstop can be built here: HDW4S_BACKSTOP=nft'
+  has 'and on a bad value'                    "${o}" 'ready[bad|cgroups|alice] -> REFUSED no backstop can be built here: HDW4S_BACKSTOP must be'
+  has 'and without the slice'                 "${o}" 'ready[nft|cgroups|alice] -> REFUSED hdw4s.slice does not exist'
+  has 'and without the table'                 "${o}" 'ready[nft|none|alice] -> REFUSED the backstop table inet hdw4s_net is not loaded'
+  has 'and on marks when nft is in force'     "${o}" 'ready[nft|marks|alice] -> REFUSED the backstop does not match the mode in force: it is keyed on iptables marks'
+  has 'and on cgroups when iptables is forced' "${o}" 'ready[iptables|cgroups|alice] -> REFUSED the backstop does not match the mode in force: it is keyed on cgroups'
+  has 'a visitor is refused on a marks table' "${o}" "ready[iptables|marks|_hdw4s_0] -> REFUSED _hdw4s_0 is a visitor's desktop, and the loaded backstop is keyed on"
+  has 'a named desktop on marks goes on'      "${o}" 'ready[iptables|marks|alice] -> None'
+  has 'a visitor on cgroups goes on'          "${o}" 'ready[nft|cgroups|_hdw4s_0] -> None'
+  has 'marks are proven at start'             "${o}" 'proved 1'
+  has 'a start says the mode in the journal'  "${o}" 'hdw4s-netns: alice: backstop: iptables (chosen: this kernel lacks them)'
+  has 'check: a mismatch with desktops in it is red' "${o}" 'backstop: MISMATCH -- it is keyed on iptables marks, not on cgroups'
+  has 'and says so'                           "${o}" 'check busy: 1'
+  has 'idle, it is a note'                    "${o}" 'check idle: 0'
+  has 'desktops left on a table nothing maintains are named' "${o}" '2 running desktop(s) are on a table nothing maintains now'
+  has 'and that is red'                       "${o}" 'check none: 1'
+  has 'a table left keyed on marks is a problem once nft is in force' "${o}" 'nft over marks -> it is keyed on iptables marks'
+  has 'a table keyed on cgroups is not'       "${o}" 'nft over nft -> None'
+  has 'marks left in mangle are'              "${o}" 'nft with marks left -> the iptables marks are left in ip mangle'
+  has 'nor marks under iptables'              "${o}" 'iptables over marks -> None'
+  has 'cgroups under iptables are rebuilt on marks' "${o}" 'iptables over cgroups -> it is keyed on cgroups'
+  has 'no table is missing'                   "${o}" 'no table -> its table is missing'
+  has 'moving to nft removes the jump to the marks' "${o}" 'nft delete rule ip mangle OUTPUT handle 7'
+  hasnt 'and no jump to a chain whose name only begins the same' "${o}" 'handle 9'
+  has 'and their chain'                       "${o}" 'nft delete chain ip mangle HDW4S'
+  has 'for IPv6 too'                          "${o}" 'nft delete chain ip6 mangle HDW4S'
+  has 'and the record of what they were loaded for' "${o}" '| file False'
+  has   'without marks it only looks'          "$(grep '^untouched' <<<"${o}")" 'nft list chain ip6 mangle HDW4S'
+  hasnt 'and deletes nothing'                  "$(grep '^untouched' <<<"${o}")" 'delete'
+  has 'a start whose own cgroup reaches this machine is refused' "${o}" 'open -> REFUSED the backstop is loaded and does not refuse'
+  has 'and one refused by something else'     "${o}" 'other -> REFUSED the backstop cannot be shown'
+  has 'a backstop that refuses passes'        "${o}" 'shut -> None'
+  has "a visitor's desktop does not start on the substitute" "${o}" "visitor -> REFUSED _hdw4s_0 is a visitor's"
+  has 'nor one the slot table does not list yet' "${o}" "rowless -> REFUSED _hdw4s_7 is a visitor's"
+  has 'a named one does'                      "${o}" 'start iptables alice -> goes on'
+  has 'and with nft a visitor does'           "${o}" 'start nft _hdw4s_0 -> goes on'
+  has 'whole marks have no problem'           "${o}" 'marks good -> None'
+  has 'a chain nothing leads to is one'       "${o}" 'marks unlinked -> nothing in'
+  has 'so is a unit without its mark'         "${o}" 'marks one missing -> iptables-nft has no mark for'
+  has 'so is a flushed table'                 "${o}" 'marks flushed -> nothing in'
+  has 'and marks for a slice that is gone'    "${o}" 'marks old slice -> its marks name'
+)
+
 echo '== the check reads the slot table against the loaded table =='
 ( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
   mkdir -p "${SB}/etc" "${SB}/bin"
@@ -10747,6 +11101,7 @@ import importlib.machinery, importlib.util, os, sys, tempfile, types
 l = importlib.machinery.SourceFileLoader("enter", sys.argv[1])
 e = importlib.util.module_from_spec(importlib.util.spec_from_loader("enter", l)); l.exec_module(e)
 CG = "/hdw4s.slice/hdw4s-ephemeral@_hdw4s_0.service"
+CHILDREN_FILE = True
 def proc(t, pids, children):
     os.makedirs(os.path.join(t, "self", "ns"))
     os.symlink("user:[1]", os.path.join(t, "self", "ns", "user"))
@@ -10759,11 +11114,12 @@ def proc(t, pids, children):
             "Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nCapBnd:\t0\nUmask:\t0077\n" % ((uid,) * 8))
         # Started 100 s after boot: field 22 of stat, in clock ticks.
         open(os.path.join(b, "stat"), "w").write(
-            "%d (x) S" % pid + " 0" * 18 + " %d 0\n" % (100 * os.sysconf("SC_CLK_TCK")))
+            "%d (x) y) S" % pid + " %d" % next((p for p in children if pid in children[p]), 0) + " 0" * 17 + " %d 0\n" % (100 * os.sysconf("SC_CLK_TCK")))
         open(os.path.join(b, "limits"), "w").write("Max open files 1024 4096 files\n")
         open(os.path.join(b, "cgroup"), "w").write("0::%s\n" % cg)
         open(os.path.join(b, "environ"), "wb").write(b"\0".join(k.encode() + b"=x" for k in env) + b"\0")
-        open(os.path.join(b, "task", str(pid), "children"), "w").write(" ".join(map(str, children.get(pid, []))))
+        if CHILDREN_FILE:
+            open(os.path.join(b, "task", str(pid), "children"), "w").write(" ".join(map(str, children.get(pid, []))))
 def run(name, pids, children, state="active", main=10, execmain=10, started=100.0):
     with tempfile.TemporaryDirectory() as t:
         proc(t, pids, children)
@@ -10779,6 +11135,11 @@ def run(name, pids, children, state="active", main=10, execmain=10, started=100.
 BUS = ["DBUS_SESSION_BUS_ADDRESS", "DCONF_PROFILE"]
 MAIN = (5, 1, 900, CG, ["DCONF_PROFILE"])
 run("permit", {10: MAIN, 11: (5, 1, 900, CG, BUS)}, {10: [11]})
+# A kernel without /proc/PID/task/PID/children: the parent is read from stat.
+CHILDREN_FILE = False
+run("nofile", {10: MAIN, 11: (5, 1, 900, CG, BUS)}, {10: [11]})
+run("nofile-deeper", {10: MAIN, 11: (5, 1, 900, CG, []), 12: (5, 1, 900, CG, BUS)}, {10: [11], 11: [12]})
+CHILDREN_FILE = True
 # The occupant's own namespace, as the only child carrying the bus: refused.
 run("forged", {10: MAIN, 11: (6, 2, 900, CG, BUS)}, {10: [11]})
 # Same namespaces, but a grandchild: the occupant's process, never chosen.
@@ -10838,6 +11199,8 @@ PY
   has 'the main process and its bus-carrying child are entered' "${out}" 'permit chose 10 11'
   has 'RED: a child in a namespace of its own is refused'        "${out}" 'forged refused'
   has 'RED: an occupant-started grandchild is never chosen'      "${out}" 'grandchild refused'
+  has 'the same without the kernel'"'"'s list of children'         "${out}" 'nofile chose 10 11'
+  has 'and there too never a grandchild'                        "${out}" 'nofile-deeper refused'
   has 'RED: a main process outside the unit cgroup is refused'   "${out}" 'othercg refused'
   has 'GNOME 50: the main process in its delegated subgroup is entered' "${out}" 'subgroup chose 10 11'
   has 'RED: a main process outside that subgroup is refused'     "${out}" 'subgroup-up refused'
@@ -11483,7 +11846,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2350  # update when tests are added; a wrong number is the point
+EXPECTED=2460  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

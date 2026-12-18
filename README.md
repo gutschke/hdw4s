@@ -277,6 +277,12 @@ Neither limit affects the rest of the design. Nothing in a session (the X
 server, the streaming, the audio, the isolation) depends on which desktop is
 started, so `HDW4S_SESSION=startxfce4` avoids both.
 
+**Linux on ChromeOS.** Its kernel lacks the nft matches the machine-side half of
+a desktop's network fence is built from, so it is built from `iptables` marks
+instead, if that package is installed; without it no desktop starts.
+`hdw4s check` says which is in force. Only your own named desktops start this
+way, not visitors'; what else it gives up is in hdw4s(8), **NETWORK**.
+
 ## Testing
 
 Ubuntu 24.04 is what this is developed and tested on.

@@ -455,10 +455,10 @@ Two files are read in order, the second overriding the first:
 `hdw4s show` <instance> prints the settings that apply to one session.
 
 Most settings work per session for free, because a session reads the shared file
-and then its own. Six do not, and `hdw4s set` refuses to write them to a
+and then its own. Seven do not, and `hdw4s set` refuses to write them to a
 session's file rather than accepting something that would have no effect:
-`HDW4S_PROXIES`, `HDW4S_BASE_PORT`, `HDW4S_BLOCK_SIZE` and `HDW4S_MEDIA_PORTS`
-are read when the firewall is applied, which happens once for the machine;
+`HDW4S_PROXIES`, `HDW4S_BASE_PORT`, `HDW4S_BLOCK_SIZE`, `HDW4S_MEDIA_PORTS` and
+`HDW4S_BACKSTOP` are read when the firewall is applied, which happens once for the machine;
 `HDW4S_ALLOW_SYSTEM_USER` is read before a session exists; and `SELKIES_VERSION`
 belongs to the copy of the streaming server, of which there is one.
 
@@ -577,6 +577,13 @@ belongs to the copy of the streaming server, of which there is one.
     every desktop has a network namespace of its own (**NETWORK**), its
     candidates share one UDP port from that range, which pasta carries in;
     this setting decides who may reach it, exactly as before.
+
+  * `HDW4S_BACKSTOP`:
+    `auto`, the default, `nft` or `iptables`. What the machine-side table that
+    refuses a desktop the local network is built from (**NETWORK**). `auto`
+    uses `nft` where the kernel can and `iptables` where it cannot and that
+    package is installed. Either other value forces that one, and where it
+    cannot be built no desktop starts. Machine-wide only.
 
   * `HDW4S_NET_ALLOW`:
     Essentials: destinations every desktop this setting applies to may reach
@@ -1411,12 +1418,33 @@ table says.
 A desktop does not start without its namespace, both tables and pasta. In an
 unprivileged LXC container that needs `/dev/net/tun` passed in from the host;
 without it the desktop's start fails with a message naming the fix. On a kernel
-older than 6.11 inside a container the machine-side table cannot be keyed on a
-control group, and a desktop refuses to start rather than run with only the
-table inside its own namespace, which its occupant may be able to remove;
-`hdw4s check` says so. The desktop's
+older than 6.11 inside a container nft cannot key the machine-side table on a
+control group; unless it can be built from `iptables` marks (below), a desktop
+refuses to start rather than run with only the table inside its own namespace,
+which its occupant may be able to remove, and `hdw4s check` says so. Neither
+table holds against somebody who is root on the machine itself, which `sudo` on
+a named desktop amounts to. The desktop's
 `/etc/resolv.conf` names the machine's upstream resolvers, since the namespace
 cannot reach a loopback stub.
+
+Where the kernel lacks nft's matches, as under Linux on ChromeOS, that table is
+built instead from marks that `iptables` sets on what pasta sends, if the
+`iptables` package is installed; without it no desktop starts. `hdw4s check`
+and every start say which is in force, and why; a start refuses a table built
+for the other way. A kernel that gains the matches moves to `nft` at the next
+start or stop of a desktop, or within 15 minutes (`hdw4s firewall --restore`),
+and the marks are removed. Once `nft` has been used since boot, a probe that
+fails later does not move the desktops onto marks. `HDW4S_BACKSTOP=nft`
+refuses rather than fall back; `iptables` forces the marks even where `nft`
+would work, for this table only.
+
+The marks refuse the same destinations, and every start proves it by trying to
+reach this machine from where pasta runs. They give up three things. The marks
+are in the `mangle` table, which other firewall tools use too: one that flushes it opens
+the local network to the running desktops until `hdw4s firewall --restore` runs,
+which a timer does every 15 minutes. Visitors' desktops do not start. And
+`HDW4S_MEDIA_PORTS=proxied` drops new inbound UDP in the ephemeral port range for
+every program on the machine, as it does on any kernel this old.
 
 The pasta in Ubuntu 24.04 (passt 0.0~git20240220) never answers a TCP
 keepalive probe, so a desktop's own kernel would end every idle connection that
@@ -1534,7 +1562,8 @@ sudo-capable group and cannot become root, and on a named desktop anyone who
 could would be able to flush the table outright. And the rule needs a kernel
 that can match a socket by its cgroup -- 6.11 or newer inside a container.
 Where that is not available, `hdw4s firewall --apply` says so on standard error
-and `hdw4s firewall --check` reports `cross-reach NOT CLOSED`. There is no
+and `hdw4s firewall --check` reports `cross-reach NOT CLOSED`, unless the
+backstop is built from `iptables` marks, which refuse it in the other table. There is no
 port-range fallback for this one: the relay talks to the same ports the
 desktops do, so a rule written by port would either close the product or close
 nothing.

@@ -101,8 +101,73 @@ kernel_cgroup_level_ok() {
     [ "$(systemd-detect-virt --container 2>/dev/null)" = 'none' ] || return 1
   fi
 }
+# For this table's own cgroup rules (media, sessions_out), which follow the
+# kernel and not the backstop: HDW4S_BACKSTOP=iptables on a kernel that can is a
+# choice about the desktops' table, and costs this one nothing (review B2,
+# 2026-12-17). Each rule still asks nft whether it takes its match.
 cgroup_level_usable() {
-  kernel_cgroup_level_ok && [ -d /sys/fs/cgroup/hdw4s.slice ]
+  kernel_cgroup_level_ok && slice_exists
+}
+slice_exists() {
+  [ -d /sys/fs/cgroup/hdw4s.slice ]
+}
+
+# What the desktops' backstop (hdw4s-netns) is built from: "nft", the matches
+# everything here was designed around; "iptables", marks that iptables sets by
+# cgroup, for a kernel without those matches, such as the one under Linux on
+# ChromeOS; "none", neither, and no desktop starts; "bad", a value that is not
+# one. Unset, the kernel chooses, nft first; HDW4S_BACKSTOP forces one, and a
+# forced one that cannot be built is "none", never the other (owner, 2026-12-17).
+# The substitute's marks live in a table other tools flush, which is why the
+# choice is said wherever it is used: "hdw4s check", every start, the journal.
+# Asked of nft itself, because a kernel may be new enough and still be built
+# without these matches. Asked afresh every time: nothing is cached here, so a
+# kernel that gains them is used at the next start or stop of a desktop, or by
+# "hdw4s firewall --restore" within 15 minutes. A probe that fails once on a
+# kernel that can is not trusted to move running desktops onto marks:
+# hdw4s-netns overrules an "auto" answer with what this boot has loaded.
+native_matches_load() {
+  nft -c -f - >/dev/null 2>&1 <<'PROBE'
+table inet hdw4s_probe {
+	chain c {
+		type filter hook output priority filter; policy accept;
+		socket cgroupv2 level 1 "system.slice" fib daddr type local drop
+	}
+}
+PROBE
+}
+# One line: the mode; "auto", "forced" or "bad", which hdw4s-netns needs to know
+# whether what it has seen may overrule the probe; then why, for a person.
+backstop_choice() {
+  local can='no' marks='no'
+  if kernel_cgroup_level_ok && native_matches_load; then can='yes'; fi
+  if command -v iptables-nft-restore >/dev/null &&
+     command -v ip6tables-nft-restore >/dev/null; then marks='yes'; fi
+  case "${HDW4S_BACKSTOP:-auto}" in
+    auto)
+      if [ "${can}" = 'yes' ]; then
+        echo 'nft auto this kernel has the nft matches'
+      elif [ "${marks}" = 'yes' ]; then
+        echo 'iptables auto this kernel lacks the nft matches'
+      else
+        echo 'none auto this kernel lacks the nft matches, and iptables is not installed'
+      fi;;
+    nft)
+      if [ "${can}" = 'yes' ]; then echo 'nft forced HDW4S_BACKSTOP=nft'
+      else echo 'none forced HDW4S_BACKSTOP=nft, and this kernel lacks the nft matches'; fi;;
+    iptables)
+      if [ "${marks}" = 'no' ]; then
+        echo 'none forced HDW4S_BACKSTOP=iptables, and iptables is not installed'
+      elif [ "${can}" = 'yes' ]; then
+        echo 'iptables forced HDW4S_BACKSTOP=iptables, although nft would work here'
+      else echo 'iptables forced HDW4S_BACKSTOP=iptables'; fi;;
+    *) echo 'bad bad HDW4S_BACKSTOP must be auto, nft or iptables';;
+  esac
+}
+backstop_mode() {
+  local c
+  c="$(backstop_choice)"
+  echo "${c%% *}"
 }
 
 generate() {
@@ -309,17 +374,9 @@ CHAIN
   # attributed to the sender's cgroup and refused. Nothing depended on them, but
   # a guard whose counter moves for traffic it was not built to stop cannot be
   # read, and this project reads that counter.
-  local xreach_chain='' xreach_counters=''
-  if cgroup_level_usable &&
-     nft -c -f - >/dev/null 2>&1 <<'PROBE'
-table inet hdw4s_probe {
-	chain c {
-		type filter hook output priority filter; policy accept;
-		socket cgroupv2 level 1 "system.slice" fib daddr type local drop
-	}
-}
-PROBE
-  then
+  local xreach_chain='' xreach_counters='' mode
+  mode="$(backstop_mode)"
+  if cgroup_level_usable && native_matches_load; then
     xreach_counters="$(cat <<'COUNTERS'
 
         # Two counters, because one cannot answer the question. A rule that
@@ -353,15 +410,18 @@ COUNTERS
         }
 CHAIN
 )"
-  else
+  elif [ "${mode}" != 'iptables' ]; then
+    # With the substitute, the backstop refuses a desktop's way out every address
+    # of this machine, session ports included.
     echo 'hdw4s: this kernel cannot match a socket by its cgroup, so one' >&2
     echo '       desktop can reach another desktop on this machine directly,' >&2
     echo '       without passing the front door that authenticates. There is' >&2
     echo '       no port-range fallback for this one: the relay that serves' >&2
     echo '       every session talks to the same ports, so a range rule would' >&2
     echo '       either close the product or close nothing. Run sessions of' >&2
-    echo '       one trust domain only on this machine, or move to a kernel' >&2
-    echo '       6.11 or newer.' >&2
+    echo '       one trust domain only on this machine, move to a kernel' >&2
+    echo '       6.11 or newer, or install iptables and leave HDW4S_BACKSTOP' >&2
+    echo '       unset, for the backstop to close it.' >&2
   fi
 
   # SINCE hdw4s-netns, a slot's own namespace has no route to this machine's
@@ -376,7 +436,10 @@ CHAIN
   # exists whenever this table is loaded, where a per-slot cgroup may not. Named
   # desktops run as people's own uids, and may use the machine's printers
   # (HDW4S_PRINTING=machine).
-  local window slots_chain=''
+  local window slots_chain='' to_here='fib daddr type local'
+  # Whatever is addressed to this machine leaves through lo, so this says the same;
+  # the kernels that need it may lack "fib", and one unknown match loses the table.
+  native_matches_load || to_here='oifname "lo"'
   window="$("$(dirname "$0")/hdw4s-ephemeral-slots" --uid-window 2>/dev/null)" || window=''
   if [ -n "${window}" ]; then
     slots_chain="$(cat <<CHAIN
@@ -384,7 +447,7 @@ CHAIN
         # Ephemeral slots may not reach this machine's own CUPS.
         chain slots_out {
                 type filter hook output priority filter; policy accept;
-                meta skuid ${window% *}-${window#* } tcp dport 631 fib daddr type local \\
+                meta skuid ${window% *}-${window#* } tcp dport 631 ${to_here} \\
                         counter reject with tcp reset
         }
 CHAIN
@@ -587,6 +650,17 @@ cmd_restore() {
   if cgroup_level_usable && ! nft list table inet hdw4s_net >/dev/null 2>&1; then
     echo 'hdw4s: the desktops'"'"' backstop table was missing; rebuilding it.' >&2
     "$(dirname "$0")/hdw4s-netns" backstop || :
+  elif [ "$(backstop_mode)" = 'iptables' ] && slice_exists; then
+    # Its marks are in a table others write to as well, so ask for all of it.
+    "$(dirname "$0")/hdw4s-netns" backstop --if-broken || :
+  elif [ "$(backstop_mode)" = 'nft' ] && slice_exists &&
+       { nft list table inet hdw4s_net 2>/dev/null | grep -q 'meta mark' ||
+         nft list chain ip mangle HDW4S >/dev/null 2>&1 ||
+         nft list chain ip6 mangle HDW4S >/dev/null 2>&1; }; then
+    # Still keyed on the marks of a mode no longer in force, or their chain is
+    # left in mangle. Those marks are what other tools flush, so it is rebuilt on
+    # cgroups now rather than at the next start.
+    "$(dirname "$0")/hdw4s-netns" backstop --if-broken || :
   fi
   if nft list table inet hdw4s >/dev/null 2>&1; then
     return 0
@@ -788,6 +862,8 @@ cmd_check() {
         echo '            count says nothing; start a session and look again'
       fi
     fi
+  elif [ "$(backstop_mode)" = 'iptables' ]; then
+    echo 'cross-reach  closed by the backstop (iptables marks), not by this table'
   else
     echo 'cross-reach  NOT CLOSED -- a desktop can open a connection to another'
     echo "            desktop on this machine. Run 'hdw4s firewall --apply',"
@@ -870,13 +946,12 @@ case "${1:-}" in
     ;;
   --print) generate;;
   # Asked by hdw4s-netns, whose backstop keys on the pasta units' cgroup two and
-  # three levels down; this file owns the one copy of the question. 1: the
-  # kernel cannot; 2: it can, but hdw4s.slice does not exist yet.
-  --cgroup-level-usable)
-    trap '' INT TERM QUIT HUP EXIT ERR
-    kernel_cgroup_level_ok || exit 1
-    [ -d /sys/fs/cgroup/hdw4s.slice ] || exit 2
-    exit 0
+  # three levels down; this file owns the one copy of the question. The mode,
+  # whether hdw4s.slice exists yet, auto or forced, and why, from one probe.
+  --backstop-mode)
+    slice='no'; [ ! -d /sys/fs/cgroup/hdw4s.slice ] || slice='yes'
+    choice="$(backstop_choice)"
+    echo "${choice%% *} ${slice} ${choice#* }"
     ;;
   *) echo 'Usage: hdw4s firewall --apply | --check | --print' >&2; exit 2;;
 esac

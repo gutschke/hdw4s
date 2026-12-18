@@ -235,34 +235,34 @@ Two files are read in order, the second overriding the first:
 .P
 \fBhdw4s show\fR \fIinstance\fR prints the settings that apply to one session\.
 .P
-Most settings work per session for free, because a session reads the shared file and then its own\. Six do not, and \fBhdw4s set\fR refuses to write them to a session's file rather than accepting something that would have no effect: \fBHDW4S_PROXIES\fR, \fBHDW4S_BASE_PORT\fR, \fBHDW4S_BLOCK_SIZE\fR and \fBHDW4S_MEDIA_PORTS\fR are read when the firewall is applied, which happens once for the machine; \fBHDW4S_ALLOW_SYSTEM_USER\fR is read before a session exists; and \fBSELKIES_VERSION\fR belongs to the copy of the streaming server, of which there is one\.
-.IP "\[ci]" 4
+Most settings work per session for free, because a session reads the shared file and then its own\. Seven do not, and \fBhdw4s set\fR refuses to write them to a session's file rather than accepting something that would have no effect: \fBHDW4S_PROXIES\fR, \fBHDW4S_BASE_PORT\fR, \fBHDW4S_BLOCK_SIZE\fR, \fBHDW4S_MEDIA_PORTS\fR and \fBHDW4S_BACKSTOP\fR are read when the firewall is applied, which happens once for the machine; \fBHDW4S_ALLOW_SYSTEM_USER\fR is read before a session exists; and \fBSELKIES_VERSION\fR belongs to the copy of the streaming server, of which there is one\.
+.IP "\(bu" 4
 \fBHDW4S_PROXIES\fR: Addresses allowed to reach a session, separated by spaces; IPv4 and IPv6 addresses and prefixes are both accepted\. Empty means this machine only\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_ISOLATION\fR: \fBnone\fR or \fBprofile\fR\. See \fBSHARED HOME DIRECTORIES\fR\. Defaults to \fBnone\fR\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_PROFILE_DIR\fR: Where an isolated session keeps its private profile\. Defaults to \fB/var/lib/hdw4s\fR\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_BASE_PORT\fR, \fBHDW4S_BLOCK_SIZE\fR: The block of TCP ports sessions are allocated from\. Defaults to 7300 and
 .IP "1." 4
 Two consecutive blocks are actually reserved: the first is what the reverse proxy connects to, and the second, immediately above it, is kept out of the kernel's ephemeral range and closed to connections from any desktop\. Nothing listens in the second block: each session's streaming server listens on a filesystem socket instead (see FILES)\. So the defaults reserve 7300\-7427, and only 7300\-7363 are ever reachable from off the machine\.
 .IP "" 0
 
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_ALLOW_SYSTEM_USER\fR: Set to \fByes\fR to permit a session for an account below UID 1000\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_TRANSPORT\fR: \fBtcp\fR or \fBunix\fR\. Set with \fBhdw4s transport\fR, which also arranges the units that go with it, rather than by hand\. It applies to named desktops only: an ephemeral slot is always \fBunix\fR, whatever this says, because nothing outside the machine addresses one\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_PROXY_GROUP\fR: The group allowed to open a session's Unix socket, i\.e\. the group the reverse proxy runs as\. Defaults to \fBwww\-data\fR\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_AUTH\fR: \fBnone\fR or \fBbasic\fR\. \fBPer\-session only\fR: this is state the tool writes into a session's own file, and putting it in the shared configuration does nothing\. Turn it on with \fBhdw4s auth\fR, which also generates the secret, and off with \fBhdw4s noauth\fR\.
 .IP
 \fBhdw4s enable\fR turns it on for a session it creates, because the firewall filters what arrives from other machines and nothing stands between the session and the other accounts on this one: the streaming server listens on loopback, and any local account can open a loopback port\. The reverse proxy presents the secret and the user never sees it, so there is no login screen either way\. Re\-running \fBhdw4s enable\fR on a session that already exists leaves the setting alone\.
 .IP
 There is deliberately no site\-wide default\. One existed and was removed: a shared switch for a security\-relevant setting is chosen once, inherited by every session created afterwards, and invisible at the moment it takes effect \-\- so the session that ends up without a credential is not the one anybody decided about\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_SESSION\fR: The desktop to start; defaults to \fBgnome\-session\fR\. Anything that runs on X11 works, and nothing else in a session depends on the choice\. GNOME 50, which Ubuntu 26\.04 ships, removes the X11 session that the current Selkies release needs, whereas Xorg and the lighter desktops have no such plan, so changing this is the whole migration when that matters\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_IDLE_DAYS\fR: How long a session may go with nobody connected before \fBreap\fR stops it\. Defaults to 7\. Measured by connections rather than by typing, so work left running is not mistaken for an idle desktop\. Connections are looked for every five minutes rather than once a day, because a desktop used only during working hours has nobody connected to it at any moment a nightly check would happen to look\.
 .IP
 A bare number means days, and a unit letter overrides that: \fBs\fR seconds, \fBm\fR minutes, \fBh\fR hours, \fBd\fR days, \fBw\fR weeks, \fBM\fR months, \fBy\fR years, as systemd spells them\. Case matters, because \fBm\fR is minutes and \fBM\fR is months\. Fractions are allowed, so \fB0\.5h\fR is thirty minutes\. One unit at a time: write \fB90m\fR rather than \fB1h30m\fR\.
@@ -281,45 +281,47 @@ hdw4s pool set HDW4S_IDLE_DAYS=30d
 .IP "" 0
 .IP
 Setting 0 without an instance name is refused too, on a machine that has ephemeral slots, since that value reaches them as well \-\- unless the pool has a window of its own, which it reads instead\. Set 0 on the named sessions that should never be stopped, or give the pool its own window first\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_MEDIA_PORTS\fR: Either \fBproxied\fR, the default, or \fBdirect\fR\. The streaming server scatters connection candidates across the ephemeral port range on every address the machine has\. \fBproxied\fR drops new inbound connections to that range, which closes them; \fBdirect\fR leaves them reachable, which is needed only when a browser reaches the streaming server without a proxy in between\. Since every desktop has a network namespace of its own (\fBNETWORK\fR), its candidates share one UDP port from that range, which pasta carries in; this setting decides who may reach it, exactly as before\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
+\fBHDW4S_BACKSTOP\fR: \fBauto\fR, the default, \fBnft\fR or \fBiptables\fR\. What the machine\-side table that refuses a desktop the local network is built from (\fBNETWORK\fR)\. \fBauto\fR uses \fBnft\fR where the kernel can and \fBiptables\fR where it cannot and that package is installed\. Either other value forces that one, and where it cannot be built no desktop starts\. Machine\-wide only\.
+.IP "\(bu" 4
 \fBHDW4S_NET_ALLOW\fR: Essentials: destinations every desktop this setting applies to may reach whatever else is refused, as a space\-separated list of \fIhost\fR[:\fIport\fR[/tcp|/udp]] entries\. An entry on the loopback, such as \fB127\.0\.0\.1:25\fR, is a service on this machine itself (a local mail transfer agent is the usual one) and is carried into the desktop's own loopback on that port\. Layered like every other setting: the machine's value, then the pool's (\fBhdw4s pool set\fR), then one desktop's\. Empty by default\. A private upstream DNS resolver is added without being listed\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_NET_LAN\fR: \fBrefused\fR, the default, or \fBopen\fR\. Whether a desktop is refused the private, carrier\-grade, link\-local and multicast ranges (and IPv6 outside 2000::/3)\. \fBopen\fR lifts that; this machine's own addresses stay refused\. Settable for the pool, a desktop or the machine\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_RESIZE\fR: Whether the desktop follows the size of the browser window\. Defaults to true\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_LANG\fR: The locale the session runs in\. Unset, the machine's own \fBLANG\fR from \fB/etc/default/locale\fR is used, and \fBC\.UTF\-8\fR only if that is absent\. It has to be a UTF\-8 locale: some terminals refuse to start otherwise\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_FRAMERATE\fR: Where a session starts, and how far a client may move it from the video settings panel\. Defaults to \fB30,8\-60\fR: it starts at 30, and someone who wants smoother motion can ask for up to 60\. A bare number is a hard ceiling instead, so \fB30\fR means 30 and nothing else \-\- which is what an administrator who pinned a rate gets to keep\.
 .IP
 Measured on one session at 1280x656, over 25 seconds, both reaching the rate they were given: with a GPU, 30fps cost 16% of a core and 60fps 19%; without one, 34% and 49%\. So the upper half of the default range is nearly free on a machine that can encode in hardware, and costs about half a core per session that asks for it on one that cannot\. 120 measured at 27% on hardware\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_RATE_CONTROL\fR: How the picture is spent: \fBcrf\fR (the default) or \fBcbr\fR\. Under \fBcrf\fR a still screen costs little and moving content is coded to a constant quality; under \fBcbr\fR the stream is sent at the chosen bitrate, and a change on screen \-\- a clock ticking over included \-\- may be refined at that rate for up to half a minute\. Nothing here locks it: the other mode stays on offer in the browser's settings panel\. A pick there stays with that browser whatever this is later changed to, and with the desktop until it ends\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_VIDEO_BITRATE\fR: In kilobits per second: \fB8000\fR is 8 Mbit/s, the default\. A bare number is both where \fBcbr\fR starts and the ceiling\. \fBN,LOW\-HIGH\fR starts \fBcbr\fR at \fBN\fR and lets a user move between \fBLOW\fR and \fBHIGH\fR (from 100 to 1000000, \fBLOW\fR below \fBHIGH\fR); the ceiling is then \fBHIGH\fR, not \fBN\fR\. The ceiling is the most a \fBcrf\fR stream may peak at and the most a \fBcbr\fR user may pick \-\- the streaming server uses one number for both\. The ceiling holds \fBcrf\fR only where the stream is encoded by x264, libvpx, SVT\-AV1 or NVENC; on a VAAPI (GPU), OpenH264, x265 or kvazaar encoder \fBcrf\fR runs uncapped, and the number then bounds \fBcbr\fR alone\. An empty value means the default\. A value edited into the file by hand that is not one of these forms is replaced by the default when the desktop starts, with a line in the journal naming the setting; the same goes for \fBHDW4S_RATE_CONTROL\fR\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_ENCODER\fR: Passed through to the streaming server\. Leave it alone unless the picture is visibly wrong\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_DPI\fR: Whether the desktop's display density follows the browser's, which is what makes text the right size on a HiDPI screen or in a zoomed window\. Defaults to \fBfollow\fR\. Set a number to pin it, which makes the server refuse the density a client asks for and so stops it rewriting \fB~/\.Xresources\fR and \fB~/\.xsettingsd\fR again and again; see SHARED HOME DIRECTORIES\. A pinned number other than 96 is still applied once when the session starts, so both files are written that once\. Pinning 96 writes neither, ever\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_SCREEN_LOCK\fR: Whether a named desktop's user may lock its screen: \fBoff\fR (the default) or \fBon\fR\. Off, locking is disabled and locked down \-\- Super+L, the menu entry and idle locking all do nothing \-\- because locking a remote screen protects little (the browser tab is the access control) and is one slip of a ChromeOS launcher key away\. The machine's own dconf profile is kept: this adds one database beneath it rather than replacing it\. Ephemeral desktops never lock: nobody could unlock them\. GNOME locks only where its display manager, GDM, is running; without it \fBon\fR changes nothing and GNOME says so once\. Takes effect at the next restart\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_PRINTING\fR: Where a named desktop prints: \fBbrowser\fR (the default) or \fBmachine\fR\. With \fBbrowser\fR a printed document reaches the person's own browser as a PDF and their own print dialog takes over, so it prints wherever they are; a document printed while no browser is connected waits until one is\. With \fBmachine\fR the desktop uses this machine's printers instead \-\- the right choice only for a desktop that sits next to a printer this machine can reach\. An application talks to one print server, so it is one or the other\. Ephemeral desktops always print to the browser\. The browser queue uses this machine's paper size, as libpaper reports it (\fBPAPERSIZE\fR, else \fB/etc/papersize\fR)\. Takes effect at the next restart\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_INDEXING\fR: Whether the desktop's file indexer runs\. Defaults to \fBoff\fR, and takes effect only with \fBHDW4S_ISOLATION=profile\fR; without that the indexer is the account's rather than the session's and is left alone, with a warning\. See SHARED HOME DIRECTORIES for why, and for what turning it off costs\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_THUMBNAILS\fR: Whether the file manager draws image thumbnails\. Defaults to \fBoff\fR, and like \fBHDW4S_INDEXING\fR takes effect only with \fBHDW4S_ISOLATION=profile\fR\. The file manager's own \fBlocal\-only\fR setting does not protect a network home, because the kernel calls NFS native; see SHARED HOME DIRECTORIES\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_STARTUP_HOLD\fR: Whether the streaming server waits for the desktop to finish starting before it starts\. Defaults to \fBon\fR\. GNOME 46 can leave a starting desktop black for good in two ways: input that arrives just before its desktop is first shown, and a screen size change in the seconds after that, before it has finished starting\. A browser that connects early sends both\. The wait ends when GNOME Shell signals the end of its startup, which costs the visitor about three seconds they spend waiting for the desktop to paint anyway; a shell that starts into the overview or with a dialog open gives no such signal, and is released eighteen seconds after its desktop is shown\. If the desktop is never shown, the wait gives up before the session's start timeout and starts the stream regardless, and on a desktop without GNOME's compositor it does not wait at all\. Each session logs how long it waited and why it stopped\. It does not cover GNOME Shell being restarted while a visitor is connected\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_HIDPI\fR: How a high\-density client is handled: \fBscale\fR (the default) asks for the size of the browser window and lets the browser stretch the result, which is correct size and slightly soft; \fBnative\fR asks for the client's full device resolution, which is pixel\-exact and, on GNOME, half size\. See SHARED HOME DIRECTORIES for why the desktop does not scale itself\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_MICROPHONE\fR: Whether these desktops may be heard\. Defaults to \fBno\fR, which passes \fBmicrophone\-enabled=false|locked\fR to the streaming server \-\- the one condition on which it refuses microphone data outright, so a desktop cannot be listened to by a client that asks nicely or through a flaw in the page\. With \fByes\fR the browser asks its user for the microphone when a program on the desktop opens it, and lets go of it when the program does\. The side menu can switch it off\. Nothing is asked for as the page connects\. Read when a session starts, so a restart applies it\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_WEBCAM\fR: Whether these desktops may see a camera\. Defaults to \fBno\fR, which passes \fBwebcam\-enabled=false|locked\fR, refused in the same way\. With \fByes\fR the browser asks when a program opens the camera, and the V4L2 interposer is preloaded into the session's applications: a container has no camera and no kernel device for one, so the interposer answers a program's camera calls, out of a socket the streaming server serves\. It is deliberately \fBnot\fR preloaded into the streaming server, the other end of that socket\. Read when a session starts\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBSELKIES_VERSION\fR: Pin a Selkies release and stop following upstream\.
 .IP "" 0
 .SH "RUNNING SOMETHING AS ROOT"
@@ -437,27 +439,27 @@ The X display number is \fInot\fR allocated\. The X server picks the first free 
 There are two kinds of session to configure: \fBnamed sessions\fR, one per person, each with its own hostname; and \fBthe ephemeral pool\fR, which grows as it is used and whose sessions nobody provisions\.
 .P
 The pool is configured as \fBone thing\fR, not slot by slot\. Visitors arrive at a single hostname for the whole pool and are given a session from it\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBOne hostname for the pool\.\fR Slots have no hostnames of their own\. Giving one its own name and pointing a proxy at it defeats the arrangement\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBThe pool chooses, and remembers\.\fR A returning visitor is given back the session they already have rather than a new desktop on every arrival, and where that cannot be decided safely the visitor is asked rather than acted on\. Reaching a slot directly skips that decision entirely\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBA slot must not be reached directly\.\fR Not by a reverse proxy, not by anything else\. The sockets under \fB/run/hdw4s/proxy/\fR belong to the pool\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBSeats have no port\.\fR They are reached over filesystem sockets, so they take nothing from the \fBHDW4S_BLOCK_SIZE\fR port block, which is for named desktops; their rows in the slot table are numbered from 1000\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHow many slots\.\fR A fresh install mints \fBone\fR and offers none until the pool is given a size; one is the number that is safe on a machine the package knows nothing about\. The ceiling is \fB99\fR, and it is the user\-id window rather than a policy: slots take consecutive ids from \fBHDW4S_EPHEMERAL_UID_BASE\fR inside 60900\-60999, and the top of that window is kept for the template\-authoring slot\. \fBpool size\fR refuses a number beyond it before changing anything\.
 .IP
 An idle slot costs an entry under \fB/run\fR and nothing else\. An occupied one costs about \fB560 MB\fR \-\- measured across sixteen concurrent attached desktops on this project's own image, flat from the first to the sixteenth \-\- so the number a machine can \fIserve\fR is its free memory divided by that, which is usually far smaller than the number of slots it is safe to \fImint\fR\. The per\-session sizes are ceilings rather than consumption: the same desktops used about 21 MB of a 3\.5 GB allowance\.
 .IP
 \fBThe slot count is the only admission control there is\.\fR Nothing asks whether the machine can afford a desktop before starting one, so a pool larger than the machine can serve is a machine that will run out of memory rather than one that turns somebody away\. Measured on a 16 GiB container with no swap and a pool of 32: served normally to 18, slower from 19, and at 28 the kernel's OOM killer began choosing victims inside desktops, which leaves a unit reporting \fBactive\fR behind a blank screen\. Size the pool for the machine\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBChanging the size\.\fR \fBhdw4s pool size N\fR, and nothing else\. Three things describe the pool \-\- \fBHDW4S_EPHEMERAL_SLOTS\fR, which the next boot mints identities from; the identities themselves, under \fB/run\fR; and one row per seat in the slot table, which is what visitors are offered \-\- and the command changes all three, in an order that an interruption cannot turn into a seat that is offered and cannot start\. Seats go from the top because the setting describes seats \fB0\fR to \fBN\-1\fR\. A seat a visitor is using holds the pool at one above it until that desktop ends; \fBhdw4s pool size\fR with no number shows which\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBSeats are named \fB_hdw4s_0\fR, \fB_hdw4s_1\fR, \|\.\|\.\|\.\fR \-\- fixed, and a name no person's account can have\. Nobody types one: \fBpool size\fR chooses the seats and \fBlist \-\-seats\fR shows them\. A slot table that offers a row typed \fBephemeral\fR under any other name is refused: at boot no seat is minted and \fBhdw4s\-ephemeral\-slots\.service\fR fails naming the rows, and \fBhdw4s check\fR fails the same way\. \fBhdw4s pool size N\fR, with the size the machine already has, replaces them; then \fBsystemctl start hdw4s\-ephemeral\-slots\.service\fR\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBSettings belong to the pool, not to a seat\.\fR \fBhdw4s pool set\fR writes the one file every ephemeral desktop reads; \fBset\fR with a seat's name is refused\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBThe credential belongs to the pool, not to a slot\.\fR A reverse proxy presents one credential to reach the pool; individual slots have none and cannot be given one, which is why \fBauth\fR refuses for a slot\.
 .IP "" 0
 .SS "The pool's credential"
@@ -515,9 +517,9 @@ An item goes once nobody has read, written or changed it for this long (default 
 \fBHDW4S_SHARED_MAX_AGE\fR
 And whatever happens, an item goes once it is this old (default \fB7d\fR), counted from when it was created\. \fB0\fR is refused: what is left there is removed in the end\. On a filesystem that does not record when a file was created this is not enforced, and the sweep and \fBhdw4s check\fR say so\.
 .SS "What runs"
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBThe sweep\fR, every two minutes (\fBhdw4s\-shared\-sweep\fR; see hdw4s\-shared\-sweep(8))\. It makes every item readable and writable by everyone \-\- desktops create files private to their owner, and a copy keeps its mode \-\- and removes what has expired\. Where the kernel allows it, a watcher widens new items as they appear, so the two\-minute wait is the exception\. With \fBHDW4S_SHARED_SWEEP=local\fR, the expose service below keeps both running while the table is shown: one stopped by an upgrade or by hand is started again within 30 seconds\. \fBhdw4s check\fR is red while the sweep is not running \-\- nothing would ever expire \-\- and warns while the watcher is not\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fB\fBhdw4s\-shared\-expose\.service\fR\fR, every 30 seconds\. Desktops bind \fB/run/hdw4s/shared\fR as \fB/shared\fR; this binds the store's \fBtable\fR onto that directory once the store passes the guard, and takes it away again when the store stops answering, is not mounted, or has lost a mount flag\. A desktop that is already running sees the table arrive and leave\. It only ever unmounts a mount it made itself and recorded: anything else found mounted at \fB/run/hdw4s/shared\fR is left where it is, named in its log, and \fBhdw4s check\fR is red until somebody removes it\.
 .IP "" 0
 .P
@@ -534,18 +536,18 @@ That view is made only while no table is shown yet: made later, it would keep th
 \fBNever unmount \fB/shared\fR in the root namespace by hand\.\fR Every desktop, and every service systemd starts in a namespace of its own, holds a copy of that view\. Unmounted while a table is shown, the copy of the table on each is left behind in those namespaces: it no longer goes away when the table is taken away (a lost flag, a dead store, \fBapt remove\fR), and it keeps the store busy\. Nothing on the machine can see it from outside those namespaces\. \fBhdw4s check\fR is red once it notices the view was unmounted\. To repair it, restart every desktop and namespaced service started since the boot, or reboot\. To take the view away on purpose, turn the feature off and reboot\.
 .SS "The store"
 In \fBtmpfs\fR mode the package makes the store itself, at \fB/run/hdw4s/shared\-store\fR, with a root only root can enter: desktops reach the table through \fB/shared\fR and no other way\. The front door's router, the one process here that strangers on the network talk to, has no use for the table; it is hidden from it at start, but a table bound again later (after an outage, say) becomes visible to it until the router restarts\. In \fBsource\fR mode, \fBHDW4S_SHARED_SOURCE\fR names one, and it must be exactly this, or it is refused and \fB/shared\fR stays empty:
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBA whole filesystem of its own\fR, mounted at \fBHDW4S_SHARED_SOURCE\fR \-\- not a directory inside some other filesystem, which would let a hard link reach whatever else is on it\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBIts root owned by root\fR, not writable by group or others, holding \fBtable/\fR (mode 0777, not sticky: the sticky bit would stop anyone replacing or taking an item) \fBand nothing else\fR, apart from a \fBlost+found\fR or a \fB\.zfs\fR\. Only \fBtable\fR is ever shown to desktops or swept\. Inside an unprivileged container a root owned by the host's root shows as the overflow uid (usually 65534, \fBnobody\fR), and is accepted as root's\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBMounted \fBnosymfollow,nodev,noexec,nosuid\fR and \fBstrictatime\fR\.\fR On NFS, \fBstrictatime\fR is the server's business rather than the client's: the server's filesystem must record every access (for ZFS, \fBatime=on relatime=off\fR), which nothing on the client can verify\. Where a flag is missing the package adds it to that mount in place, once, and logs it \-\- never a second mount beside it\.
 .IP "" 0
 .P
 A store not mounted at all leaves the empty directory underneath, which is not a filesystem's root and has no \fBtable\fR, so it is refused rather than used\.
 .SS "Sharing one table between machines"
 Mount the store \fBon the host\fR, with the flags, and bind it into each container, carrying the flags on the bind\. If the store is on another machine, the host mounts it over NFS\. In each container set \fBHDW4S_SHARED=source\fR, \fBHDW4S_SHARED_SOURCE\fR to where the bind lands, and \fBHDW4S_SHARED_SWEEP=external\fR; install \fBhdw4s\-shared\-sweep\fR on the machine that holds the storage and run its sweep there, and nowhere else\. The package in a container checks what it is given and does nothing else, unless a flag is missing\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBLXC, and Proxmox VE\fR (in \fB/etc/pve/lxc/<id>\.conf\fR), one line per container, the container path without its leading slash:
 .IP "" 4
 .nf
@@ -561,19 +563,19 @@ findmnt \-o TARGET,OPTIONS <path in container>
 .IP "" 0
 .IP
 \fBoptional\fR lets the container boot when the host path is missing; the guard then refuses the empty directory, which is the fail\-soft case\. On Proxmox VE a \fBmpN:\fR mount point also works, but takes part in snapshots, backups and migration, so the entry above is preferred\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBIncus and LXD:\fR a disk device whose source is the host's flagged mount\. Whether it carries the flags through, or behaves like an LXC entry when one differs, has not been measured: verify with \fBfindmnt\fR inside\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBA virtual machine:\fR an NFS mount carrying the flags, for example \fBnosymfollow,nodev,noexec,nosuid,soft\fR\.
 .IP "" 0
 .P
 \fBFor migration or high availability\fR, the host path in the entry must name the same store on every node the container may run on: present the store at one path everywhere \-\- locally where the storage is, over NFS elsewhere\.
 .SS "Caveats"
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBIn a container, \fBnosymfollow\fR holds against the container's users, not against its root\.\fR The other three flags arrive locked from the host, but container root can remount without \fBnosymfollow\fR\. The guard notices at its next run and takes the table away; it catches accident and misconfiguration, not a hostile root, who is trusted with the machine\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBReads served from another machine's NFS cache do not count as use\.\fR The server records the first read and not the ones after it, so an item only ever read from a machine that is not the storage host can expire \fBHDW4S_SHARED_IDLE\fR after it was last written or first read\. \fBHDW4S_SHARED_MAX_AGE\fR is unaffected\. The optional usage relay of hdw4s\-shared\-sweep(8) closes this; without it, nothing else changes\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBAn NFS store should be mounted \fBsoft\fR\.\fR A \fBhard\fR mount that stops answering blocks everything that touches it until it answers again, and \fBhdw4s check\fR warns about one\.
 .IP "" 0
 .SS "hdw4s check"
@@ -604,7 +606,11 @@ Every desktop, named or ephemeral, runs in a network namespace of its own, made 
 .P
 Out of the namespace a desktop reaches the public internet and nothing else, unless \fBHDW4S_NET_ALLOW\fR names essentials, \fBHDW4S_NET_LAN=open\fR lifts the private\-range refusal, or a named desktop holds a grant (\fBhdw4s lan grant\fR)\. Refused: 10/8, 172\.16/12, 192\.168/16, 100\.64/10, 169\.254/16, 224/4, 0/8, 240/4, IPv6 outside 2000::/3, and this machine's own addresses\. A refused connection fails at once, with "connection refused" for TCP and an ICMP error otherwise: the refusal is made inside the namespace, by the desktop's own kernel\. A second table on the machine's side, keyed on the control group of the pasta processes, refuses the same ranges whatever the namespace's own table says\.
 .P
-A desktop does not start without its namespace, both tables and pasta\. In an unprivileged LXC container that needs \fB/dev/net/tun\fR passed in from the host; without it the desktop's start fails with a message naming the fix\. On a kernel older than 6\.11 inside a container the machine\-side table cannot be keyed on a control group, and a desktop refuses to start rather than run with only the table inside its own namespace, which its occupant may be able to remove; \fBhdw4s check\fR says so\. The desktop's \fB/etc/resolv\.conf\fR names the machine's upstream resolvers, since the namespace cannot reach a loopback stub\.
+A desktop does not start without its namespace, both tables and pasta\. In an unprivileged LXC container that needs \fB/dev/net/tun\fR passed in from the host; without it the desktop's start fails with a message naming the fix\. On a kernel older than 6\.11 inside a container nft cannot key the machine\-side table on a control group; unless it can be built from \fBiptables\fR marks (below), a desktop refuses to start rather than run with only the table inside its own namespace, which its occupant may be able to remove, and \fBhdw4s check\fR says so\. Neither table holds against somebody who is root on the machine itself, which \fBsudo\fR on a named desktop amounts to\. The desktop's \fB/etc/resolv\.conf\fR names the machine's upstream resolvers, since the namespace cannot reach a loopback stub\.
+.P
+Where the kernel lacks nft's matches, as under Linux on ChromeOS, that table is built instead from marks that \fBiptables\fR sets on what pasta sends, if the \fBiptables\fR package is installed; without it no desktop starts\. \fBhdw4s check\fR and every start say which is in force, and why; a start refuses a table built for the other way\. A kernel that gains the matches moves to \fBnft\fR at the next start or stop of a desktop, or within 15 minutes (\fBhdw4s firewall \-\-restore\fR), and the marks are removed\. Once \fBnft\fR has been used since boot, a probe that fails later does not move the desktops onto marks\. \fBHDW4S_BACKSTOP=nft\fR refuses rather than fall back; \fBiptables\fR forces the marks even where \fBnft\fR would work, for this table only\.
+.P
+The marks refuse the same destinations, and every start proves it by trying to reach this machine from where pasta runs\. They give up three things\. The marks are in the \fBmangle\fR table, which other firewall tools use too: one that flushes it opens the local network to the running desktops until \fBhdw4s firewall \-\-restore\fR runs, which a timer does every 15 minutes\. Visitors' desktops do not start\. And \fBHDW4S_MEDIA_PORTS=proxied\fR drops new inbound UDP in the ephemeral port range for every program on the machine, as it does on any kernel this old\.
 .P
 The pasta in Ubuntu 24\.04 (passt 0\.0~git20240220) never answers a TCP keepalive probe, so a desktop's own kernel would end every idle connection that uses keepalive \-\- an idle \fBssh\fR session after about 2 hours 11 minutes\. So the first desktop to start after boot, or after passt changes, tests whether pasta answers one; this takes a few seconds, once, and desktops starting at the same time wait for that one test\. When pasta does not answer, or the test cannot tell, every desktop's namespace raises its keepalive defaults (\fBnet\.ipv4\.tcp_keepalive_time\fR and \fB_intvl\fR to 1000000 seconds, \fB_probes\fR to 255)\. That keeps a program that uses the defaults, as \fBssh\fR does; one that sets its own keepalive timing lasts 255 of its intervals instead of 9, and one that also sets its own probe count is not helped \-\- only a passt from 2024\-11 or later answers for them all\. When pasta answers, the defaults stand\. \fBhdw4s check\fR says which, and reports a running desktop that should have them raised but has not\.
 .P
@@ -623,9 +629,9 @@ Nothing is carried into the namespace but WebRTC\. A desktop that offers it (\fB
 \fBA session performs no authentication of its own\.\fR It is built to sit behind a reverse proxy that has already identified the user, so that reaching the desktop takes no second login\. Anything that can open a TCP connection to a session port gets that user's desktop\.
 .P
 Two things follow, and both matter:
-.IP "\[ci]" 4
+.IP "\(bu" 4
 \fBHDW4S_PROXIES\fR must list the proxy, and nothing else\. It is the only thing standing between a session and everything that can route to the machine\.
-.IP "\[ci]" 4
+.IP "\(bu" 4
 The proxy must be the only path\. Terminate TLS there, authenticate there, and do not expose a session port by any other route\.
 .IP "" 0
 .P
@@ -645,7 +651,7 @@ The rules cover the whole port block rather than the ports currently in use\. A 
 .P
 The table also stops one desktop reaching another\. A desktop is meant to be reached through its own front door, which is where authentication happens; before this rule existed, anything running inside one session could open a connection straight to another session's port over loopback, with no credential \-\- past the reverse proxy for a named desktop, and past every boundary there is for an ephemeral one, whose occupant is a stranger running untrusted code\. The rule matches the \fIsender\fR: a connection to a session port is refused when it comes from a process inside \fBhdw4s\.slice\fR, which is every desktop and nothing else\. The relay that serves the sessions runs under \fBsystem\.slice\fR and is unaffected, as is anything an administrator runs\. Nothing per session is recorded, so there is nothing here to go stale when a slot moves\.
 .P
-Two exceptions, both deliberate\. Connections made as \fBroot\fR from inside a session are allowed\. This was added for the session's own startup check of what its server was serving, which was made that way; that check now reads the streaming server's own startup announcement out of the journal and opens no connection at all, so the exception has no caller in what this package ships and is kept only because removing a firewall rule deserves its own measurement\. It concedes little either way: the occupant of an ephemeral slot is in no sudo\-capable group and cannot become root, and on a named desktop anyone who could would be able to flush the table outright\. And the rule needs a kernel that can match a socket by its cgroup \-\- 6\.11 or newer inside a container\. Where that is not available, \fBhdw4s firewall \-\-apply\fR says so on standard error and \fBhdw4s firewall \-\-check\fR reports \fBcross\-reach NOT CLOSED\fR\. There is no port\-range fallback for this one: the relay talks to the same ports the desktops do, so a rule written by port would either close the product or close nothing\.
+Two exceptions, both deliberate\. Connections made as \fBroot\fR from inside a session are allowed\. This was added for the session's own startup check of what its server was serving, which was made that way; that check now reads the streaming server's own startup announcement out of the journal and opens no connection at all, so the exception has no caller in what this package ships and is kept only because removing a firewall rule deserves its own measurement\. It concedes little either way: the occupant of an ephemeral slot is in no sudo\-capable group and cannot become root, and on a named desktop anyone who could would be able to flush the table outright\. And the rule needs a kernel that can match a socket by its cgroup \-\- 6\.11 or newer inside a container\. Where that is not available, \fBhdw4s firewall \-\-apply\fR says so on standard error and \fBhdw4s firewall \-\-check\fR reports \fBcross\-reach NOT CLOSED\fR, unless the backstop is built from \fBiptables\fR marks, which refuse it in the other table\. There is no port\-range fallback for this one: the relay talks to the same ports the desktops do, so a rule written by port would either close the product or close nothing\.
 .P
 A desktop that needs to reach a service elsewhere goes out over the network and authenticates like any other client\.
 .P

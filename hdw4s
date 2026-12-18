@@ -2230,6 +2230,7 @@ EOF
 declare -A GLOBAL_ONLY=(
   [HDW4S_PROXIES]=1 [HDW4S_BASE_PORT]=1 [HDW4S_BLOCK_SIZE]=1
   [HDW4S_MEDIA_PORTS]=1 [HDW4S_ALLOW_SYSTEM_USER]=1 [SELKIES_VERSION]=1
+  [HDW4S_BACKSTOP]=1
   # Read by the slot-minting service, which runs once for the machine. A
   # per-instance value would be read by nothing and would look like it worked.
   [HDW4S_EPHEMERAL_SLOTS]=1 [HDW4S_EPHEMERAL_HOME_SIZE]=1
@@ -2326,6 +2327,7 @@ declare -A SETTABLE=(
   [HDW4S_LANG]='any'
   [HDW4S_IDLE_DAYS]='duration'
   [HDW4S_MEDIA_PORTS]='proxied|direct'
+  [HDW4S_BACKSTOP]='auto|nft|iptables'
   [HDW4S_NET_ALLOW]='netlist'
   [HDW4S_NET_LAN]='refused|open'
   [HDW4S_DEBUG_DESKTOP]='off|on'
@@ -2821,7 +2823,7 @@ set_hint() {
     case "${pair%%=*}" in
       # Read only by hdw4s-firewall. Restarting a session does nothing for
       # these, and HDW4S_MEDIA_PORTS used to be told to do exactly that.
-      HDW4S_PROXIES|HDW4S_BASE_PORT|HDW4S_BLOCK_SIZE|HDW4S_MEDIA_PORTS)
+      HDW4S_PROXIES|HDW4S_BASE_PORT|HDW4S_BLOCK_SIZE|HDW4S_MEDIA_PORTS|HDW4S_BACKSTOP)
         firewall='yes';;
       # Read only by the updater.
       SELKIES_VERSION) updater='yes';;

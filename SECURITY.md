@@ -131,6 +131,13 @@ not on the account. Under the port-range fallback both of those invert: a
 session escapes by binding outside the range, and an unrelated program of the
 same account inside it is caught.
 
+On a kernel without nft's cgroup matches (or with `HDW4S_BACKSTOP=iptables`),
+the table that refuses a desktop the local network matches marks set in the
+`mangle` table instead of cgroups; `hdw4s check` and every start say so. Whatever
+flushes that table opens the local network to the running desktops, up to 15
+minutes until it is rebuilt. Rely on it only where the desktops all belong to
+people you trust with that network; it starts no visitors' desktops.
+
 The cgroup form has a narrow timing window that the port-range form does not.
 It drops a packet only when a socket in the slice already exists to match, so a
 packet arriving before the streaming server binds that port finds no socket and

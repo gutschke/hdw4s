@@ -125,6 +125,15 @@ SLICE_PATH = "hdw4s.slice/hdw4s-net.slice"
 NS_TABLE = "hdw4s_ns"
 BACKSTOP = "hdw4s_net"
 LOCK = os.path.join(RUNDIR, "netns.lock")
+# HDW4S_BACKSTOP=iptables: the mark on what pasta sends, and the chain that sets it.
+MARK = 0x5d000000
+MARK_MASK = 0xff000000
+MARK_CHAIN = "HDW4S"
+MARKED_SLICE = os.path.join(RUNDIR, "backstop.slice")
+# Written when the table has been loaded on cgroups, in /run so for this boot only:
+# the kernel cannot lose what it has shown it can do, and one failed probe of it
+# must not move every running desktop onto marks (review B1, 2026-12-17).
+NFT_SEEN = os.path.join(RUNDIR, "backstop.nft")
 TUN = "/dev/net/tun"
 PASTA = os.environ.get("HDW4S_PASTA", "/usr/bin/pasta")
 READY_WAIT = 20.0
@@ -261,6 +270,23 @@ def kind_of(inst):
         if len(bits) >= 2 and not bits[0].startswith("#") and bits[1] == inst:
             return bits[2] if len(bits) >= 3 else "desktop"
     return "desktop"
+
+
+def unit_mark(inst):
+    """The mark of INST's pasta, from its row in the slot table. A number that is
+    its own, not its place among the running ones: while the table and the marks
+    are replaced one after the other, no desktop is ever read as another."""
+    try:
+        with open(SLOTS) as f:
+            for row in f:
+                bits = row.split()
+                if len(bits) >= 2 and bits[1] == inst and bits[0].isdigit() \
+                   and int(bits[0]) + 1 < 1 << 24:
+                    return MARK + int(bits[0]) + 1
+    except OSError:
+        pass
+    raise Refusal("%s has no usable row in %s, so its traffic cannot be marked"
+                  % (inst, SLOTS))
 
 
 def slot_uid_window():
@@ -721,8 +747,24 @@ def unit_cgroup(inst):
     return "%s/hdw4s-net@%s.service" % (SLICE_PATH, inst)
 
 
-def backstop_ruleset(policies):
-    """inet hdw4s_net, in the container. POLICIES: one per RUNNING net unit."""
+def marks_ruleset(insts):
+    """The substitute for "socket cgroupv2", for iptables-nft-restore --noflush:
+    one chain of ours, replaced whole. The slice first, then each unit over it, so
+    a pasta nothing names keeps the slice's mark and is refused like any other.
+    The kernel takes the paths when this is loaded, as it does for nft's."""
+    lines = ["*mangle", ":%s - [0:0]" % MARK_CHAIN]
+    for path, mark in [(SLICE_PATH, MARK)] + [(unit_cgroup(i), unit_mark(i)) for i in insts]:
+        lines.append("-A %s -m cgroup --path %s -j MARK --set-xmark 0x%x/0xffffffff"
+                     % (MARK_CHAIN, path, mark))
+    return "\n".join(lines + ["COMMIT", ""])
+
+
+def backstop_ruleset(policies, mode="nft"):
+    """inet hdw4s_net, in the container. POLICIES: one per RUNNING net unit.
+    MODE "iptables" keys on the marks of marks_ruleset() instead of the cgroup, and
+    on the way out instead of "fib": what is addressed to this machine leaves by lo."""
+    marks = mode == "iptables"
+    local = 'oifname "lo"' if marks else "fib daddr type local"
     sets, chains, jumps = [], [], []
     for i, pol in enumerate(policies):
         c = "u%d" % i
@@ -737,7 +779,7 @@ def backstop_ruleset(policies):
                 ps = ", ".join(str(x) for x in ports)
                 rules.append("\t\tip daddr 127.0.0.1 %s dport { %s } accept" % (p, ps))
                 rules.append("\t\tip6 daddr ::1 %s dport { %s } accept" % (p, ps))
-        rules.append("\t\tfib daddr type local goto refuse")
+        rules.append("\t\t%s goto refuse" % local)
         if pol.media:
             # pasta's own answers from the forwarded WebRTC port: replies only.
             rules.append("\t\tudp sport %d ct direction reply accept" % pol.media)
@@ -760,7 +802,8 @@ def backstop_ruleset(policies):
             rules.append("\t\taccept")
         chains.append("\t# %s (%s, lan %s)\n\tchain %s {\n%s\n\t}\n"
                       % (pol.inst, pol.kind, pol.lan, c, "\n".join(rules)))
-        jumps.append('\t\tsocket cgroupv2 level 3 "%s" jump %s' % (unit_cgroup(pol.inst), c))
+        jumps.append("\t\tmeta mark 0x%x jump %s" % (unit_mark(pol.inst), c) if marks else
+                     '\t\tsocket cgroupv2 level 3 "%s" jump %s' % (unit_cgroup(pol.inst), c))
     r4 = [str(n) for n in REFUSED4]
     return """\
 # Written by hdw4s-netns: the backstop behind every desktop's own table. Keyed
@@ -791,18 +834,20 @@ table inet %(t)s {
 	chain pasta {
 		counter name "seen"
 %(jumps)s
-		fib daddr type local goto refuse
+		%(local)s goto refuse
 		ip daddr @refuse4 goto refuse
 		ip6 daddr != %(g6)s goto refuse
 	}
 
 	chain out {
 		type filter hook output priority filter; policy accept;
-		socket cgroupv2 level 2 "%(slice)s" goto pasta
+		%(key)s goto pasta
 	}
 }
 """ % dict(t=BACKSTOP, r4=_elements(r4), sets="\n".join(sets), chains="\n".join(chains),
-           jumps="\n".join(jumps), g6=GLOBAL6, slice=SLICE_PATH)
+           jumps="\n".join(jumps), g6=GLOBAL6, local=local,
+           key="meta mark and 0x%x == 0x%x" % (MARK_MASK, MARK) if marks else
+           'socket cgroupv2 level 2 "%s"' % SLICE_PATH)
 
 
 # --------------------------------------------------------------------------
@@ -847,19 +892,162 @@ def check_name(inst):
         raise Refusal("%r is not an instance name" % inst)
 
 
-KERNEL_TOO_OLD = ("this kernel cannot match a socket's cgroup at the depth the"
-                  " backstop needs (a container on a kernel older than 6.11)")
+def loaded_key():
+    """What the loaded table picks pasta out by: "cgroup", "marks", or None when
+    there is no table (or no nft to ask)."""
+    try:
+        r = run(["nft", "list", "table", "inet", BACKSTOP], check=False)
+    except OSError:
+        return None
+    if r.returncode:
+        return None
+    return "marks" if "meta mark" in r.stdout else "cgroup"
 
 
-def backstop_state():
-    """Can a rule be keyed on a cgroup at the depth the backstop needs?
+def backstop_choice():
+    """(mode, slice, how, why), asked of hdw4s-firewall, which owns the one copy of
+    the question: mode "nft", "iptables", "none" or "bad"; slice "yes" once
+    hdw4s.slice exists; how "auto", "forced" or "bad"; why, for a person. No
+    answer is "none".
 
-    "ok"; "kernel" -- never, on this kernel; or "slice" -- hdw4s.slice does not
-    exist yet, which only means no desktop has started since boot. Asked of
-    hdw4s-firewall, which owns the one copy of that question."""
-    rc = subprocess.run([os.path.join(LIBDIR, "hdw4s-firewall"),
-                         "--cgroup-level-usable"], capture_output=True).returncode
-    return {0: "ok", 2: "slice"}.get(rc, "kernel")
+    An "auto" answer other than nft is overruled where this boot has already
+    loaded the table on cgroups: the probe is one nft -c, and a capable kernel
+    does not become incapable, so a probe that fails once must not re-key the
+    running desktops onto marks from a stop or the restore timer. Never a forced
+    one: that is the administrator's, and both ways refuse rather than fall back."""
+    out = subprocess.run([os.path.join(LIBDIR, "hdw4s-firewall"), "--backstop-mode"],
+                         capture_output=True, text=True).stdout.split(None, 3)
+    if len(out) < 3:
+        return "none", "no", "bad", "hdw4s-firewall gave no answer"
+    mode, have, how = out[:3]
+    why = out[3].strip() if len(out) > 3 else ""
+    if how == "auto" and mode in ("iptables", "none") and \
+            (os.path.exists(NFT_SEEN) or loaded_key() == "cgroup"):
+        return "nft", have, how, "this kernel has keyed the table on cgroups since" \
+            " boot (%s, by one probe)" % why
+    return mode, have, how, why
+
+
+def backstop_state(choice=None):
+    """What the backstop is built from here, and whether it can be yet.
+
+    "nft" or "iptables"; "slice" -- hdw4s.slice does not exist yet, which only
+    means no desktop has started since boot; or a Refusal's text."""
+    mode, have, _, why = choice or backstop_choice()
+    if mode not in ("nft", "iptables"):
+        return "no backstop can be built here: %s; hdw4s(8), NETWORK, says what each" \
+               " way needs" % why
+    return mode if have == "yes" else "slice"
+
+
+def backstop_said(choice=None):
+    """The mode in force and why, as every start and "hdw4s check" say it."""
+    mode, _, how, why = choice or backstop_choice()
+    lead = {"auto": "chosen: ", "forced": "forced: "}.get(how, "") \
+        if mode in ("nft", "iptables") else ""
+    return "%s (%s%s)" % (mode, lead, why)
+
+
+def is_visitor(inst, pol):
+    """A visitor's desktop, or a slot the slot table does not list yet."""
+    return pol.kind != "desktop" or subprocess.run(
+        [os.path.join(LIBDIR, "hdw4s-is-slot"), inst], capture_output=True).returncode == 0
+
+
+def mark_tools():
+    """Both families: a desktop's IPv6 goes round a mark set for IPv4 only."""
+    return ("iptables-nft", "ip6tables-nft")
+
+
+def slice_id():
+    try:
+        return str(os.stat(os.path.join(CGROOT, SLICE_PATH)).st_ino)
+    except OSError:
+        return ""
+
+
+def load_marks(insts):
+    """Replace our chain in the mangle table, and have OUTPUT pass through it."""
+    for tool in mark_tools():
+        r = run([tool + "-restore", "--noflush"], input=marks_ruleset(insts), check=False)
+        if r.returncode:
+            return (r.stderr or r.stdout).strip() or "%s-restore failed" % tool
+        jump = ["OUTPUT", "-j", MARK_CHAIN]
+        if run([tool, "-t", "mangle", "-C"] + jump, check=False).returncode:
+            run([tool, "-t", "mangle", "-A"] + jump)
+    with open(MARKED_SLICE, "w") as f:
+        f.write(slice_id())
+    return None
+
+
+def marks_problem():
+    """What is wrong with the marks of the running units, or None. Read back from
+    the kernel; it prints a path whether or not that cgroup still exists, so the
+    slice they were loaded for is compared by its inode."""
+    want = [unit_cgroup(i) for i in running_net_units()] + [SLICE_PATH]
+    for tool in mark_tools():
+        have = run([tool, "-t", "mangle", "-S"], check=False).stdout
+        if "-A OUTPUT -j %s\n" % MARK_CHAIN not in have:
+            return "nothing in %s's mangle table leads to its marks" % tool
+        for path in want:
+            if not re.search(r'^-A %s .*--path "?%s"? ' % (MARK_CHAIN, re.escape(path)),
+                             have, re.M):
+                return "%s has no mark for %s" % (tool, path)
+    try:
+        with open(MARKED_SLICE) as f:
+            loaded_for = f.read().strip()
+    except OSError:
+        loaded_for = ""
+    if loaded_for != slice_id():
+        return "its marks name a %s that has since been recreated" % SLICE_PATH
+    return None
+
+
+def drop_marks():
+    """Remove what HDW4S_BACKSTOP=iptables left in mangle, once nft is in force:
+    the table no longer reads the marks, and a chain nothing needs is one more
+    thing to misread. Asked of nft, which lists without creating; iptables-nft
+    may not be installed any more. Called after the table on cgroups is loaded,
+    so there is no moment with neither."""
+    for fam in ("ip", "ip6"):
+        if run(["nft", "list", "chain", fam, "mangle", MARK_CHAIN], check=False).returncode:
+            continue
+        out = run(["nft", "-a", "list", "chain", fam, "mangle", "OUTPUT"], check=False).stdout
+        for h in re.findall(r"jump %s(?=\s).*# handle (\d+)" % MARK_CHAIN, out):
+            run(["nft", "delete", "rule", fam, "mangle", "OUTPUT", "handle", h], check=False)
+        run(["nft", "flush", "chain", fam, "mangle", MARK_CHAIN], check=False)
+        run(["nft", "delete", "chain", fam, "mangle", MARK_CHAIN], check=False)
+    try:
+        os.unlink(MARKED_SLICE)
+    except OSError:
+        pass
+
+
+def key_problem(state):
+    """Why the loaded table is keyed for the other mode, or None."""
+    key = loaded_key()
+    if state == "nft" and key == "marks":
+        return "it is keyed on iptables marks, not on cgroups"
+    if state == "iptables" and key == "cgroup":
+        return "it is keyed on cgroups, not on the marks in force"
+    return None
+
+
+def backstop_problem(state):
+    """Why the loaded table is not the one STATE needs, or None. A table keyed on
+    one mode survives a change to the other while desktops run."""
+    if loaded_key() is None:
+        return "its table is missing"
+    if state == "iptables":
+        return marks_problem() or key_problem(state)
+    if state == "nft":
+        if key_problem(state):
+            return key_problem(state)
+        for fam in ("ip", "ip6"):
+            if not run(["nft", "list", "chain", fam, "mangle", MARK_CHAIN],
+                       check=False).returncode:
+                return "the iptables marks are left in %s mangle" % fam
+    return None
 
 
 def take_lock():
@@ -889,18 +1077,19 @@ def running_net_units():
     return out
 
 
-def rebuild_backstop(exclude=(), pin_wait=False):
+def rebuild_backstop(exclude=(), pin_wait=False, choice=None):
     """Rebuild inet hdw4s_net from the net units whose cgroups exist NOW.
 
     A cgroup that vanishes between the listing and the load makes nft refuse
     the whole file, so it is read again and retried; a table that cannot be
-    loaded leaves the previous one in place, which still refuses the slice."""
-    state = backstop_state()
-    if state == "kernel":
-        say("hdw4s-netns: %s, so there is no container-side backstop, and no" % KERNEL_TOO_OLD,
-            "  desktop will start; 'hdw4s check' reports this.")
+    loaded leaves the previous one in place, which still refuses the slice.
+    CHOICE is the caller's, so that one start asks the question once."""
+    state = backstop_state(choice)
+    if state not in ("nft", "iptables", "slice"):
+        say("hdw4s-netns: there is no container-side backstop, and no desktop will"
+            " start: %s." % state)
         return False
-    if state != "ok":
+    if state == "slice":
         # No desktop has started since boot, so there is nothing to back and no
         # slice for a rule to name; the first desktop's "up" builds it.
         return False
@@ -923,10 +1112,20 @@ def rebuild_backstop(exclude=(), pin_wait=False):
                     pols.append(Policy(inst))
                 except Refusal as e:
                     say("hdw4s-netns: %s: %s; it gets the slice's refusal only" % (inst, e))
-            r = run(["nft", "-f", "-"], input=backstop_ruleset(pols), check=False)
-            if r.returncode == 0:
+            # With marks: the slice's own first, if it is not there, so that the
+            # table never judges by a mark nothing sets; the units' last, so that a
+            # unit is let through only by rules already written for it.
+            last = load_marks(()) if state == "iptables" and marks_problem() else None
+            if last is None:
+                r = run(["nft", "-f", "-"], input=backstop_ruleset(pols, state), check=False)
+                last = r.stderr.strip() or "nft failed" if r.returncode else \
+                    load_marks([p.inst for p in pols]) if state == "iptables" else None
+            if last is None:
+                if state == "nft":
+                    with open(NFT_SEEN, "w"):
+                        pass
+                    drop_marks()
                 return True
-            last = r.stderr.strip()
             time.sleep(0.2)
         raise Refusal("the backstop table did not load: %s" % last)
     finally:
@@ -1225,6 +1424,14 @@ def cmd_up(inst):
         raise Refusal("%s is not installed (package passt); a desktop does not start"
                       " without the only way out of its namespace" % PASTA)
     pol = Policy(inst)
+    # Asked once for this start, and carried into the rebuild below; "ready"
+    # then checks the table that was loaded against its own answer.
+    choice = backstop_choice()
+    # Asked of hdw4s-is-slot too: a slot can exist before its row in the table does.
+    if backstop_state(choice) == "iptables" and is_visitor(inst, pol):
+        raise Refusal("%s is a visitor's desktop, and those do not start on the"
+                      " iptables backstop (%s): between strangers it is not proven"
+                      " enough" % (inst, backstop_said(choice)))
     for w in pol.warnings:
         say("hdw4s-netns: %s: %s" % (inst, w))
     unit = session_unit(inst, pol.kind)
@@ -1280,7 +1487,7 @@ def cmd_up(inst):
         os.chmod(tmp, 0o644)
         os.rename(tmp, os.path.join(d, "media.env"))
         load_ns_table(inst, pol)
-        rebuild_backstop(pin_wait=True)
+        rebuild_backstop(pin_wait=True, choice=choice)
     except BaseException:
         if made:
             delete_ns(inst)
@@ -1385,6 +1592,52 @@ def ns_has_link(inst):
     return False
 
 
+def refused_count():
+    r = run(["nft", "-j", "list", "counter", "inet", BACKSTOP, "refused"], check=False)
+    m = re.search(r'"packets": *(\d+)', r.stdout)
+    return int(m.group(1)) if m else None
+
+
+def prove_backstop(forwarded=()):
+    """Raise unless this machine's loopback is refused from HERE, which is this
+    unit's own cgroup, where pasta runs. The marks sit in a table other tools
+    flush, and a rule naming a cgroup that is gone looks like one that works. The
+    counter has to move as well: a connection may fail for another reason."""
+    tried = 0
+    before = refused_count()
+    for fam, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            with socket.socket(fam, kind) as there, socket.socket(fam, kind) as here:
+                try:
+                    there.bind((addr, 0))
+                    if there.getsockname()[1] in forwarded:
+                        return prove_backstop(forwarded)
+                except OSError:
+                    if fam == socket.AF_INET6:
+                        continue            # a machine without IPv6
+                    raise
+                there.settimeout(0.3)
+                here.settimeout(2)
+                try:
+                    if kind == socket.SOCK_STREAM:
+                        there.listen()
+                        here.connect(there.getsockname())
+                    else:
+                        here.sendto(b"hdw4s", there.getsockname())
+                        there.recv(16)
+                    reached = True
+                except OSError:
+                    reached = False
+                if reached:
+                    raise Refusal("the backstop is loaded and does not refuse: %s was"
+                                  " reached from a desktop's own cgroup" % addr)
+                tried += 1
+    after = refused_count()
+    if before is None or after is None or after < before + tried:
+        raise Refusal("the backstop cannot be shown to refuse: %d attempts, and its"
+                      " counter went from %s to %s" % (tried, before, after))
+
+
 def cmd_ready(inst):
     check_name(inst)
     end = time.monotonic() + READY_WAIT
@@ -1416,20 +1669,33 @@ def cmd_ready(inst):
         raise Refusal("the namespace's socket table is not readable at %s (%s)"
                       % (os.path.join(inst_dir(inst), "net"), e))
     # Without the backstop a desktop is fenced only by a table inside its own
-    # namespace, and that is no fence against its occupant: sudo on a named
-    # desktop reaches a full root through systemd-run, which can flush it. So a
-    # kernel that cannot key the backstop refuses the start rather than run
-    # half-guarded (owner, 2026-11-18); there is no setting that allows it.
-    state = backstop_state()
-    if state == "kernel":
-        raise Refusal("%s; refusing to start a desktop whose only refusal is a"
-                      " table its occupant may be able to remove. Run a kernel 6.11"
-                      " or newer, or run hdw4s outside a container" % KERNEL_TOO_OLD)
-    if state != "ok":
+    # namespace, and that is no fence against an occupant who becomes root there.
+    # So a kernel that cannot key the backstop refuses the start rather than run
+    # half-guarded (owner, 2026-11-18); the one setting there is chooses what it is
+    # built from, not whether there is one (owner, 2026-12-17).
+    choice = backstop_choice()
+    state = backstop_state(choice)
+    if state == "slice":
         raise Refusal("hdw4s.slice does not exist, although this unit runs in it;"
                       " the backstop has no cgroup to name")
-    if run(["nft", "list", "table", "inet", BACKSTOP], check=False).returncode:
+    if state not in ("nft", "iptables"):
+        raise Refusal("%s. Refusing to start a desktop whose only refusal is a table"
+                      " its occupant may be able to remove" % state)
+    if loaded_key() is None:
         raise Refusal("the backstop table inet %s is not loaded" % BACKSTOP)
+    # The table "up" loaded, against this answer: they are asked apart, and a
+    # mismatch is a desktop on a table nobody chose (review B1, 2026-12-17).
+    why = key_problem(state)
+    if why:
+        raise Refusal("the backstop does not match the mode in force: %s (%s); refusing"
+                      " to start on it" % (why, backstop_said(choice)))
+    pol = Policy(inst)
+    if loaded_key() == "marks" and is_visitor(inst, pol):
+        raise Refusal("%s is a visitor's desktop, and the loaded backstop is keyed on"
+                      " iptables marks: between strangers it is not proven enough" % inst)
+    if state == "iptables":
+        prove_backstop(pol.forward["tcp"] | pol.forward["udp"])
+    say("hdw4s-netns: %s: backstop: %s" % (inst, backstop_said(choice)))
 
 
 def cmd_down(inst):
@@ -1614,11 +1880,23 @@ def cmd_check():
             print("netns       %s: %s" % (inst, "; ".join(problems)))
     if n:
         print("netns       %d running desktop(s) checked" % n)
-    state = backstop_state()
+    return report_backstop(n) or rc
+
+
+def report_backstop(n):
+    """The backstop's lines of "hdw4s check": in force and why, then whether the
+    loaded table is the one that mode needs. 1 when it is not, with desktops in it."""
+    rc = 0
+    choice = backstop_choice()
+    state = backstop_state(choice)
     loaded = not run(["nft", "list", "table", "inet", BACKSTOP], check=False).returncode
-    if state == "kernel":
-        print("netns       backstop: not available on this kernel (6.11 or newer is"
-              " needed inside a container), so no desktop will start")
+    if state in ("nft", "iptables", "slice"):
+        print("netns       backstop in force: %s" % backstop_said(choice))
+    if state not in ("nft", "iptables", "slice"):
+        print("netns       backstop: none, so no desktop will start: %s" % state)
+        if loaded and running_net_units():
+            print("netns       backstop: %d running desktop(s) are on a table nothing"
+                  " maintains now" % len(running_net_units()))
         rc = 1
     elif not loaded and not n:
         # Measured 2026-11-18: every freshly booted, idle machine. Nothing runs,
@@ -1629,6 +1907,25 @@ def cmd_check():
         print("netns       backstop: inet %s is MISSING -- run 'hdw4s firewall --restore'"
               % BACKSTOP)
         rc = 1
+    elif state in ("nft", "iptables") and key_problem(state):
+        if n or running_net_units():
+            print("netns       backstop: MISMATCH -- %s; run 'hdw4s firewall --restore'"
+                  % key_problem(state))
+            rc = 1
+        else:
+            print("netns       backstop: %s; nothing runs in it, and the next desktop to"
+                  " start rebuilds it" % key_problem(state))
+    elif state == "iptables":
+        why = marks_problem()
+        if why and (n or running_net_units()):
+            print("netns       backstop: BROKEN -- %s; run 'hdw4s firewall --restore'" % why)
+            rc = 1
+        elif why:
+            print("netns       backstop: %s; nothing runs in it, and the next desktop to"
+                  " start rebuilds it" % why)
+        else:
+            print("netns       backstop: loaded, keyed on marks set by iptables;"
+                  " named desktops only")
     else:
         r = run(["nft", "-j", "list", "chain", "inet", BACKSTOP, "out"], check=False)
         if ('"%s"' % SLICE_PATH) not in r.stdout and not n and not running_net_units():
@@ -1793,6 +2090,12 @@ def main(argv):
         if cmd == "backstop" and not args:
             rebuild_backstop()
             return 0
+        if cmd == "backstop" and args == ["--if-broken"]:
+            why = backstop_problem(backstop_state())
+            if why:
+                say("hdw4s: the desktops' backstop was broken (%s); rebuilding it." % why)
+                rebuild_backstop()
+            return 0
         if cmd == "check" and not args:
             return cmd_check()
         if cmd == "keepalive-probe" and not args:
@@ -1816,9 +2119,13 @@ def main(argv):
             sys.stdout.write(ns_ruleset(Policy(args[0])))
             return 0
         if cmd == "print-backstop":
+            mode = "iptables" if args[:1] == ["--iptables"] else "nft"
+            args = args[mode == "iptables":]
             for a in args:
                 check_name(a)
-            sys.stdout.write(backstop_ruleset([Policy(a) for a in args]))
+            if mode == "iptables":
+                sys.stdout.write(marks_ruleset(args))
+            sys.stdout.write(backstop_ruleset([Policy(a) for a in args], mode))
             return 0
     except Refusal as e:
         say("hdw4s: %s" % e)
