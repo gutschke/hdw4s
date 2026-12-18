@@ -3698,7 +3698,7 @@ cmd_icons() {
 # names as their own, so nothing on that screen runs as root and nothing there can write a
 # setting: its only output is the choice, on stdout, read back here as data. Never a visitor's
 # desktop, and never one the administrator did not name: a window put on a screen is seen by
-# whoever is at it (CLAUDE.local rule on sessions in use; hdw4s(8), "exec").
+# whoever is at it, and may be somebody else (hdw4s(8), "exec").
 icons_pick() {
   local who="$1" screen="${2:-}" tool="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon"
   local label dflt out
