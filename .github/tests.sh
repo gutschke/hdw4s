@@ -8473,14 +8473,14 @@ echo '== the installed app is never named upstream, on either kind of desktop ==
   # flock needs only a descriptor, so a readable one stalls every later build.
   is 'the web root build lock is 0600' "$(stat -c %a "${d}/web/.hdw4s-webroot.lock")" '600'
   is 'a named desktop'"'"'s app is named after it' \
-    "$(field "${d}/web/named1/manifest.json" name)" 'Desktop|Desktop'
+    "$(field "${d}/web/named1/manifest.json" name)" 'Desktop: named1|named1'
 
   page app.webmanifest
   run provision named2 || bad 'a named desktop provisions' "$(cat "${d}/err")"
   is 'and so is the manifest its page LINKS, whatever it is called' \
-    "$(field "${d}/web/named2/app.webmanifest" name)" 'Desktop|Desktop'
+    "$(field "${d}/web/named2/app.webmanifest" name)" 'Desktop: named2|named2'
   is 'and the packaged one beside it' \
-    "$(field "${d}/web/named2/manifest.json" name)" 'Desktop|Desktop'
+    "$(field "${d}/web/named2/manifest.json" name)" 'Desktop: named2|named2'
   run build --directory _hdw4s_0 "${d}/web/_hdw4s_0" Desktop \
     || bad 'a pool slot builds' "$(cat "${d}/err")"
   # The record hdw4s-update reads to find a start that straddled a swap: the
@@ -8501,6 +8501,107 @@ echo '== the installed app is never named upstream, on either kind of desktop ==
   page ../elsewhere.json
   run provision named3 && rc=0 || rc=$?
   is 'RED ARM: a page linking a manifest outside its tree is refused' "${rc}" '1'
+)
+
+echo '== the installed app takes the name and icon it is given, and gives them back =='
+# HDW4S_APP_NAME and HDW4S_APP_ICON (owner, 2026-12-18): several desktops installed as
+# apps on one device are told apart by name and icon. Asserted on what a browser reads --
+# the manifest the page links, the files it names, the page's own icons -- and on the gated
+# page staying byte for byte what it was when the settings change under a running desktop.
+# The renderer is the one the package depends on; this fails rather than skips without it.
+(
+  d="$(mktemp -d)"; trap 'rm -rf "${d}"' EXIT
+  tool="${ROOT}/hdw4s-app-icon"
+  mkdir -p "${d}/cache/9.9.9/web" "${d}/web" "${d}/run" "${d}/etc"
+  pkg="${d}/cache/9.9.9/web"
+  printf '9.9.9\n' > "${d}/cache/9.9.9/web.verified"
+  printf '#!/bin/sh\necho 9.9.9-1\n' > "${d}/dpkgq"; chmod +x "${d}/dpkgq"
+  printf '%s' '{"name":"Selkies","short_name":"Selkies","icons":[{"src":"icon-512.png","type":"image/png","sizes":"512x512"}],"start_url":"."}' \
+    > "${pkg}/manifest.json"
+  printf '<html><head><title>Selkies</title><link rel="apple-touch-icon" href="icon-512.png"><link rel="manifest" href="manifest.json" crossorigin="use-credentials"><link rel="icon" type="image/png" href="icon.png"></head><body><script type="module" src="./x.js"></script></body></html>' \
+    > "${pkg}/index.html"
+  : > "${pkg}/x.js"
+  # Upstream's icons, as real PNGs of upstream's sizes, so "given back" can be compared.
+  "${tool}" render "${pkg}/icon.png" 180 circle '#000000' || bad 'the renderer draws (is gir1.2-rsvg-2.0 installed?)'
+  "${tool}" render "${pkg}/icon-512.png" 512 circle '#000000'
+  run() {
+    HDW4S_SELKIES_CACHE="${d}/cache" HDW4S_DPKG_QUERY="${d}/dpkgq" HDW4S_WEBROOT_DIR="${d}/web" \
+    HDW4S_INCARNATION_DIR="${d}/run" HDW4S_ETCDIR="${d}/etc" "${ROOT}/hdw4s-webroot" "$@" >/dev/null 2>"${d}/err"
+  }
+  m() { python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2" 2>&1; }
+  px() { python3 -c 'import struct,sys; b=open(sys.argv[1],"rb").read(24); print("%dx%d" % struct.unpack(">II", b[16:24]) if b[:8]==b"\x89PNG\r\n\x1a\n" else "not a PNG")' "$1"; }
+
+  # Nothing set: today's names, upstream's icons, untouched.
+  run provision ann || bad 'a named desktop provisions' "$(cat "${d}/err")"
+  is 'with nothing set, the app is "Desktop: <desktop>"' "$(m "${d}/web/ann/manifest.json" 'm["name"]+"|"+m["short_name"]')" 'Desktop: ann|ann'
+  is 'and its icon is upstream'"'"'s' "$(m "${d}/web/ann/manifest.json" 'm["icons"][0]["src"]')" 'icon-512.png'
+  cmp -s "${pkg}/icon.png" "${d}/web/ann/icon.png" && ok 'and so is the tab'"'"'s' || bad 'and so is the tab'"'"'s'
+
+  # Set, the way "hdw4s set" writes it: a quote inside a name is the hard case.
+  HDW4S_ETCDIR="${d}/etc" HDW4S_WEBROOT_DIR="${d}/web" "${ROOT}/hdw4s" set "HDW4S_APP_NAME=Ann's desk" \
+    'HDW4S_APP_ICON=hazard' 'HDW4S_APP_LETTERS=A<&' >/dev/null 2>"${d}/err" ||
+    bad 'hdw4s set takes the app settings' "$(cat "${d}/err")"
+  mv "${d}/etc/hdw4s.conf" "${d}/etc/ann.conf"
+  run provision ann || bad 'a named desktop with an icon provisions' "$(cat "${d}/err")"
+  is 'the app takes the name, quote and all' "$(m "${d}/web/ann/manifest.json" 'm["name"]+"|"+m["short_name"]')" "Ann's desk|Ann's desk"
+  is 'and three icons a browser can install, under names that change with the picture' \
+    "$(m "${d}/web/ann/manifest.json" '" ".join(i["purpose"]+":"+i["sizes"] for i in m["icons"])')" \
+    'any:192x192 any:512x512 maskable:512x512'
+  first="$(m "${d}/web/ann/manifest.json" 'm["icons"][2]["src"]')"
+  is 'each is a PNG of the size it says' "$(px "${d}/web/${first:+ann/}${first}")" '512x512'
+  is 'the tab'"'"'s icon is the same picture, at upstream'"'"'s size' "$(px "${d}/web/ann/icon.png")" '180x180'
+  cmp -s "${pkg}/icon.png" "${d}/web/ann/icon.png" && bad 'the tab'"'"'s icon changed' || ok 'the tab'"'"'s icon changed'
+  run check "${d}/web/ann" && ok 'the tree still passes its own check' || bad 'the tree still passes its own check' "$(cat "${d}/err")"
+
+  # Changed under a running desktop: the manifest and icons follow, the gated page does not.
+  page="$(sha256sum < "${d}/web/ann/index.html")"
+  printf "HDW4S_APP_LETTERS=Zoë\n" >> "${d}/etc/ann.conf"
+  run identity ann || bad 'identity applies to a live tree' "$(cat "${d}/err")"
+  second="$(m "${d}/web/ann/manifest.json" 'm["icons"][2]["src"]')"
+  [ "${second}" != "${first}" ] && ok 'a new picture gets a new name (Chrome never refetches an old one)' \
+    || bad 'a new picture gets a new name' "${first}"
+  [ ! -e "${d}/web/ann/${first}" ] && ok 'and the old file is gone' || bad 'and the old file is gone'
+  is 'the gated page is not touched' "$(sha256sum < "${d}/web/ann/index.html")" "${page}"
+
+  # Taken away: everything upstream's again, from its own copy.
+  printf 'HDW4S_APP_ICON=upstream\n' >> "${d}/etc/ann.conf"
+  run identity ann || bad 'identity goes back' "$(cat "${d}/err")"
+  is 'back to upstream'"'"'s icons in the manifest' "$(m "${d}/web/ann/manifest.json" 'm["icons"]')" \
+    "[{'src': 'icon-512.png', 'type': 'image/png', 'sizes': '512x512'}]"
+  cmp -s "${pkg}/icon.png" "${d}/web/ann/icon.png" && ok 'and the tab'"'"'s icon, byte for byte' || bad 'and the tab'"'"'s icon, byte for byte'
+  is 'and no app icon left behind' "$(find "${d}/web/ann" -name 'app-icon-*' | wc -l)" '0'
+
+  # A hand-edited value that does not check is said and dropped; the desktop still starts.
+  printf 'HDW4S_APP_ICON=nosuch\n' > "${d}/etc/ann.conf"
+  run provision ann && ok 'a bad icon setting does not stop a start' || bad 'a bad icon setting does not stop a start' "$(cat "${d}/err")"
+  has 'and it is said' "$(cat "${d}/err")" 'ignoring HDW4S_APP_ICON'
+
+  # The pool: its own file, every seat.
+  printf 'HDW4S_APP_NAME=Scratch\nHDW4S_APP_ICON=dice\n' > "${d}/etc/_hdw4s_pool.conf"
+  run build --directory _hdw4s_0 "${d}/web/_hdw4s_0" Desktop || bad 'a seat builds' "$(cat "${d}/err")"
+  is 'a seat takes the pool'"'"'s name' "$(m "${d}/web/_hdw4s_0/manifest.json" 'm["name"]')" 'Scratch'
+  is 'and its icon' "$(m "${d}/web/_hdw4s_0/manifest.json" 'len(m["icons"])')" '3'
+
+  # Refused at "set", where the administrator is.
+  for v in HDW4S_APP_ICON=nosuch HDW4S_APP_LETTERS=abcd HDW4S_APP_COLOR=mauve 'HDW4S_APP_LETTERS=a b' HDW4S_APP_NAME=; do
+    HDW4S_ETCDIR="${d}/etc" HDW4S_WEBROOT_DIR="${d}/web" "${ROOT}/hdw4s" set "${v}" >/dev/null 2>&1 \
+      && bad "${v} refused" || ok "${v} refused"
+  done
+
+  # RED ARM: the letters are XML-escaped into the drawing. Without that, "A<&" is not a
+  # drawing at all -- and an occupant-chosen string would be markup.
+  sed 's/escape(s)))$/s))/' "${tool}" > "${d}/noescape"
+  python3 -I "${d}/noescape" render "${d}/x.png" 48 monogram '' '' 'A<&' 2>/dev/null && rc=0 || rc=$?
+  [ "${rc}" -ne 0 ] && ok 'RED ARM: unescaped letters break the drawing' || bad 'RED ARM: unescaped letters break the drawing'
+  python3 -I "${tool}" render "${d}/x.png" 48 monogram '' '' 'A<&' && ok 'and escaped they draw' || bad 'and escaped they draw'
+
+  # Every design draws, in its own colours and with letters, inside the safe zone's canvas.
+  n=0
+  for des in $("${tool}" designs | cut -d' ' -f1); do
+    "${tool}" render "${d}/x.png" 64 "${des}" '' '' 'Ab' 2>/dev/null && [ "$(px "${d}/x.png")" = 64x64 ] || bad "design ${des} draws"
+    n=$((n + 1))
+  done
+  [ "${n}" -ge 30 ] && ok "all ${n} designs draw" || bad 'the design list is short' "${n}"
 )
 
 echo '== our own pages carry the session page'"'"'s icon, and ask for nothing =='

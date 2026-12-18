@@ -26,6 +26,8 @@
 .br
 \fBhdw4s\fR \fBproxy\fR \fIinstance\fR
 .br
+\fBhdw4s\fR \fBicons\fR [\fB\-\-sheet\fR \fIfile\fR [\fIletters\fR]]
+.br
 \fBhdw4s\fR \fBset\fR [\fIinstance\fR] \fIKEY\fR=\fIVALUE\fR\|\.\|\.\|\.
 .br
 \fBhdw4s\fR \fBunset\fR [\fIinstance\fR] \fIKEY\fR
@@ -100,6 +102,11 @@ Refused for an ephemeral slot, where a credential excludes nobody: the socket is
 .TP
 \fBproxy\fR \fIinstance\fR
 Print an nginx configuration for this session, matching whichever transport and authentication it is set up for\. Refused for a seat of the ephemeral pool and for the template\-authoring slot, which are reached through the pool's one hostname: \fBpool proxy\fR prints that\.
+.IP
+The block does not answer \fB/manifest\.json\fR: the session serves it, with the name and icon of \fBTHE INSTALLED APP\fR\. Blocks printed before 2\.9 did, with a fixed name and upstream's icon; delete that \fBlocation\fR from them, or it hides both\.
+.TP
+\fBicons\fR [\fB\-\-sheet\fR \fIfile\fR [\fIletters\fR]]
+List the designs and colours \fBHDW4S_APP_ICON\fR and \fBHDW4S_APP_COLOR\fR take\. With \fB\-\-sheet\fR, draw every design into a PNG, with \fIletters\fR (default \fBAb\fR) in it, to choose from\.
 .TP
 \fBpool size\fR [\fIN\fR]
 With no number, print how many seats the ephemeral pool has, which of them are in use and why, and anything about the pool that does not agree with \fBHDW4S_EPHEMERAL_SLOTS\fR\. With a number, make the pool that size \fBnow\fR, with no reboot: new seats are set up and offered to visitors at once, and seats are taken away from the highest\-numbered down\. See \fBTHE EPHEMERAL POOL\fR\.
@@ -322,6 +329,10 @@ Measured on one session at 1280x656, over 25 seconds, both reaching the rate the
 .IP "\(bu" 4
 \fBHDW4S_WEBCAM\fR: Whether these desktops may see a camera\. Defaults to \fBno\fR, which passes \fBwebcam\-enabled=false|locked\fR, refused in the same way\. With \fByes\fR the browser asks when a program opens the camera, and the V4L2 interposer is preloaded into the session's applications: a container has no camera and no kernel device for one, so the interposer answers a program's camera calls, out of a socket the streaming server serves\. It is deliberately \fBnot\fR preloaded into the streaming server, the other end of that socket\. Read when a session starts\.
 .IP "\(bu" 4
+\fBHDW4S_APP_NAME\fR: The name of the app a browser installs from this desktop, and of its tab\. Defaults to \fBDesktop:\fR \fIinstance\fR, and for the pool to the plain word \fBDesktop\fR\. Up to 60 characters\.
+.IP "\(bu" 4
+\fBHDW4S_APP_ICON\fR, \fBHDW4S_APP_COLOR\fR, \fBHDW4S_APP_ACCENT\fR, \fBHDW4S_APP_LETTERS\fR: The app's icon: \fBupstream\fR (the default, the streaming server's own), or a design from \fBhdw4s icons\fR; its colour and, for the designs that have one, a second colour, each a name from \fBhdw4s icons\fR or \fB#RRGGBB\fR; and up to three characters drawn into it\. See \fBTHE INSTALLED APP\fR\.
+.IP "\(bu" 4
 \fBSELKIES_VERSION\fR: Pin a Selkies release and stop following upstream\.
 .IP "" 0
 .SH "RUNNING SOMETHING AS ROOT"
@@ -431,6 +442,19 @@ browser profile, history and open tabs
 One consequence is worth planning for: browsers download some data per profile, and an isolated session is a new profile\. A current Chrome fetches an on\-device language model of nearly three gigabytes that way, so a machine running several isolated sessions holds several copies of it on local disk and fetches each one over the network\. Where that matters, it can be turned off for every session at once with a browser policy, which is a decision for the administrator rather than something this package should make\.
 .P
 That split is not a compromise that can be tuned away\. Those components conflict precisely because they are shared, so the only way to stop the conflict is to stop sharing them\.
+.SH "THE INSTALLED APP"
+A browser can install a desktop as an app, and a person with several on one device tells them apart by the name and the icon on the shelf\. Both are set per desktop, or for the pool with \fBhdw4s pool set\fR:
+.IP "" 4
+.nf
+hdw4s set alice HDW4S_APP_NAME='Alice at work' HDW4S_APP_ICON=monitor \e
+          HDW4S_APP_COLOR=teal HDW4S_APP_LETTERS=W
+hdw4s pool set HDW4S_APP_ICON=hazard HDW4S_APP_LETTERS=Lab
+.fi
+.IP "" 0
+.P
+There are two families of designs\. The plain one is a coloured tile with one white or black symbol, alike in style\. The varied one is small scenes and bold patterns, light and dark, drawn to look unlike each other at a glance\. In both, letters and shape tell icons apart where colour cannot: at the size of a tab, and for an eye that does not see the difference\. \fBhdw4s icons \-\-sheet\fR draws them all\.
+.P
+A change applies at once and disturbs no running desktop: the session's manifest and icons are rewritten, and its page is not\. The tab shows the new icon when the page is next loaded\. An app already installed is the browser's to update, and Chrome asks first: the change waits under "Review app update" in the app's menu\. The browser looks for a change whenever it loads the desktop's page\. The icon is drawn by root with librsvg from the settings alone; nothing a person uploads is drawn\.
 .SH "DISPLAY AND PORT ALLOCATION"
 A session's TCP port comes from a slot recorded in \fB/etc/hdw4s/instances\fR\. The slot is assigned when the session is first enabled and never moves, so a reverse proxy and a firewall can both be configured against it and stay valid when accounts are added or removed\.
 .P
@@ -675,6 +699,9 @@ A named desktop's LAN grants, one per line, written by \fBhdw4s lan\fR\.
 .TP
 \fB/run/netns/hdw4s\-<instance>\fR, \fB/run/hdw4s/net/<instance>/\fR
 A running desktop's network namespace, its \fBresolv\.conf\fR, and a read\-only view of its socket table that the router reads\.
+.TP
+\fB/usr/share/hdw4s/webroot/<instance>/\fR
+The page a desktop is served, rebuilt at each start, with its manifest and the icons drawn for \fBTHE INSTALLED APP\fR (\fBapp\-icon\-*\.png\fR)\.
 .TP
 \fB/etc/hdw4s/instances\fR
 Slot table mapping instances to ports\. Edit with \fBhdw4s release\fR, not by hand while a session is running\.

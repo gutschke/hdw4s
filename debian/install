@@ -78,6 +78,8 @@ hdw4s*.timer             usr/lib/systemd/system
 hdw4s*.path              usr/lib/systemd/system
 hdw4s*.slice             usr/lib/systemd/system
 hdw4s-webroot            usr/lib/hdw4s
+# The installed app's name and icon, drawn into each web root by hdw4s-webroot.
+hdw4s-app-icon           usr/lib/hdw4s
 hdw4s-gate-index         usr/lib/hdw4s
 # How a browser names its desktops. Read, not run, by the two components above
 # and below it, which find it beside themselves -- one copy, inlined by both.

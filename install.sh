@@ -22,7 +22,7 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          hdw4s{.8,.8.md,.xorg.conf,.conf,.slice}
          hdw4s-net.slice hdw4s-net@.service
          hdw4s@.service hdw4s-ephemeral@.service hdw4s-ephemeral-slots.service
-         hdw4s-ephemeral-slots hdw4s-webroot hdw4s-gate-index hdw4s-names.js
+         hdw4s-ephemeral-slots hdw4s-webroot hdw4s-app-icon hdw4s-gate-index hdw4s-names.js
          hdw4s-title.js
          hdw4s-refuse hdw4s-refuse@.service hdw4s-visit@.service hdw4s-ledger
          hdw4s-relay-dropin
@@ -189,7 +189,7 @@ chmod 0755 "${dst}"/hdw4s "${dst}"/hdw4s-{session,run-session,firewall,netns,upd
            "${dst}"/hdw4s-duration "${dst}"/hdw4s-template \
            "${dst}"/hdw4s-is-slot "${dst}"/hdw4s-slot-scrub \
            "${dst}"/hdw4s-shared-sweep \
-           "${dst}"/hdw4s-ephemeral-slots "${dst}"/hdw4s-webroot \
+           "${dst}"/hdw4s-ephemeral-slots "${dst}"/hdw4s-webroot "${dst}"/hdw4s-app-icon \
            "${dst}"/hdw4s-gate-index "${dst}"/hdw4s-selkies-client "${dst}"/hdw4s-refuse "${dst}"/hdw4s-ledger \
            "${dst}"/hdw4s-incarnation "${dst}"/hdw4s-stream-dir \
            "${dst}"/hdw4s-shared-expose "${dst}"/hdw4s-gnome50-generator \
