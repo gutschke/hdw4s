@@ -10416,6 +10416,17 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   is 'RED ARM: told after the manager started is caught' "$(order "${T}/late")" 'not before'
   is "and \"hdw4s exec\" hands it on" "$(grep -cx 'ADW_DISABLE_PORTAL' "${ROOT}/hdw4s-session-environment")" '1'
 
+  # What the bus starts itself must have the person's configuration, not the
+  # manager's empty one (Files light and without settings, 2026-12-18): the
+  # value units get is also what hdw4s-run-session is left to hand the bus.
+  span="$(sed -n "/^# Units get the session's real configuration directory/,/^systemctl --user set-environment XDG_CONFIG_HOME=/p" "${ROOT}/hdw4s-session")"
+  has 'the span that sets it for units is found' "${span}" 'set-environment XDG_CONFIG_HOME'
+  # shellcheck disable=SC2016  # expands in the probe's shell
+  cfg() { env -i PATH="${PATH}" HOME=/h "${@:2}" bash -c 'systemctl() { echo "units ${*: -1}"; }'$'\n'"$1"$'\n''echo "bus ${XDG_CONFIG_HOME-unset}"' | paste -sd' '; }
+  is 'without isolation: units and the bus both get the home'"'"'s' "$(cfg "${span}")" 'units XDG_CONFIG_HOME=/h/.config bus /h/.config'
+  is 'with a profile: units and the bus both get the profile'"'"'s' "$(cfg "${span}" XDG_CONFIG_HOME=/p/config)" 'units XDG_CONFIG_HOME=/p/config bus /p/config'
+  is "and hdw4s-run-session hands it to the bus" "$(grep -cx 'XDG_CONFIG_HOME' "${ROOT}/hdw4s-session-environment")" '1'
+
   # systemd's own generator, on the directory the manager is given.
   gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
   line="$(sed -n '/^for seen in /,/^done$/p' "${ROOT}/hdw4s-session")"
@@ -11858,7 +11869,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2464  # update when tests are added; a wrong number is the point
+EXPECTED=2468  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

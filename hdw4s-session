@@ -1214,8 +1214,16 @@ fi
 # is consistent rather than a leak: a "systemctl --user enable" from a terminal
 # in this desktop still writes into the home, and this desktop still does not
 # load it -- which is the exclusion working.
+#
+# And EXPORTED, for the bus. The session bus can start before this line, and then
+# keeps the manager's empty directory; a program it starts itself (Files, from
+# the dock) had no settings of the person's -- light, though they chose dark
+# (2026-12-18) -- and would have written its own where nothing reads them.
+# hdw4s-run-session hands the bus what is set here, and without isolation
+# nothing was.
 # shellcheck disable=SC2031  # this shell's value is the real one; the subshell's was the manager's
-systemctl --user set-environment XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
+systemctl --user set-environment XDG_CONFIG_HOME="${XDG_CONFIG_HOME}"
 
 systemctl --user start dbus.socket pipewire.socket pipewire-pulse.socket
 export DBUS_SESSION_BUS_ADDRESS="unix:path=${rt}/bus"
