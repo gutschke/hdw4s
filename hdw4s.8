@@ -59,7 +59,7 @@ CLIENTS answers "would connecting now take this desktop from somebody?", which S
 With \fB\-\-seats\fR, list the pool's seats and the template\-authoring slot instead: each one's unit state, its display, and what is holding it \-\- for finding out what is wrong with the pool, not for configuring it\. LETTING is the first 8 characters of the token in the address of the visitor whose desktop the seat is running now, \fB/s/<token>/\fR: what a visitor can read out of their browser, and what \fBexec\fR accepts\. \fB\-\fR is no visitor's desktop; \fB?\fR is a lookup that failed; it takes root to see\.
 .TP
 \fBcheck\fR
-Report any running session that is not publishing the identity a returning browser tab compares itself against, whether the machine can hand anybody a desktop at all, and whether the memory limit on the desktop slice is a number this machine can actually reach \-\- and, with \fB/shared\fR on, whether desktops are being given a table and anybody is sweeping it\. Exit non\-zero if any of those is wrong\. Nothing is restarted: the point is that somebody is told which session and why\. See DIAGNOSTICS\.
+Report any running session that is not publishing the identity a returning browser tab compares itself against, whether the machine can hand anybody a desktop at all, whether its GNOME is one that can start here, and whether the memory limit on the desktop slice is a number this machine can actually reach \-\- and, with \fB/shared\fR on, whether desktops are being given a table and anybody is sweeping it\. Exit non\-zero if any of those is wrong\. Nothing is restarted: the point is that somebody is told which session and why\. See DIAGNOSTICS\.
 .TP
 \fBshow\fR \fIinstance\fR
 Print one session's settings and, for each of them, which file it came from\.
@@ -213,6 +213,8 @@ An account wanting desktops on \fIseveral machines\fR at once is a different thi
 .P
 \fBLogging out ends the desktop\.\fR Logging out from the desktop's own menu stops its session cleanly; nothing starts it again until somebody visits its address, and that visit starts a fresh desktop with no login screen\. An open browser tab that reconnects counts as a visit\. A desktop nobody is connected to costs nothing, so this is also how to restart one from inside it\.
 .P
+\fBOn a GNOME 50 desktop the orange button in the top bar logs out\.\fR GNOME shows it while the screen is shared, which here is always, and means it to stop the sharing\. Here a click asks first, for as long as it takes\. If a program objects, GNOME asks once more, and that question answers itself after 60 seconds\. GNOME's own stop button returns while something besides the stream shares the screen, and where logging out is locked down\. The button is a GNOME Shell extension, \fBlogout\-button@hdw4s\fR, which belongs to root, uses no network and writes no files\. To keep GNOME's button, name it in GNOME's \fBdisabled\-extensions\fR; a person can also switch it off in the Extensions app\. The system menu always has \fBLog Out\fR, unless GNOME's \fBalways\-show\-log\-out\fR is set to false\. An administrator sets either for everybody in a dconf database of the machine's profile, or with \fBhdw4s template edit\fR for the pool; what a person chooses wins\.
+.P
 \fBA desktop that keeps failing is not started again\.\fR Each run that ends in failure \-\- not a logout, not a stop \-\- is recorded in \fB/run/hdw4s/ledger/<instance>\fR\. After three inside twenty minutes the next start refuses before the desktop comes up, and a visitor gets a page naming the desktop, when it last failed, when it will be tried again by itself, and the commands below\. \fBhdw4s check\fR reports it, and the journal says so once at warning priority\. Find the cause in \fBjournalctl \-u hdw4s@<instance>\fR, then:
 .IP "" 4
 .nf
@@ -302,7 +304,7 @@ Measured on one session at 1280x656, over 25 seconds, both reaching the rate the
 .IP "\[ci]" 4
 \fBHDW4S_DPI\fR: Whether the desktop's display density follows the browser's, which is what makes text the right size on a HiDPI screen or in a zoomed window\. Defaults to \fBfollow\fR\. Set a number to pin it, which makes the server refuse the density a client asks for and so stops it rewriting \fB~/\.Xresources\fR and \fB~/\.xsettingsd\fR again and again; see SHARED HOME DIRECTORIES\. A pinned number other than 96 is still applied once when the session starts, so both files are written that once\. Pinning 96 writes neither, ever\.
 .IP "\[ci]" 4
-\fBHDW4S_SCREEN_LOCK\fR: Whether a named desktop's user may lock its screen: \fBoff\fR (the default) or \fBon\fR\. Off, locking is disabled and locked down \-\- Super+L, the menu entry and idle locking all do nothing \-\- because locking a remote screen protects little (the browser tab is the access control) and is one slip of a ChromeOS launcher key away\. The machine's own dconf profile is kept: this adds one database beneath it rather than replacing it\. Ephemeral desktops never lock: nobody could unlock them\. Takes effect at the next restart\.
+\fBHDW4S_SCREEN_LOCK\fR: Whether a named desktop's user may lock its screen: \fBoff\fR (the default) or \fBon\fR\. Off, locking is disabled and locked down \-\- Super+L, the menu entry and idle locking all do nothing \-\- because locking a remote screen protects little (the browser tab is the access control) and is one slip of a ChromeOS launcher key away\. The machine's own dconf profile is kept: this adds one database beneath it rather than replacing it\. Ephemeral desktops never lock: nobody could unlock them\. GNOME locks only where its display manager, GDM, is running; without it \fBon\fR changes nothing and GNOME says so once\. Takes effect at the next restart\.
 .IP "\[ci]" 4
 \fBHDW4S_PRINTING\fR: Where a named desktop prints: \fBbrowser\fR (the default) or \fBmachine\fR\. With \fBbrowser\fR a printed document reaches the person's own browser as a PDF and their own print dialog takes over, so it prints wherever they are; a document printed while no browser is connected waits until one is\. With \fBmachine\fR the desktop uses this machine's printers instead \-\- the right choice only for a desktop that sits next to a printer this machine can reach\. An application talks to one print server, so it is one or the other\. Ephemeral desktops always print to the browser\. The browser queue uses this machine's paper size, as libpaper reports it (\fBPAPERSIZE\fR, else \fB/etc/papersize\fR)\. Takes effect at the next restart\.
 .IP "\[ci]" 4
@@ -703,6 +705,9 @@ Where the session's streaming server listens\. Made by \fBhdw4s\-stream@<instanc
 .TP
 \fB/usr/lib/hdw4s/hdw4s\.xorg\.conf\fR
 X server configuration for the \fBdummy\fR driver\. Deliberately not \fB/etc/X11/xorg\.conf\fR, which belongs to the machine's own display\.
+.TP
+\fB/usr/lib/hdw4s/gnome50/\fR
+The log out button's GNOME Shell extension\. Only GNOME 50 desktops read it\.
 .TP
 \fB/var/lib/hdw4s/<instance>/\fR
 An isolated session's profile\.

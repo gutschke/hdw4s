@@ -25,7 +25,10 @@ set -o nounset -o pipefail
 # was once wrong -- each is written from the failure, not from the code, so
 # that it still means something after the code is rewritten.
 #
-#   .github/tests.sh
+#   .github/tests.sh                    everything; the only run that counts
+#   .github/tests.sh --only REGEX...    just the groups whose title or text
+#                                       matches, for work in progress: a title,
+#                                       or the name of the function you changed
 #
 # Needs bash, coreutils, python3, xdg-user-dirs and a loopback interface. The
 # last but one is the real xdg-user-dirs-update, run against the guard that
@@ -39,7 +42,38 @@ set -o nounset -o pipefail
 # with the tool -- which is exactly what shipped. It is a hard dependency of the
 # package, so requiring it here narrows nothing.
 
-cd "$(dirname "$0")/.."
+# --only: run a copy of this file holding the part before the first group, the
+# groups asked for, and the summary. A group is everything from its "echo '== "
+# line to the next one's. A pattern that finds no group is an error, not a pass.
+if [ "${1:-}" = '--only' ]; then
+  shift; [ $# -gt 0 ] || { echo 'usage: tests.sh [--only REGEX...]' >&2; exit 2; }
+  some="$(mktemp)"; trap 'rm -f "${some}"' EXIT
+  # A group written as a function (its title lines stand inside it) is one group,
+  # together with the line that calls it.
+  starts="$(awk '/^group_[a-z_]*\(\) \{$/ { print FNR; infn = 1; next }
+                 infn { if (/^group_[a-z_]*$/) { infn = 0; print FNR } next }   # not at "^}": its heredocs have those too
+                 /^echo .== / || /^echo$/ || /^group_[a-z_]*$/ { print FNR }' "$0")"
+  for re in "$@"; do
+    RE="${re}" awk '
+      NR == FNR { start[$1] = 1; next }
+      /^group_[a-z_]*$/ { if ($0 in called) print FNR }
+      FNR in start { if (text ~ ENVIRON["RE"]) { printf "%s", nums; if (fn) called[fn] = 1 }
+                     text = nums = fn = ""; if (/^group_[a-z_]*\(\) \{$/) { fn = $1; sub(/\(\)/, "", fn) } }
+      { text = text $0 "\n"; nums = nums FNR "\n" }' - "$0" <<<"${starts}"
+  done | sort -nu > "${some}"
+  first="$(grep -nm1 "^echo '== " "$0" | cut -d: -f1)"
+  last="$(grep -n '^echo$' "$0" | tail -1 | cut -d: -f1)"
+  awk -v a="${first}" '$1 >= a { f = 1 } END { exit !f }' "${some}" ||
+    { echo "tests.sh: no group matches: $*" >&2; exit 2; }
+  { sed -n "1,$(( first - 1 ))p" "$0"
+    awk -v a="${first}" 'NR == FNR { if ($1 >= a) want[$1] = 1; next } FNR in want' "${some}" "$0"
+    sed -n "${last},\$p" "$0"; } > "${some}.sh"
+  trap 'rm -f "${some}" "${some}.sh"' EXIT
+  rc=0; TESTS_TREE="$(cd "$(dirname "$0")/.." && pwd)" TESTS_ONLY="$*" bash "${some}.sh" || rc=$?
+  exit "${rc}"
+fi
+
+cd "${TESTS_TREE:-$(dirname "$0")/..}"
 ROOT="${PWD}"
 
 # The scripts resolve their siblings under ${HDW4S_LIBDIR:-/usr/lib/hdw4s}.
@@ -4538,6 +4572,79 @@ echo '== a named desktop gets a composed dconf profile unless it may lock =='
   is  'an ephemeral desktop is left to its own profile' "${out}" "${T}/machine"
 )
 
+echo '== GNOME is not left to say the screen lock is off, where hdw4s turned it off =='
+# shellcheck disable=SC2016  # matched as literal text in hdw4s-session
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  blk="$(sed -n '/^if \[ "${HDW4S_SESSION_TYPE:-}" = .ephemeral. \] ||$/,/^fi$/p' "${ROOT}/hdw4s-session")"
+  has 'the block is found in hdw4s-session' "${blk}" 'lock-warning-shown'
+  # Prints "marked" or "unmarked"; the arguments are the desktop's settings.
+  run() { rm -rf "${T}/h"; mkdir -p "${T}/h"
+          env -i PATH="${PATH}" HOME="${T}/h" "$@" bash -euo pipefail -c "${blk}" 2>&1
+          [ -e "${T}/h/.local/share/gnome-shell/lock-warning-shown" ] && echo marked || echo unmarked; }
+  is  'locking off, the default: marked as shown' "$(run A=1)" 'marked'
+  is  'locking on: GNOME may say it' "$(run HDW4S_SCREEN_LOCK=on)" 'unmarked'
+  is  'a visitor cannot lock whatever the setting says' \
+      "$(run HDW4S_SCREEN_LOCK=on HDW4S_SESSION_TYPE=ephemeral)" 'marked'
+  # A home that cannot be written must not stop the desktop.
+  out="$(run XDG_DATA_HOME=/proc/nowhere)"
+  has 'a data directory that cannot be written is said' "${out}" 'may say once'
+  env -i PATH="${PATH}" XDG_DATA_HOME=/proc/nowhere HOME=/ bash -euo pipefail -c "${blk}" 2>/dev/null
+  is  'and does not end the script' "$?" '0'
+)
+
+echo '== a desktop starts on the GNOME that is installed, 46 or 50 =='
+# THE DEFECT, seen on Ubuntu 24.04 2026-12-16: gnome-session 46 answers --version in the
+# journal only, so no desktop started. The stand-ins answer as the two releases do.
+# shellcheck disable=SC2016  # matched as literal text in hdw4s-session
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  blk="$(sed -n "/^hdw4s_path='x11'$/,/^esac$/p" "${ROOT}/hdw4s-session")"
+  has 'the block is found in hdw4s-session' "${blk}" 'cannot tell which GNOME'
+  printf '%s\n' '#!/bin/sh' 'case "${V}" in 5*) echo "gnome-session ${V}";; esac' > "${T}/gnome-session"
+  printf '%s\n' '#!/bin/sh' '[ -z "${V}" ] || echo "GNOME Shell ${V}"' > "${T}/gnome-shell"
+  chmod +x "${T}"/gnome-*
+  run() { env -i PATH="${T}:${PATH}" V="$1" bash -euo pipefail -c "$2"'
+          echo "path=${hdw4s_path}"' 2>&1; }
+  is  'GNOME 46 runs on X11' "$(run 46.0 "${blk}")" 'path=x11'
+  has 'GNOME 50 with no delegation is refused by name' "$(run 50.1 "${blk}")" 'GNOME 50.1 needs a user manager'
+  has 'no GNOME at all is refused' "$(run '' "${blk}")" 'cannot tell which GNOME'
+  has 'RED ARM: asked of gnome-session, GNOME 46 is refused' \
+      "$(run 46.0 "${blk//gnome-shell --version/gnome-session --version}")" 'cannot tell which GNOME'
+)
+
+echo '== hdw4s check names a GNOME that cannot start here =='
+( set +e; sandbox; . "${SB}/setup.sh"
+  # shellcheck disable=SC2317,SC2329  # the functions stand in for the commands cmd_check runs
+  gnome-shell() { echo "GNOME Shell ${STUB_GNOME}"; }
+  # shellcheck disable=SC2317,SC2329
+  systemctl() { case "$*" in
+                  *'-p Delegate --value '*) echo "asked $*" >> "${SB}/asked"; echo "${STUB_DELEGATE:-no}";;
+                  show*) echo active;;
+                esac; }
+  HDW4S_LIBDIR="${SB}/lib"; mkdir -p "${HDW4S_LIBDIR}" "${SB}/cwd"
+  printf '#!/bin/sh\n' > "${HDW4S_LIBDIR}/hdw4s-netns"
+  cp "${HDW4S_LIBDIR}/hdw4s-netns" "${HDW4S_LIBDIR}/hdw4s-ephemeral-slots"; chmod +x "${HDW4S_LIBDIR}"/*
+  chk() { ( cd "${SB}/cwd" && check_gnome; echo "bad=${GNOME_BAD}" ) 2>&1; }
+  said='no GNOME desktop can start here: this machine has GNOME 50.1'
+  rm -f "${SLOTS}"
+  STUB_GNOME=46.0; is 'GNOME 46: nothing to say' "$(chk)" 'bad=0'
+  STUB_GNOME=50.1; has 'GNOME 50 with no slot yet is named' "$(chk)" "${said}"
+  STUB_DELEGATE=yes; is 'RED ARM: where the unit is delegated it is not' "$(chk)" 'bad=0'; STUB_DELEGATE=no
+  printf '%s\n' 'HDW4S_SESSION=startxfce4' > "${CONF}"
+  is  'a machine that runs another desktop is not accused' "$(chk)" 'bad=0'
+  printf '%s\n' '# rows' '0 alice desktop' '1 bob desktop' > "${SLOTS}"
+  is  'nor are its slots' "$(chk)" 'bad=0'
+  echo 'HDW4S_SESSION=gnome-session' > "${ETCDIR}/bob.conf"; : > "${SB}/asked"
+  has 'the one slot that asks for GNOME is counted' "$(chk)" 'bad=1'
+  has 'by its own unit' "$(cat "${SB}/asked")" 'hdw4s@bob.service'
+  out="$( ( cd "${SB}/cwd" && cmd_check ) 2>&1 )"; rc=$?
+  is  'and hdw4s check is red for it' "${rc}" '1'
+  has 'saying why' "${out}" "${said}"
+  rm -f "${SLOTS}" "${CONF}"
+  out="$( ( cd "${SB}/cwd" && cmd_check ) 2>&1 )"; rc=$?
+  is  'and red with no slot table' "${rc}" '1'
+  hasnt 'without blaming /shared' "${out}" 'wrong with /shared'
+)
+
 echo '== where a desktop prints: the browser, unless a named one is told otherwise =='
 # shellcheck disable=SC2016  # matched as literal text in hdw4s-run-session
 ( set +e
@@ -8960,6 +9067,182 @@ echo '== a logout ends a desktop cleanly, of either kind, and anything else is s
   fi
 )
 
+echo '== a crash of a GNOME 50 desktop is not a logout =='
+# THE DEFECT, 2026-12-16 on the test desktop: gnome-shell was killed, the session
+# leader exited 0 as after a logout, and the desktop ended as a success. Nobody
+# restarted it, and the failure ledger counted nothing, so a shell that crashes on
+# every start would be started for ever.
+#
+# Real: gnome_ended and the drop-ins from hdw4s-session, the exit decision and the
+# main loop from hdw4s-run-session, cut out as they stand. Stood in for: systemctl,
+# by a script that prints a list of jobs, and the session leader, by a shell.
+# Nothing here shows which jobs GNOME's units really have when the shell ends.
+( set +e
+  T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  mkdir "${T}/bin" "${T}/rt"; mark="${T}/rt/hdw4s-desktop-crashed"
+  printf '%s\n' '#!/bin/bash' "[ ! -e '${T}/deaf' ] || exit 1" "cat '${T}/jobs'" > "${T}/bin/systemctl"
+  chmod 755 "${T}/bin/systemctl"
+  fn="$(sed -n '/^gnome_ended() {/,/^}/p' "${ROOT}/hdw4s-session")"
+  has 'the mark is made where this test looks for it' "${fn}" 'hdw4s-desktop-crashed'
+  # ended <unit> <result> <code> <status> <jobs>: "marked" or "no mark"
+  ended() {
+    rm -f "${mark}"; printf '%s' "$5" > "${T}/jobs"
+    said="$(PATH="${T}/bin:${PATH}" XDG_RUNTIME_DIR="${T}/rt" SERVICE_RESULT="$2" EXIT_CODE="$3" EXIT_STATUS="$4" \
+      bash -c "set -euo pipefail; ${fn}
+        gnome_ended '$1'" 2>&1)"
+    [ -e "${mark}" ] && echo marked || echo 'no mark'
+  }
+  sh='org.gnome.Shell@user.service' sm='gnome-session-manager@gnome.service'
+  is 'a shell that is killed is marked'        "$(ended "${sh}" signal killed KILL '')" 'marked'
+  is 'also while it is still starting'         "$(ended "${sh}" signal killed SEGV "7 ${sh} start running"$'\n')" 'marked'
+  is 'also when it just leaves, with status 1' "$(ended "${sh}" success exited 1 '')" 'marked'
+  is 'and when only something else is being stopped' \
+     "$(ended "${sh}" signal killed SEGV "7 org.gnome.Shell@other.service stop running"$'\n')" 'marked'
+  is 'a shell that was asked to leave is not'  "$(ended "${sh}" success exited 0 "7 ${sh} stop running"$'\n')" 'no mark'
+  is 'even if it crashes on its way out'       "$(ended "${sh}" signal killed SEGV "7 ${sh} stop running"$'\n')" 'no mark'
+  is 'a session manager that leaves is a logout' "$(ended "${sm}" success exited 0 '')" 'no mark'
+  is 'one that is killed is marked, though its own stop is queued' \
+     "$(ended "${sm}" signal killed KILL "7 ${sm} stop waiting"$'\n')" 'marked'
+  # A logout taken for a crash locks a desktop out; the reverse loses a restart.
+  touch "${T}/deaf"
+  is 'a user manager that does not answer: no mark' "$(ended "${sh}" signal killed KILL '')" 'no mark'
+  ended "${sh}" signal killed KILL '' > /dev/null
+  has 'but a line in the journal' "${said}" 'cannot tell whether it was asked to'
+
+  # What the main process makes of it: its own loop, with a leader that exits 0
+  # or stays. Prints the exit status.
+  loop="$(sed -n '/^while :; do$/,/^done$/p' "${ROOT}/hdw4s-run-session" | sed -n '/session_pid/,/^  fi$/p')"
+  has 'the main loop is where this test looks for it' "${loop}" 'gnome_exited'
+  fn="$(sed -n '/^desktop_crashed() {/,/^}/p; /^gnome_exited() {/,/^}/p' "${ROOT}/hdw4s-run-session")"
+  ends() {  # $1 the desktop path, $2 "crash" or "", $3 what the leader does
+    rm -f "${mark}"; [ -z "$2" ] || : > "${mark}"
+    HDW4S_DESKTOP_PATH="$1" XDG_RUNTIME_DIR="${T}/rt" timeout 15 bash -c "set -euo pipefail; ${fn}
+      $3 & session_pid=\$!; trap 'kill \${session_pid} 2>/dev/null || :' EXIT
+      while :; do
+      ${loop}
+      sleep 0.2; done" > /dev/null 2>&1
+    echo "$?"
+  }
+  is 'GNOME 50: a crash is a failure, whatever the leader says' "$(ends wayland crash 'exit 0')" '1'
+  is 'and a leader that stays does not keep a desktop without a shell' \
+     "$(ends wayland crash 'exec sleep 30')" '1'
+  is 'a logout is a success'                     "$(ends wayland '' 'exit 0')" '0'
+  is 'a leader that fails is still a failure'    "$(ends wayland '' 'exit 3')" '1'
+  is 'GNOME 46: the mark means nothing'          "$(ends x11 crash 'exit 0')" '0'
+
+  # The wiring: the lines that write the desktop's own units, run as they stand.
+  # shellcheck disable=SC2016 # a pattern: the variables are the script's text
+  write="$(sed -n '/^install -d -m0700 "${rt}\/systemd"/,/^# Masked for this desktop only/p' "${ROOT}/hdw4s-session")"
+  : > "${mark}"
+  rt="${T}/rt" units="${T}/rt/systemd/user" bash -c "set -euo pipefail; unset HDW4S_LIBDIR; ${write}"
+  for u in org.gnome.Shell@ gnome-session-manager@; do
+    is "${u} reports its end" "$(grep -cxF 'ExecStopPost=-/usr/lib/hdw4s/hdw4s-session --gnome-ended %n' \
+      "${T}/rt/systemd/user/${u}.service.d/hdw4s.conf" 2>/dev/null)" '1'
+  done
+  is 'and no mark is left from before' "$([ -e "${mark}" ] && echo left || echo none)" 'none'
+)
+
+echo "== GNOME 50's orange button asks, then logs out =="
+# Owner, 2026-12-16: the desktop is not shared from anywhere, so the button that
+# stops the sharing should end the desktop. The trap: the sharing also ends when the
+# stream restarts, at a takeover and at an ordinary stop, so its end must never be
+# read as a click; and a click must never end anything by itself.
+#
+# Real: the extension, and the functions of hdw4s-session that turn it on. Stood in
+# for: GNOME Shell (.github/logout-button-test.mjs says how). That the installed
+# shell loads the extension, and what Logout() does, only a live desktop can show.
+( set +e
+  T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  ext="${ROOT}/gnome50/gnome-shell/extensions/logout-button@hdw4s"
+  sim() { node "${ROOT}/.github/logout-button-test.mjs" "${2:-${ext}/extension.js}" "$1" 2>&1 | tail -1; }
+  ours='system-log-out-symbolic, Log Out, click'
+  gnomes='screen-shared-symbolic+screencast-stop-symbolic, Stop Screen Sharing, press'
+  is 'the button says what it does'             "$(sim look)"   "${ours}"
+  is 'a click asks; Cancel leaves everything as it is' "$(sim cancel)" \
+     'questions 1, logouts 0, stopped 0; questions 0, logouts 0, stopped 0'
+  is 'Escape cancels, and Cancel is the default' "$(sim keys)"  'Cancel 65307 true, Log Out - -'
+  is 'yes asks for a logout that a program may object to' "$(sim yes)" \
+     'questions 0, logouts 1, stopped 0: org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager Logout (u) 1'
+  is 'the question says what is lost'           "$(sim words)" \
+     'Log out? Programs in this desktop will be closed. Save your work first.'
+  is 'and to a visitor, that everything is'     "$(sim visitor)" \
+     'Log out? This desktop and everything in it will be destroyed.'
+  is 'sharing that ends without a click asks nothing' "$(sim closed)" "questions 0, logouts 0, stopped 0; ${ours}"
+  is 'two clicks, one question'                 "$(sim twice)" 'questions 1, logouts 0, stopped 0'
+  is 'no second logout into the first; after Cancel in GNOME'"'"'s question, a new one' "$(sim again)" \
+     'questions 0, logouts 1, stopped 0; questions 1, logouts 1, stopped 0'
+  is 'a logout that comes to nothing does not leave a dead button' "$(sim nothing_came_of_it)" \
+     'questions 1, logouts 1, stopped 0'
+  is 'a logout that is refused is said'         "$(sim refused)" \
+     'Could not log out: locked down; questions 1, logouts 1, stopped 0'
+  is 'somebody else sharing the screen brings back the stop button' "$(sim third)" \
+     "${gnomes}; questions 0, logouts 0, stopped 3; ${ours}"
+  is 'and so does a lockdown of logging out'    "$(sim lockdown)" "${gnomes}; questions 0, logouts 0, stopped 2"
+  is 'turned off, it leaves GNOME'"'"'s button and no question' "$(sim disable)" \
+     "${gnomes}; questions 0, logouts 0, stopped 0; questions 0, logouts 0, stopped 2; handlers 0"
+  is 'and can be turned on again'               "$(sim enabled_again)" "${ours}; questions 1, logouts 0, stopped 0"
+  is 'a button it does not know is left alone'  "$(sim changed)" 'refused, unchanged; questions 0, logouts 0, stopped 2'
+  # RED ARMS: an extension with the defect, which the same lines must catch.
+  sed 's/_handles\.size <= OUR_HANDLES/_handles.size >= 0/' "${ext}/extension.js" > "${T}/any.js"
+  is 'RED ARM: one that hides a second session is seen' "$(sim third "${T}/any.js")" \
+     "${ours}; questions 1, logouts 0, stopped 0; ${ours}"
+  sed 's/^                this\._ask();/                this._logOut();/' "${ext}/extension.js" > "${T}/rash.js"
+  is 'RED ARM: one that does not ask is seen' "$(sim twice "${T}/rash.js")" 'questions 0, logouts 2, stopped 0'
+  is 'GNOME 50 only, under the name it is looked up by' \
+     "$(python3 -I -c 'import json, sys; m = json.load(open(sys.argv[1])); print(m["uuid"], m["shell-version"])' \
+        "${ext}/metadata.json" 2>&1)" "logout-button@hdw4s ['50']"
+
+  # How hdw4s-session turns it on.
+  fn="$(sed -n '/^logout_button() {/,/^}/p; /^logout_in_menu() {/,/^}/p' "${ROOT}/hdw4s-session")"
+  mkdir -p "${T}/a/gnome-shell/modes" "${T}/b/gnome-shell/modes" "${T}/home"
+  echo '{"parentMode": "user", "stylesheetName": "a.css", "enabledExtensions": ["dock@a"]}' > "${T}/a/gnome-shell/modes/ubuntu.json"
+  echo '{"stylesheetName": "b.css"}' | tee "${T}/b/gnome-shell/modes/ubuntu.json" > "${T}/b/gnome-shell/modes/classic.json"
+  echo '{ broken' > "${T}/a/gnome-shell/modes/broken.json"
+  # setup <variable=value>...: the desktop's XDG_DATA_DIRS and dconf profile
+  setup() {
+    rm -rf "${T}/rt"; mkdir -p "${T}/rt/units/org.gnome.Shell@.service.d"
+    # shellcheck disable=SC2016 # for the inner shell
+    env -i PATH="${PATH}" HOME="${T}/home" HDW4S_LIBDIR="${ROOT}" XDG_DATA_DIRS="${T}/a:${T}/b" \
+      rt="${T}/rt" units="${T}/rt/units" "$@" bash -c "set -euo pipefail; ${fn}"'
+      logout_button || echo "no button"; logout_in_menu || echo "no menu"
+      printf "%s\n" "${XDG_DATA_DIRS}" "${DCONF_PROFILE}"' 2>&1
+  }
+  mode() { cat "${T}/rt/hdw4s-shell/gnome-shell/modes/$1.json" 2>/dev/null; }
+  out="$(setup A=1)"
+  is 'the shell looks in our directories first, then where it did' "$(head -1 <<<"${out}")" \
+     "${T}/rt/hdw4s-shell:${ROOT}/gnome50:${T}/a:${T}/b"
+  is "GNOME's own mode, with the button"        "$(mode hdw4s)" \
+     '{"parentMode": "user", "enabledExtensions": ["logout-button@hdw4s"]}'
+  is "Ubuntu's, from the first directory that has it, with all it had" "$(mode ubuntu)" \
+     '{"parentMode": "user", "stylesheetName": "a.css", "enabledExtensions": ["dock@a", "logout-button@hdw4s"]}'
+  is 'a mode without extensions gets one'       "$(mode classic)" \
+     '{"stylesheetName": "b.css", "enabledExtensions": ["logout-button@hdw4s"]}'
+  is 'a mode nobody can read is left out'       "$(mode broken)" ''
+  is "only the shell in GNOME's own mode is started in another" \
+     "$(cd "${T}/rt/units" 2>/dev/null && grep -rh -- '--mode=' . ; echo *)" \
+     'ExecStart=/usr/bin/gnome-shell --mode=hdw4s --headless
+org.gnome.Shell@.service.d org.gnome.Shell@user.service.d'
+  is 'Log Out in the menu, beneath every other layer' "$(tr '\n' ' ' < "${T}/rt/hdw4s-dconf-gnome50" 2>/dev/null)" \
+     'user-db:user system-db:hdw4s-gnome50 '
+  printf '# a comment\nuser-db:user\nsystem-db:local\n' > "${T}/machine"
+  setup DCONF_PROFILE="${T}/machine" >/dev/null
+  is "the machine's own layers stay above it"   "$(tr '\n' ' ' < "${T}/rt/hdw4s-dconf-gnome50" 2>/dev/null)" \
+     'user-db:user system-db:local system-db:hdw4s-gnome50 '
+  is 'nothing is locked, so a person may choose' "$(cd "${ROOT}/dconf/locks" && echo *) $(grep -c '^always-show-log-out=true$' "${ROOT}/dconf/gnome50" 2>/dev/null)" \
+     '10-policy named-lock 1'
+  destroys() { setup "$@" >/dev/null; grep -rhc 'HDW4S_LOGOUT_DESTROYS=1' "${T}/rt/units/org.gnome.Shell@.service.d" 2>/dev/null || echo 0; }
+  is "a visitor's desktop says it keeps nothing" "$(destroys HDW4S_SESSION_TYPE=ephemeral DCONF_PROFILE=hdw4s-ephemeral)" '1'
+  is 'a named one does not'                     "$(destroys HDW4S_SESSION_TYPE=desktop)" '0'
+  is 'nor the one that makes the template, which logging out keeps' \
+     "$(destroys HDW4S_SESSION_TYPE=ephemeral DCONF_PROFILE=hdw4s-author)" '0'
+  is 'nothing is written to the home'           "$(find "${T}/home" -mindepth 1 | wc -l)" '0'
+  out="$(setup HDW4S_LIBDIR="${T}/nowhere")"
+  is "no extension: GNOME's own mode and button" "$(head -2 <<<"${out}" | tr '\n' ' ')$(ls "${T}/rt/units")" \
+     "no button ${T}/a:${T}/b org.gnome.Shell@.service.d"
+  # GNOME 46 leaves hdw4s-session at the exec above all this.
+  is 'GNOME 46 never gets here' "$(awk '/^  exec dbus-run-session -- / { x = NR } /^logout_(button|in_menu) \|\|$/ { if (x) n++ } END { print n + 0 }' "${ROOT}/hdw4s-session")" '2'
+)
+
 echo '== the teardown ends a desktop that is still starting =='
 # THE DEFECT, measured on production 2026-09-27: a GNOME logout with the tab open,
 # the tab's reconnect socket-activated a fresh desktop in the slot, the router asked
@@ -9455,6 +9738,103 @@ echo '== the unit wires the ledger as measured: writer after, check in the main 
      "$( { cat "${e}"; echo 'ExecStopPost=-!/usr/lib/hdw4s/hdw4s-ledger record %i'; } | grep -c 'hdw4s-ledger')" '1'
 )
 
+echo '== stopping a GNOME 50 desktop does not wait 90 s for a user manager that is stuck =='
+# THE DEFECT, 2026-12-13 and 2026-12-16 on the test desktop: a stop that takes
+# 0.2 s took 90 s. systemd's second TERM killed the shell of a socket's
+# ExecStopPre= a moment before its children, and the nested manager then waited
+# out its own timeout for processes already gone. And a stop in the first
+# seconds reached scripts that carried on starting, or ended with 143.
+#
+# Real: end_desktop, stopped() and run-session's traps, cut out or run as they
+# stand, and real processes with real signals. Stood in for: the manager and the
+# desktop's programs by shells, and the cgroups by a directory shaped like /proc,
+# because making cgroups needs a delegated unit. Nothing here shows that systemd
+# gets stuck, or that its second TERM then finds nothing.
+( set +e
+  T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  mkdir -p "${T}/proc/self"; echo '0::/' > "${T}/proc/self/cgroup"
+  # in_cg <cgroup> <shell code>: a process the stand-in /proc lists in that cgroup
+  # for as long as it lives. Its pid is left in ${pid}.
+  in_cg() {
+    bash -c "$2" > /dev/null 2>&1 & pid="$!"; disown "${pid}"  # no "Killed" notices
+    mkdir "${T}/proc/${pid}"; echo "0::$1" > "${T}/proc/${pid}/cgroup"
+    ( while kill -0 "${pid}" 2>/dev/null && [ -d "${T}" ]; do sleep 0.05; done
+      rm -rf "${T}/proc/${pid:?}" ) > /dev/null 2>&1 &
+  }
+  end() {  # runs the real verb; sets out, rc and ms
+    local t0; t0="$(date +%s%3N)"
+    out="$(HDW4S_PROC="${T}/proc" timeout 20 "${ROOT}/hdw4s-session" --end-desktop 2>&1)"; rc="$?"
+    ms=$(( $(date +%s%3N) - t0 ))
+  }
+  stuck='trap "" TERM; while :; do sleep 0.1; done'
+  alive() { kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
+
+  in_cg '/../session' "${stuck}"; beside="${pid}"
+  in_cg '/../../hdw4s@bob.service/desktop/init.scope' "${stuck}"; other="${pid}"
+  end
+  is 'a desktop with nothing left is over at once' "${rc} $(( ms < 1500 ))" '0 1'
+  has 'and the journal says so' "${out}" 'the desktop was gone after'
+
+  # The stuck manager: deaf to TERM, nothing beside it.
+  in_cg '/../desktop/init.scope' "${stuck}"; mgr="${pid}"; sleep 0.2
+  end
+  is 'a manager alone and stuck does not keep the stop' "${rc} $(( ms < 5000 ))" '0 1'
+  is 'because it was killed' "$(sleep 0.2; alive "${mgr}")" 'gone'
+  has 'and the journal says that it was stuck' "${out}" 'its user manager killed (stuck'
+
+  # A program that needs longer than the two seconds to save: never cut short.
+  in_cg '/../desktop/app.slice/editor.scope' "sleep 3; echo saved > '${T}/saved'"
+  in_cg '/../desktop/init.scope' "while [ ! -e '${T}/saved' ]; do sleep 0.1; done"
+  sleep 0.2; end
+  is 'a program still saving is waited for' "$(cat "${T}/saved" 2>/dev/null)" 'saved'
+  hasnt 'and nobody is killed' "${out:-no output}" 'killed'
+  is 'and the wait was for it' "${rc} $(( ms >= 2000 ))" '0 1'
+
+  # Without a cgroup namespace the same desktop reads as a full path.
+  echo '0::/hdw4s.slice/hdw4s@al.service/.control' > "${T}/proc/self/cgroup"
+  in_cg '/hdw4s.slice/hdw4s@al.service/desktop/init.scope' "${stuck}"; mgr="${pid}"; sleep 0.2
+  end
+  is 'its full path is recognised too' "${rc} $(sleep 0.2; alive "${mgr}")" '0 gone'
+  echo '0::/user.slice' > "${T}/proc/self/cgroup"; end
+  has 'run anywhere else it refuses to guess' "${out}" 'cannot tell which desktop'
+  is 'the stream, and another desktop, were left alone' "$(alive "${beside}") $(alive "${other}")" 'alive alive'
+  kill -KILL "${beside}" "${other}"
+
+  # A STOP DURING THE START. hdw4s-session as it stands from its children to its
+  # traps, then a wait written like its wait for the manager: guarded, so a
+  # killed command does not end the script.
+  session="$(sed -n '/^children=()$/,/^trap .* INT TERM QUIT HUP/p' "${ROOT}/hdw4s-session")"
+  has 'the traps are where this test looks for them' "${session}" ' INT TERM QUIT HUP'
+  stop_start() {  # $1 the cgroup, $2 the code under test: "<status> <went on?>"
+    echo "0::$1" > "${T}/cg"; rm -f "${T}/on" "${T}/up"
+    printf '%s\n' 'set -euo pipefail' "${2//\/proc\/self\/cgroup/${T}/cg}" "touch '${T}/up'" \
+      'sleep 1 || :' "touch '${T}/on'" > "${T}/s"
+    bash -e "${T}/s" > /dev/null 2>&1 & local p="$!" st=0
+    for _ in $(seq 50); do [ -e "${T}/up" ] && break; sleep 0.1; done
+    kill -TERM "${p}"; wait "${p}" || st="$?"
+    [ -e "${T}/on" ] && echo "${st} went on" || echo "${st} ended"
+  }
+  is 'GNOME 50: a stop ends a start at once, as a success' "$(stop_start /session "${session}")" '0 ended'
+  is 'GNOME 46: that trap does what it did' \
+     "$(stop_start '/hdw4s.slice/hdw4s@al.service' "${session}")" '0 went on'
+  run="$(sed -n "/^children=()\$/,/^# Only touch a key/p" "${ROOT}/hdw4s-run-session")"
+  is 'GNOME 50: the same in run-session' \
+     "$(stop_start /session "HDW4S_DESKTOP_PATH=wayland; ${run}")" '0 ended'
+  is 'GNOME 46: and its trap does what it did' \
+     "$(stop_start /session "HDW4S_DESKTOP_PATH=x11; ${run}")" '0 went on'
+  printf '%s\n' 'set -e' 'HDW4S_DESKTOP_PATH=wayland' "${run}" 'exit 1' > "${T}/s"
+  bash -e "${T}/s" > /dev/null 2>&1
+  is 'GNOME 50: a desktop that fails still fails' "$?" '1'
+
+  # The wiring: on GNOME 50 only, and never fatal.
+  is 'the GNOME 50 drop-in waits after the main process' \
+     "$(grep -cx 'ExecStopPost=-/usr/lib/hdw4s/hdw4s-session --end-desktop' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '1'
+  is 'and a check killed by a stop is not a failed run' \
+     "$(grep -cx 'SuccessExitStatus=SIGTERM' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '1'
+  is 'the units GNOME 46 uses do not' \
+     "$(cat "${ROOT}/hdw4s@.service" "${ROOT}/hdw4s-ephemeral@.service" | grep -cE 'end-desktop|^SuccessExitStatus=')" '0'
+)
+
 echo '== a latched desktop gets a page that says so; anything else, the ordinary one =='
 # THE DEFECT: "Reload in a moment" into a refusal that lasts twenty minutes. Real:
 # hdw4s-refuse, run as systemd runs it -- a listening socket on fd 3, LISTEN_FDS=1
@@ -9812,6 +10192,13 @@ PY
   d="$(mktemp -d)"; printf 'A\nB display exec\nC exec display\nD display\n' > "${d}/hdw4s-session-environment"
   got="$(HDW4S_LIBDIR="${d}" bash -e -c "${loop}"$'\n''echo "${activation[*]}"' 2>&1)"
   is 'the session start uploads exactly the names not marked exec' "${got}" 'A D'
+  # A desktop without its own IBus address (GNOME 46) must not name one.
+  printf 'IBUS_ADDRESS_FILE\nA\n' > "${d}/hdw4s-session-environment"
+  got="$(for f in '-u IBUS_ADDRESS_FILE' 'IBUS_ADDRESS_FILE=/x'; do
+           # shellcheck disable=SC2016,SC2086
+           env ${f} HDW4S_DESKTOP_PATH=x11 HDW4S_LIBDIR="${d}" bash -e -c "${loop}"$'\n''echo "${activation[*]}"' 2>&1
+         done | paste -sd/)"
+  is "IBus's address file is uploaded where the desktop has one" "${got}" 'A/IBUS_ADDRESS_FILE A'
   got="$(HDW4S_LIBDIR="${d}/none" bash -e -c "${loop}"$'\n''echo "survived ${#activation[@]}"' 2>&1)"
   has 'a missing list is a warning, and the session goes on' "${got}" 'survived 0'
   rm -rf "${d}"
@@ -10401,10 +10788,13 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2069  # update when tests are added; a wrong number is the point
+EXPECTED=2166  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
-if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then
+if [ -n "${TESTS_ONLY:-}" ]; then
+  echo "$(( pass + fail )) of ${EXPECTED} tests ran, ${fail:-0} failed: only the groups matching ${TESTS_ONLY}."
+  [ "${fail:-0}" -eq 0 ] && [ "${pass:-0}" -gt 0 ] || exit 1
+elif [ $(( pass + fail )) -ne "${EXPECTED}" ]; then
   echo "$(( pass + fail )) of ${EXPECTED} tests ran -- a group exited early." >&2
   exit 1
 elif [ "${fail:-0}" -eq 0 ] && [ "${pass:-0}" -gt 0 ]; then

@@ -268,6 +268,7 @@ keeps the desktop inside the session's control group, where stopping the unit
 can reap it. GNOME 49 removes the fallback and GNOME 50 refuses outright; GNOME
 50 also drops the X11 session that hdw4s runs. So GNOME after 46 does not work
 here, and that limits the whole package, not an optional part of it.
+`hdw4s check` says so on such a machine.
 
 Neither limit affects the rest of the design. Nothing in a session (the X
 server, the streaming, the audio, the isolation) depends on which desktop is

@@ -27,6 +27,119 @@ export HDW4S_T0
 # selected the account with User=, created XDG_RUNTIME_DIR and the profile
 # directories, and put the instance name in argv.
 
+# --- the end of a GNOME 50 desktop: "hdw4s-session --end-desktop" -------------
+#
+# ExecStopPost= of gnome50/hdw4s-gnome50.conf; GNOME 46 never runs it. It waits
+# until the desktop's own user manager and its programs (<unit>/desktop) are
+# gone, so that systemd has nothing left to signal afterwards.
+#
+# THE DEFECT: one stop in some dozens took 90 s. systemd sends TERM to the whole
+# unit twice, at "stop" and again once the main process and ExecStopPost= are
+# done, 0.2 s later. By then the nested manager is running the ExecStopPre= of
+# its sockets, and gpg-agent-ssh.socket's is a shell pipeline. The second TERM
+# kills that shell; if one of its children dies a moment later, the manager
+# (systemd 259, socket.c) waits for "the rest" of a socket unit without watching
+# for it: a socket unit, unlike a service, is not told that its cgroup became
+# empty. The last child is long gone and the manager sits out its 90 s.
+#
+# So the second TERM must find nothing, and a manager that is stuck anyway (the
+# first TERM can do the same to a desktop still starting) is not waited for:
+# with no program left beside it for two seconds it has nothing to do and
+# nothing to save, and is killed. Programs that are still saving are given their
+# time; what is left after 80 s is killed before systemd's own 90 s call the
+# stop a failure.
+#
+# /proc, not /sys/fs/cgroup: systemd runs this in <unit>/.control and makes THAT
+# the root of its cgroup namespace, so the desktop's cgroup is not mounted here,
+# and a process in it reads as "/../desktop/...". Never fatal, always one line.
+end_desktop() {
+  local proc="${HDW4S_PROC:-/proc}" own='' top line f p t0 now alone='' killed=''
+  local manager programs
+  uptime_ms() { local up; read -r up _ < /proc/uptime; now=$(( 10#${up/./} * 10 )); }
+  scan() {
+    manager=(); programs=()
+    for f in "${proc}"/[0-9]*/cgroup; do
+      line=''
+      { IFS= read -r line < "${f}"; } 2>/dev/null || continue
+      p="${f%/cgroup}"; p="${p##*/}"
+      case "${line#0::}" in
+        *' (deleted)') ;;                              # a zombie of a gone cgroup
+        "${top}"|"${top}/init.scope") manager+=("${p}") ;;
+        "${top}"/*) programs+=("${p}") ;;
+      esac
+    done
+  }
+  read -r own < "${proc}/self/cgroup" || :
+  case "${own}" in
+    0::/) top='/../desktop' ;;
+    0::*/.control) own="${own#0::}"; top="${own%/.control}/desktop" ;;
+    *) echo "hdw4s: cannot tell which desktop to end from the cgroup '${own}'" >&2
+       return 0 ;;
+  esac
+  uptime_ms; t0="${now}"
+  scan
+  # Once more to the manager alone: it may have been started, or moved to its
+  # cgroup, while systemd was sending the first one.
+  [ "${#manager[@]}" -eq 0 ] || kill -TERM "${manager[@]}" 2>/dev/null || :
+  while [ $(( ${#manager[@]} + ${#programs[@]} )) -gt 0 ]; do
+    uptime_ms
+    if [ "${#programs[@]}" -gt 0 ]; then alone=''
+    elif [ -z "${alone}" ]; then alone="${now}"; fi
+    if [ $(( now - t0 )) -ge 80000 ]; then
+      killed=", what was left after 80 s killed: ${manager[*]} ${programs[*]}"
+      kill -KILL "${manager[@]}" "${programs[@]}" 2>/dev/null || :
+      [ $(( now - t0 )) -lt 85000 ] || break
+    elif [ -n "${alone}" ] && [ $(( now - alone )) -ge 2000 ]; then
+      killed=', its user manager killed (stuck with nothing left to stop)'
+      kill -KILL "${manager[@]}" 2>/dev/null || :
+    fi
+    sleep 0.1
+    scan
+  done
+  uptime_ms
+  echo "hdw4s: the desktop was gone after $(( now - t0 )) ms${killed}" >&2
+}
+if [ "${1:-}" = '--end-desktop' ]; then end_desktop; exit 0; fi
+
+# --- a crash, told from a logout: "hdw4s-session --gnome-ended <unit>" ---------
+#
+# GNOME 50 only: ExecStopPost= of gnome-shell and of GNOME's session manager in
+# the desktop's own user manager, through the drop-ins written below. The session
+# leader, which is all hdw4s-run-session can wait for, exits 0 however the desktop
+# ended, and a killed gnome-shell was reported as a logout (2026-12-16). Asking
+# the user manager afterwards is too late: it forgets a failed unit at once
+# (CollectMode=). So the unit that ends leaves a mark, before the manager goes on.
+#
+# THE SHELL ENDS ITSELF ONLY WHEN SOMETHING IS WRONG. In a logout the session
+# manager leaves first and has the rest stopped, so the shell ends with a stop job
+# of its own; then its result does not matter, and it may well crash on its way
+# out. Without one it was not asked to go, whatever its status: its unit calls
+# exit 1 a success, and nothing would end a desktop left without a shell.
+# The session manager leaves by itself in a logout, so there only its result
+# counts. (Its stop job says nothing: its package's own ExecStopPost=, which comes
+# first, has just asked for everything to be stopped, itself included.)
+#
+# When the manager does not answer, nothing is marked: a crash called a logout
+# loses a restart, but logouts called crashes lock a desktop out. The mark can be
+# made and removed by the desktop's account, which can end its desktop anyway.
+gnome_ended() {
+  local unit="$1" jobs how="${SERVICE_RESULT:-unknown}, ${EXIT_CODE:-}/${EXIT_STATUS:-}"
+  case "${unit}" in
+    org.gnome.Shell@*)
+      jobs="$(timeout 3 systemctl --user list-jobs --no-legend --plain 2>/dev/null)" || {
+        echo "hdw4s: ${unit} ended (${how}); cannot tell whether it was asked to" >&2
+        return 0
+      }
+      # "<id> <unit> <type> <state>"
+      [ -z "$(awk -v u="${unit}" '$2 == u && ($3 == "stop" || $3 == "restart")' <<< "${jobs}")" ] ||
+        return 0 ;;
+    *) [ "${SERVICE_RESULT:-success}" != 'success' ] || return 0 ;;
+  esac
+  echo "hdw4s: ${unit} ended without being asked to (${how}): not a logout" >&2
+  : > "${XDG_RUNTIME_DIR}/hdw4s-desktop-crashed"
+}
+if [ "${1:-}" = '--gnome-ended' ]; then gnome_ended "${2:?usage: hdw4s-session --gnome-ended <unit>}"; exit 0; fi
+
 instance="${1:?usage: hdw4s-session <instance> [--ephemeral]}"
 
 # Which kind of session this is, taken from the command line rather than the
@@ -214,7 +327,18 @@ cleanup() {
   trap '' INT TERM QUIT HUP EXIT ERR
   [ "${#children[@]}" -eq 0 ] || kill "${children[@]}" 2>/dev/null || :
 }
-trap cleanup INT TERM QUIT HUP EXIT
+trap cleanup EXIT
+# A STOP DURING THE START, GNOME 50 ONLY (told by the cgroup the drop-in's
+# DelegateSubgroup= puts this in, since the GNOME version is not read yet).
+# cleanup() alone returns, with further signals ignored, and the script carried
+# on: it waited up to a minute for a manager that had been told to leave, or
+# started a desktop inside a unit that was stopping. And its exit status would
+# be 143, which the failure ledger counts. Under GNOME 46 nothing changes.
+stopped() {
+  cleanup
+  case "$(< /proc/self/cgroup)" in */session) exit 0 ;; esac
+}
+trap stopped INT TERM QUIT HUP
 
 # --- shared home directory isolation ---------------------------------------
 #
@@ -623,7 +747,56 @@ export PULSE_RUNTIME_PATH="${XDG_RUNTIME_DIR}/pulse"
 export PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native"
 export PIPEWIRE_RUNTIME_DIR="${XDG_RUNTIME_DIR}"
 
+# --- which GNOME: X11 (46) or a nested user manager (50) ----------------------
+#
+# GNOME 49 removed both the X11 session and gnome-session's own service
+# manager, so on GNOME 50 a desktop needs a systemd --user of its own; see
+# gnome50/hdw4s-gnome50.conf, the drop-in that makes that possible (EXPLORATORY,
+# branch gnome50, not shipped). Which path runs is DERIVED, twice, from what is
+# installed and from what the unit was actually given, and the two must agree:
+# GNOME 50 with no delegation cannot start, and a delegated unit on GNOME 46
+# means somebody installed the drop-in on the wrong machine. Refuse either,
+# rather than guess. Another desktop (HDW4S_SESSION not gnome-session) keeps X.
+hdw4s_path='x11'
+unit_cg=''
+case "${HDW4S_SESSION:-gnome-session}" in
+  gnome-session*)
+    # Asked of the Shell: gnome-session 46 sends its own answer to the journal and
+    # nothing to its caller.
+    gnome_version="$(gnome-shell --version 2>/dev/null)" || gnome_version=''
+    gnome_version="${gnome_version##* }"
+    gnome_major="${gnome_version%%.*}"
+    case "${gnome_major}" in
+      ''|*[!0-9]*) echo "hdw4s: cannot tell which GNOME this is ('$(gnome-shell --version 2>&1 | head -1)')" >&2
+                   exit 1 ;;
+    esac
+    # Delegated means: this process is in <unit>/session, inside a cgroup
+    # namespace rooted at the unit, and the unit's own cgroup.procs is ours.
+    own_cg="$(sed -n 's/^0:://p' /proc/self/cgroup)"
+    delegated=''
+    if [ "${own_cg%/session}" != "${own_cg}" ]; then
+      unit_cg="/sys/fs/cgroup${own_cg%/session}"
+      [ "$(stat -c %u "${unit_cg}/cgroup.procs" 2>/dev/null)" = "$(id -u)" ] &&
+        delegated=1
+    fi
+    if [ "${gnome_major}" -ge 49 ] && [ -n "${delegated}" ]; then
+      hdw4s_path='wayland'
+    elif [ "${gnome_major}" -ge 49 ]; then
+      echo "hdw4s: GNOME ${gnome_version} needs a user manager of its own, and this unit" \
+           'was not given delegation (the gnome50 drop-in is not in force).' >&2
+      exit 1
+    elif [ -n "${delegated}" ]; then
+      echo "hdw4s: this unit is delegated (the gnome50 drop-in is in force), but" \
+           "GNOME ${gnome_version} is installed, which runs on X11. Remove the drop-in." >&2
+      exit 1
+    fi
+    ;;
+esac
+export HDW4S_DESKTOP_PATH="${hdw4s_path}"
+
 # --- X server ---------------------------------------------------------------
+
+if [ "${hdw4s_path}" = 'x11' ]; then
 
 # A per-session cookie in the runtime directory, never ~/.Xauthority. Sharing
 # that file across sessions is what breaks when a home directory is shared, and
@@ -707,10 +880,30 @@ for n in $(seq 0 "${auth_displays}"); do
   [ "${n}" -eq "${display_num}" ] || printf 'remove :%d\n' "${n}"
 done | xauth -f "${XAUTHORITY}" source -
 
+fi  # x11
+
 # --- session ----------------------------------------------------------------
 
-export XDG_SESSION_TYPE='x11'
 export XDG_SESSION_CLASS='user'
+if [ "${hdw4s_path}" = 'wayland' ]; then
+  export XDG_SESSION_TYPE='wayland'
+  # The session gnome-session is asked for, derived from what is installed:
+  # Ubuntu's when ubuntu-session is there, GNOME's own otherwise (CT 100 has
+  # only gnome.session: ubuntu-session is a recommend).
+  if [ -r /usr/share/gnome-session/sessions/ubuntu.session ]; then
+    gnome_session_name='ubuntu'
+    export XDG_CURRENT_DESKTOP='ubuntu:GNOME'
+    export GNOME_SHELL_SESSION_MODE='ubuntu'
+  else
+    gnome_session_name='gnome'
+    export XDG_CURRENT_DESKTOP='GNOME'
+    unset GNOME_SHELL_SESSION_MODE
+  fi
+  case "${HDW4S_SESSION:-gnome-session}" in
+    gnome-session) export HDW4S_SESSION="gnome-session --session=${gnome_session_name}" ;;
+  esac
+else
+export XDG_SESSION_TYPE='x11'
 
 # Only claim to be GNOME when GNOME is what is being started. Another desktop
 # reads XDG_CURRENT_DESKTOP to decide which autostart files apply, and telling
@@ -721,6 +914,7 @@ case "${HDW4S_SESSION:-gnome-session}" in
     export GNOME_SHELL_SESSION_MODE='ubuntu'
     ;;
 esac
+fi
 
 # dbus-run-session, not dbus-launch: the bus is owned by this process and dies
 # with it, rather than being left behind for nothing to reap.
@@ -788,4 +982,182 @@ if [ "${HDW4S_SESSION_TYPE:-}" != 'ephemeral' ] &&
          'can lock its screen.' >&2
 fi
 
-exec dbus-run-session -- /usr/lib/hdw4s/hdw4s-run-session "${instance}"
+# gnome-shell cannot lock anything without GDM, and says so once in a home:
+# "Screen Lock disabled -- Screen Locking requires the GNOME display manager".
+# Here locking is off on purpose, and a visitor's home is new every time, so
+# the notice is marked as shown. With HDW4S_SCREEN_LOCK=on it is left to speak.
+if [ "${HDW4S_SESSION_TYPE:-}" = 'ephemeral' ] ||
+   [ "${HDW4S_SCREEN_LOCK:-off}" != 'on' ]; then
+  shell_data="${XDG_DATA_HOME:-${HOME}/.local/share}/gnome-shell"
+  if [ ! -e "${shell_data}/lock-warning-shown" ]; then
+    { install -d -m0700 "${shell_data}" && : > "${shell_data}/lock-warning-shown"; } ||
+      echo 'hdw4s-session: GNOME may say once that the screen lock is disabled.' >&2
+  fi
+fi
+
+if [ "${hdw4s_path}" = 'x11' ]; then
+  exec dbus-run-session -- /usr/lib/hdw4s/hdw4s-run-session "${instance}"
+fi
+
+# --- GNOME 50: this desktop's own user manager -------------------------------
+#
+# PLACEMENT (systemd seat, option A). This script, hdw4s-run-session, the
+# stream and the session leader stay in <unit>/session, where the unit put
+# them. The manager goes in a sibling, <unit>/desktop, which it takes as its
+# root: it creates <root>/init.scope for itself and its units beside that, and
+# nothing of ours is in its subtree. Its configuration cannot reach the stream:
+# hdw4s-run-session sets the stream's arguments and environment itself and
+# never reads them back from the manager.
+#
+# THE HOME'S OWN USER UNITS ARE NOT LOADED. A planted ~/.config/systemd/user
+# unit started inside the desktop when they were (E1b, measured), so the
+# search path names only the runtime, generated, machine and package
+# directories, and XDG_CONFIG_HOME points the manager's own environment.d and
+# user.conf at an empty directory. Both are set on the manager's process only
+# and taken out of the environment it hands its units, below.
+#
+# NOTIFY_SOCKET is not passed down: with NotifyAccess=all the manager's own
+# READY would reach PID 1 and mark the unit started before the stream listens.
+desktop_cg="${unit_cg}/desktop"
+mkdir -p "${desktop_cg}"
+rt="${XDG_RUNTIME_DIR}"
+units="${rt}/systemd/user"
+install -d -m0700 "${rt}/systemd" "${units}" "${units}/org.gnome.Shell@.service.d" \
+  "${units}/gnome-session-manager@.service.d" "${rt}/hdw4s-manager-config"
+# No monitor, no logind seat: the shell runs headless, and mutter's virtual
+# monitor is created by the stream when a browser connects.
+printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/bin/gnome-shell --mode=%i --headless' \
+  "ExecStopPost=-${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-session --gnome-ended %n" \
+  > "${units}/org.gnome.Shell@.service.d/hdw4s.conf"
+# Both say so when they end without a logout: gnome_ended(), above.
+printf '%s\n' '[Service]' \
+  "ExecStopPost=-${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-session --gnome-ended %n" \
+  > "${units}/gnome-session-manager@.service.d/hdw4s.conf"
+rm -f "${rt}/hdw4s-desktop-crashed"
+# Masked for this desktop only (a runtime unit directory, gone at stop): any
+# other remote-desktop service would be a way in that the gate does not see
+# (rule 2), and the portal would ask a consent question nobody can answer.
+for masked in gnome-remote-desktop.service gnome-remote-desktop-headless.service \
+              xdg-desktop-portal.service xdg-desktop-portal-gnome.service \
+              xdg-desktop-portal-gtk.service xdg-desktop-portal-rewrite-launchers.service; do
+  ln -sfn /dev/null "${units}/${masked}"
+done
+# THE ORANGE BUTTON LOGS OUT, and the menu always has Log Out. GNOME shows the
+# button while the screen is shared, which here is always, and its "stop sharing"
+# means nothing. A GNOME Shell extension of ours (gnome50/gnome-shell) makes it ask
+# and log out. It is turned on by the shell's session mode, not by the person's
+# enabled-extensions, which a default of ours would replace; their
+# disabled-extensions still turns it off. Nothing is written to the home.
+#
+# Every mode found gets a copy with one more extension, in a directory of this
+# desktop's own that the shell reads first. GNOME's own mode, "user", is built into
+# the shell and cannot be replaced, so that one becomes "hdw4s": the same in all
+# but name. A mode the shell cannot find or read is "user" again, so whatever goes
+# wrong here leaves GNOME's own button.
+logout_button() {
+  local lib="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50" ext='logout-button@hdw4s'
+  local own="${rt}/hdw4s-shell" dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  rm -rf "${own}"
+  [ -r "${lib}/gnome-shell/extensions/${ext}/extension.js" ] || return 1
+  install -d -m0700 "${own}" "${own}/gnome-shell" "${own}/gnome-shell/modes" \
+    "${units}/org.gnome.Shell@user.service.d" || return 1
+  python3 -I - "${dirs}" "${own}/gnome-shell/modes" "${ext}" <<'PY' || return 1
+import glob, json, os, sys
+dirs, out, ext = sys.argv[1:]
+modes = {"hdw4s.json": {"parentMode": "user"}}
+for d in dirs.split(":"):
+    for path in sorted(glob.glob(os.path.join(glob.escape(d), "gnome-shell/modes/*.json"))) if d else []:
+        try:
+            with open(path, encoding="utf-8") as f:
+                modes.setdefault(os.path.basename(path), dict(json.load(f)))
+        except (OSError, ValueError, TypeError):
+            pass                        # the shell passes over it too
+for name, mode in modes.items():
+    mode["enabledExtensions"] = list(mode.get("enabledExtensions") or []) + [ext]
+    with open(os.path.join(out, name), "w", encoding="utf-8") as f:
+        json.dump(mode, f)
+PY
+  # "zz-": after hdw4s.conf above, which names the mode GNOME would use.
+  printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/bin/gnome-shell --mode=hdw4s --headless' \
+    > "${units}/org.gnome.Shell@user.service.d/zz-hdw4s-mode.conf" || return 1
+  # A visitor's desktop keeps nothing, and the question says so. The desktop that
+  # "hdw4s template edit" starts is no visitor's: logging out is how it is kept.
+  if [ "${HDW4S_SESSION_TYPE:-}" = 'ephemeral' ] && [ "${DCONF_PROFILE##*/}" != 'hdw4s-author' ]; then
+    printf '%s\n' '[Service]' 'Environment=HDW4S_LOGOUT_DESTROYS=1' \
+      > "${units}/org.gnome.Shell@.service.d/hdw4s-logout.conf" || return 1
+  fi
+  export XDG_DATA_DIRS="${own}:${lib}:${dirs}"
+}
+# GNOME leaves Log Out out of its menu for a machine's only user. Ours is a default
+# beneath every other layer: the administrator's and the person's own win.
+logout_in_menu() {
+  local base own="${rt}/hdw4s-dconf-gnome50"
+  case "${DCONF_PROFILE:-user}" in
+    /*) base="${DCONF_PROFILE}" ;;
+    *)  base="/etc/dconf/profile/${DCONF_PROFILE:-user}" ;;
+  esac
+  {
+    if [ -r "${base}" ]; then grep -v '^[[:space:]]*\(#\|$\)' "${base}"
+    else echo 'user-db:user'; fi
+    echo 'system-db:hdw4s-gnome50'
+  } > "${own}" && export DCONF_PROFILE="${own}"
+}
+logout_button ||
+  echo "hdw4s: GNOME's orange button stays a stop button; its extension could not be set up" >&2
+logout_in_menu ||
+  echo "hdw4s: GNOME's menu may have no Log Out; could not compose the dconf profile" >&2
+# IBus's address, in a file of this desktop's own. Text that no key types (an emoji
+# from the browser) is handed to IBus, and IBus finds its daemon through a file in
+# the home that is named after the display alone: two desktops of one home write
+# the same one, and the shell of the first then moves to the daemon of the second.
+# Exported before the manager starts, so that everything in the desktop has it, and
+# for the stream. The directory is IBus's to set the mode of.
+install -d -m0700 "${rt}/ibus"
+rm -f "${rt}/ibus/address"
+export IBUS_ADDRESS_FILE="${rt}/ibus/address"
+manager_unit_path="${rt}/systemd/user.control:${rt}/systemd/transient:${rt}/systemd/generator.early:/etc/systemd/user:${units}:/run/systemd/user:${rt}/systemd/generator:/usr/local/lib/systemd/user:/usr/lib/systemd/user:${rt}/systemd/generator.late"
+# shellcheck disable=SC2030  # the manager's own copy, deliberately: see above
+(
+  echo "${BASHPID}" > "${desktop_cg}/cgroup.procs"
+  unset NOTIFY_SOCKET
+  export SYSTEMD_UNIT_PATH="${manager_unit_path}"
+  export XDG_CONFIG_HOME="${rt}/hdw4s-manager-config"
+  exec /usr/lib/systemd/systemd --user
+) < /dev/null &
+
+manager_ready=''
+for _ in $(seq 1 60); do
+  if [ -S "${rt}/systemd/private" ]; then
+    manager_state="$(timeout 30 systemctl --user is-system-running --wait 2>/dev/null)" || :
+    case "${manager_state}" in
+      running|degraded) manager_ready=1; break ;;
+    esac
+  fi
+  sleep 0.5
+done
+if [ -z "${manager_ready}" ]; then
+  echo "hdw4s: this desktop's user manager did not come up (state '${manager_state:-none}')" >&2
+  exit 1
+fi
+[ "${manager_state}" = 'running' ] ||
+  echo "hdw4s: this desktop's user manager is degraded: $(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')" >&2
+
+# Units get the session's real configuration directory, not the empty one.
+# SET, never unset: unset-environment removes only what a client set, not what
+# the manager inherited at start, so the empty directory came straight back
+# (measured, CT 100). Without isolation the real one is the default, named.
+#
+# SYSTEMD_UNIT_PATH stays in what units inherit, for the same reason, and that
+# is consistent rather than a leak: a "systemctl --user enable" from a terminal
+# in this desktop still writes into the home, and this desktop still does not
+# load it -- which is the exclusion working.
+# shellcheck disable=SC2031  # this shell's value is the real one; the subshell's was the manager's
+systemctl --user set-environment XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
+
+systemctl --user start dbus.socket pipewire.socket pipewire-pulse.socket
+export DBUS_SESSION_BUS_ADDRESS="unix:path=${rt}/bus"
+[ -S "${rt}/bus" ] || {
+  echo "hdw4s: this desktop's user manager started no session bus at ${rt}/bus" >&2
+  exit 1
+}
+exec /usr/lib/hdw4s/hdw4s-run-session "${instance}"

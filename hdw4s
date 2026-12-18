@@ -1195,6 +1195,41 @@ check_shared() {
   esac
 }
 
+# Can a GNOME desktop start on this machine at all? GNOME 49 removed the service
+# manager a desktop here runs under, so from then on the unit needs a delegated
+# cgroup for a user manager (hdw4s-session refuses without one, at every start,
+# and the desktop only loops). Nothing else in this command looked: on Ubuntu
+# 26.04 the package installed, updated and passed. Asked of every slot's own
+# HDW4S_SESSION, and of the machine's when there is no slot yet. Sets GNOME_BAD.
+check_gnome() {
+  local version major unit delegate wanted='' inst
+  GNOME_BAD=0
+  version="$(gnome-shell --version 2>/dev/null)" || return 0
+  version="${version##* }"; major="${version%%.*}"
+  case "${major}" in ''|*[!0-9]*) return 0;; esac
+  [ "${major}" -ge 49 ] || return 0
+  while read -r _ inst _; do
+    [ -n "${inst}" ] || continue
+    case "$(setting_of "${inst}" HDW4S_SESSION gnome-session)" in
+      gnome-session*) wanted="${wanted} $(unit_of "${inst}")";;
+    esac
+  done < <([ ! -r "${SLOTS}" ] || sed 's/#.*//' "${SLOTS}")
+  if [ -z "${wanted}" ] && ! { [ -r "${SLOTS}" ] && grep -q '^[0-9]' "${SLOTS}"; }; then
+    case "$(conf_value "${CONF}" HDW4S_SESSION)" in
+      ''|gnome-session*) wanted='hdw4s@check.service';;
+    esac
+  fi
+  for unit in ${wanted}; do
+    delegate="$(systemctl show -p Delegate --value "${unit}" 2>/dev/null || :)"
+    [ "${delegate}" = 'yes' ] || GNOME_BAD=$(( GNOME_BAD + 1 ))
+  done
+  [ "${GNOME_BAD}" -eq 0 ] || printf '%s\n' \
+    "hdw4s: no GNOME desktop can start here: this machine has GNOME ${version}." \
+    '  From GNOME 49 on a desktop needs a user manager of its own, which this' \
+    '  installation does not set up, so it fails at every start. Set' \
+    '  HDW4S_SESSION to one that runs on X11, such as startxfce4.' >&2
+}
+
 cmd_check() {
   local idx inst state served recorded live=0 bad=0 pool_bad=0 failed=''
   # A THIRD COUNTER, and not one of the two above, because the summary has to
@@ -1221,6 +1256,7 @@ cmd_check() {
   # pool: a machine with no slot table can still have a drop area, and the
   # early return for "no slot table" must not skip it.
   check_shared
+  check_gnome
 
   # Every running desktop in a network namespace of its own, with its own table
   # loaded, and the backstop behind them (hdw4s-netns check says each). Its own
@@ -1249,8 +1285,9 @@ cmd_check() {
     echo 'hdw4s: no slot table, so no sessions to check.'
     [ "${NETNS_BAD}" -eq 0 ] || printf '%s\n' '' \
       'hdw4s: a desktop'"'"'s network namespace or its backstop is not as it must be.' >&2
-    if [ "${SHARED_BAD}" -gt 0 ] || [ "${NETNS_BAD}" -gt 0 ]; then
-      printf '%s\n' '' "hdw4s: ${SHARED_BAD} thing(s) are wrong with /shared." >&2
+    if [ "${SHARED_BAD}" -gt 0 ] || [ "${NETNS_BAD}" -gt 0 ] || [ "${GNOME_BAD}" -gt 0 ]; then
+      [ "${SHARED_BAD}" -eq 0 ] ||
+        printf '%s\n' '' "hdw4s: ${SHARED_BAD} thing(s) are wrong with /shared." >&2
       trap '' INT TERM QUIT HUP EXIT ERR
       exit 1
     fi
@@ -1619,7 +1656,7 @@ cmd_check() {
 
   if [ "${bad}" -gt 0 ] || [ "${pool_bad}" -gt 0 ] || [ "${slice_bad}" -gt 0 ] ||
      [ "${SHARED_BAD}" -gt 0 ] || [ "${named_bad}" -gt 0 ] ||
-     [ "${NETNS_BAD}" -gt 0 ]; then
+     [ "${NETNS_BAD}" -gt 0 ] || [ "${GNOME_BAD}" -gt 0 ]; then
     [ "${bad}" -eq 0 ] || printf '%s\n' '' \
       "hdw4s: ${bad} of ${live} running session(s) failed this check." >&2
     [ "${pool_bad}" -eq 0 ] || printf '%s\n' '' \

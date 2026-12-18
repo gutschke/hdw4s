@@ -69,8 +69,9 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
   * `check`:
     Report any running session that is not publishing the identity a returning
     browser tab compares itself against, whether the machine can hand anybody a
-    desktop at all, and whether the memory limit on the desktop slice is a number
-    this machine can actually reach -- and, with `/shared` on, whether desktops
+    desktop at all, whether its GNOME is one that can start here, and whether the
+    memory limit on the desktop slice is a number this machine can actually
+    reach -- and, with `/shared` on, whether desktops
     are being given a table and anybody is sweeping it. Exit non-zero if any of
     those is wrong.
     Nothing is restarted: the point is that somebody is told which session and
@@ -409,6 +410,19 @@ and that visit starts a fresh desktop with no login screen. An open browser tab
 that reconnects counts as a visit. A desktop nobody is connected to costs
 nothing, so this is also how to restart one from inside it.
 
+**On a GNOME 50 desktop the orange button in the top bar logs out.** GNOME shows
+it while the screen is shared, which here is always, and means it to stop the
+sharing. Here a click asks first, for as long as it takes. If a program objects,
+GNOME asks once more, and that question answers itself after 60 seconds. GNOME's
+own stop button returns while something besides the stream shares the screen, and
+where logging out is locked down. The button is a GNOME Shell extension,
+`logout-button@hdw4s`, which belongs to root, uses no network and writes no
+files. To keep GNOME's button, name it in GNOME's `disabled-extensions`; a person
+can also switch it off in the Extensions app. The system menu always has
+**Log Out**, unless GNOME's `always-show-log-out` is set to false. An
+administrator sets either for everybody in a dconf database of the machine's
+profile, or with `hdw4s template edit` for the pool; what a person chooses wins.
+
 **A desktop that keeps failing is not started again.** Each run that ends in
 failure -- not a logout, not a stop -- is recorded in
 `/run/hdw4s/ledger/<instance>`. After three inside twenty minutes the next start
@@ -640,7 +654,9 @@ belongs to the copy of the streaming server, of which there is one.
     little (the browser tab is the access control) and is one slip of a
     ChromeOS launcher key away. The machine's own dconf profile is kept: this
     adds one database beneath it rather than replacing it. Ephemeral desktops
-    never lock: nobody could unlock them. Takes effect at the next restart.
+    never lock: nobody could unlock them. GNOME locks only where its display
+    manager, GDM, is running; without it `on` changes nothing and GNOME says so
+    once. Takes effect at the next restart.
 
   * `HDW4S_PRINTING`:
     Where a named desktop prints: `browser` (the default) or `machine`. With
@@ -1613,6 +1629,9 @@ therefore open every desktop on the machine, so a session refuses to start as on
   * `/usr/lib/hdw4s/hdw4s.xorg.conf`:
     X server configuration for the `dummy` driver. Deliberately not
     `/etc/X11/xorg.conf`, which belongs to the machine's own display.
+
+  * `/usr/lib/hdw4s/gnome50/`:
+    The log out button's GNOME Shell extension. Only GNOME 50 desktops read it.
 
   * `/var/lib/hdw4s/<instance>/`:
     An isolated session's profile.

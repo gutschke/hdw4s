@@ -226,6 +226,7 @@ rmdir /run/hdw4s 2>/dev/null || :
 # touched; /etc/dconf/profile/user belongs to every session on the machine.
 rm -rf /etc/dconf/db/hdw4s-ephemeral.d /etc/dconf/db/hdw4s-ephemeral \
        /etc/dconf/db/hdw4s-named.d /etc/dconf/db/hdw4s-named \
+       /etc/dconf/db/hdw4s-gnome50.d /etc/dconf/db/hdw4s-gnome50 \
        /etc/dconf/db/hdw4s-template.d /etc/dconf/db/hdw4s-template \
        /etc/dconf/profile/hdw4s-author \
        /etc/dconf/profile/hdw4s-ephemeral /etc/hdw4s/chrome-policies \

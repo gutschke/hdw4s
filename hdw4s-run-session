@@ -8,7 +8,13 @@ set -o nounset -o pipefail
 
 instance="${1:?usage: hdw4s-run-session <instance>}"
 
-: "${DISPLAY:?}" "${XDG_RUNTIME_DIR:?}" "${HDW4S_STREAM_SOCKET:?}"
+: "${XDG_RUNTIME_DIR:?}" "${HDW4S_STREAM_SOCKET:?}"
+# Which GNOME, as hdw4s-session derived it: 'x11' (GNOME 46, under
+# dbus-run-session) or 'wayland' (GNOME 50, under this desktop's own user
+# manager; branch gnome50, EXPLORATORY). Unset means x11, so an older
+# hdw4s-session still works with this script.
+: "${HDW4S_DESKTOP_PATH:=x11}"
+[ "${HDW4S_DESKTOP_PATH}" = 'wayland' ] || : "${DISPLAY:?}"
 
 # The desktop to run. This is the one line that has to change to outlive GNOME
 # on X11: GNOME 50 removes the X11 session that the streaming server needs,
@@ -56,6 +62,15 @@ trap 'stopping=1
       trap "" INT TERM QUIT HUP EXIT
       [ "${#children[@]}" -eq 0 ] || kill "${children[@]}" 2>/dev/null || :' \
      INT TERM QUIT HUP EXIT
+# GNOME 50: this script is the unit's main process, so a stop ends it here. The
+# checks of "stopping" below leave gaps in which a stopped start went on, or
+# ended with 143, which the failure ledger counts as a failed run. What is left
+# of the desktop is waited for by "hdw4s-session --end-desktop".
+if [ "${HDW4S_DESKTOP_PATH}" = 'wayland' ]; then
+  trap 'trap "" INT TERM QUIT HUP EXIT
+        [ "${#children[@]}" -eq 0 ] || kill "${children[@]}" 2>/dev/null || :
+        exit 0' INT TERM QUIT HUP
+fi
 
 # Only touch a key if its schema is actually installed, and never wait long. A
 # missing schema makes gsettings abort, and every write below goes to the
@@ -265,7 +280,11 @@ children+=($!)
 # This has to happen inside the D-Bus session rather than before it. PipeWire
 # and WirePlumber both reach for the session bus at startup, and started any
 # earlier they find nothing there and spend the session complaining about it.
-if [ -x /usr/bin/pipewire ]; then
+if [ "${HDW4S_DESKTOP_PATH}" = 'wayland' ]; then
+  # GNOME 50: the desktop's user manager runs the audio stack from its own
+  # sockets (hdw4s-session started them); a second one here would race it.
+  :
+elif [ -x /usr/bin/pipewire ]; then
   install -d -m0700 "${PULSE_RUNTIME_PATH}"
   /usr/bin/pipewire &            children+=($!)
   /usr/bin/wireplumber &         children+=($!)
@@ -363,6 +382,12 @@ while read -r name flags; do
   # "exec" as a WORD among the flags: a line "X display exec" must not be
   # uploaded because its flags were read as one string.
   case " ${flags} " in *' exec '*) continue;; esac
+  # GNOME 50 has no DISPLAY or XAUTHORITY, GNOME 46 no IBUS_ADDRESS_FILE: publish
+  # only what is set, so one missing name cannot fail the whole upload.
+  if [ -z "${!name+x}" ] &&
+     { [ "${HDW4S_DESKTOP_PATH}" = 'wayland' ] || [ "${name}" = 'IBUS_ADDRESS_FILE' ]; }; then
+    continue
+  fi
   activation+=("${name}")
 done < "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-session-environment" ||
   echo 'hdw4s: could not read the list of variables to publish' >&2
@@ -978,7 +1003,13 @@ hold_outer=''
 # HOW THE HOLD ENDED, as one word, for the journal (see "startup hold outcome"
 # below). Anything that does not reach a verdict leaves it "unknown".
 hold_outcome='unknown'
-if [ "${HDW4S_STARTUP_HOLD}" = 'on' ]; then
+if [ "${HDW4S_STARTUP_HOLD}" = 'on' ] && [ "${HDW4S_DESKTOP_PATH}" = 'wayland' ]; then
+  # GNOME 50 carries both fixes the hold exists for (mutter 47.3, gnome-shell
+  # 50), so there is nothing to hold for; what the stream needs instead is
+  # mutter's remote-desktop API on the bus, waited for after the desktop
+  # starts (below).
+  hold_outcome='wayland'
+elif [ "${HDW4S_STARTUP_HOLD}" = 'on' ]; then
   hold_skip=''
   hold_gate="${HDW4S_ANNOUNCED_GATE_WAIT:-60}"
   hold_t0="${HDW4S_T0:-}"
@@ -1049,6 +1080,57 @@ else
 fi
 children+=($!)
 session_pid="$!"
+
+# GNOME 50: THE STREAM NEEDS MUTTER'S OWN API, and waits for it. It captures
+# through org.gnome.Mutter.ScreenCast and drives input through
+# org.gnome.Mutter.RemoteDesktop, so both names must be owned before it starts.
+# FAILS CLOSED, unlike the X11 hold: a stream started without them shows the
+# streaming server's own empty compositor instead of the desktop ("capturing
+# locally"), which looks healthy and is not. The budget is the one the unit's
+# announced-gate check allows, less the margin above.
+wayland_display=''
+if [ "${HDW4S_DESKTOP_PATH}" = 'wayland' ]; then
+  mutter_budget="${HDW4S_ANNOUNCED_GATE_WAIT:-60}"
+  is_seconds "${mutter_budget}" || mutter_budget=60
+  mutter_budget=$(( 10#${mutter_budget} - hold_margin ))
+  mutter_t0="$(uptime_s)" || mutter_t0=0
+  mutter_ok=''
+  while :; do
+    if busctl --user status org.gnome.Mutter.ScreenCast >/dev/null 2>&1 &&
+       busctl --user status org.gnome.Mutter.RemoteDesktop >/dev/null 2>&1; then
+      mutter_ok=1; break
+    fi
+    kill -0 "${session_pid}" 2>/dev/null || break
+    [ -z "${stopping}" ] || break
+    mutter_now="$(uptime_s)" || mutter_now="${mutter_t0}"
+    [ $(( mutter_now - mutter_t0 )) -lt "${mutter_budget}" ] || break
+    sleep 0.5
+  done
+  if [ -n "${stopping}" ]; then
+    echo 'hdw4s: stopped while waiting for the desktop; not starting the stream' >&2
+    exit 0
+  fi
+  if [ -z "${mutter_ok}" ]; then
+    echo "hdw4s: GNOME's screen-cast and remote-desktop API did not appear within ${mutter_budget} s; not starting the stream" >&2
+    exit 1
+  fi
+  # mutter's Wayland socket, derived: the one listening socket named wayland-N
+  # in the runtime directory. None or several is a refusal, not a guess.
+  for sock in "${XDG_RUNTIME_DIR}"/wayland-[0-9]*; do
+    case "${sock}" in *.lock) continue ;; esac
+    [ -S "${sock}" ] || continue
+    if [ -n "${wayland_display}" ]; then
+      echo "hdw4s: more than one Wayland socket in ${XDG_RUNTIME_DIR}; not guessing which is GNOME's" >&2
+      exit 1
+    fi
+    wayland_display="${sock##*/}"
+  done
+  if [ -z "${wayland_display}" ]; then
+    echo "hdw4s: GNOME is up but has no Wayland socket in ${XDG_RUNTIME_DIR}" >&2
+    exit 1
+  fi
+  echo "hdw4s: GNOME's screen-cast and remote-desktop API is up; its display is ${wayland_display}" >&2
+fi
 
 # A session normally authenticates nobody, because the reverse proxy in front
 # already has. Where the proxy cannot be reached over a filesystem socket and
@@ -1777,7 +1859,23 @@ if ! kill -0 "${session_pid}" 2>/dev/null; then
   exit 1
 fi
 
+# GNOME 50: capture an existing compositor (host capture) instead of an X
+# display. Nothing else about the stream changes; every pin above still holds.
+#
+# PIXELFLUX_MUTTER_DIRECT=1 has a Selkies built with the mutter-direct patch
+# drive the headless Mutter's own ScreenCast and RemoteDesktop API: there is no
+# monitor to share and nobody to answer the portal's consent dialog. It is set
+# here, on Selkies' command line alone, like the WebRTC pins, so nothing the
+# account controls (environment.d, the user manager) decides it; a stock
+# Selkies ignores it and fails visibly ("capturing locally"). PIPEWIRE_REMOTE
+# is dropped so the frames are read from this desktop's own PipeWire socket.
+host_capture=()
+if [ -n "${wayland_display}" ]; then
+  host_capture=(--wayland=true --wayland-host-display="${wayland_display}")
+  stream=(env -u PIPEWIRE_REMOTE PIXELFLUX_MUTTER_DIRECT=1 "${stream[@]}")
+fi
 "${stream[@]}" \
+  "${host_capture[@]}" \
   --unix-socket="${HDW4S_STREAM_SOCKET}" \
   "${auth}" \
   --enable-resize="${HDW4S_RESIZE}" \
@@ -1855,7 +1953,7 @@ stream_pid="$!"
         exit 1
       fi
       NOTIFY_SOCKET="${HDW4S_NOTIFY_SOCKET}" systemd-notify --ready \
-        --status="display ${DISPLAY}, stream ${HDW4S_STREAM_SOCKET}, instance ${instance}"
+        --status="display ${DISPLAY:-${wayland_display}}, stream ${HDW4S_STREAM_SOCKET}, instance ${instance}"
       exit 0
     fi
     sleep 1
@@ -1928,8 +2026,27 @@ fi
 # which the start limit counted -- on 2026-10-03 two logouts latched the owner
 # out of his own desktop. Now a logout leaves the unit inactive, never failed,
 # and nothing restarts it.
+#
+# ON GNOME 50 THE STATUS SAYS NOTHING: the session leader exits 0 after a crash of
+# gnome-shell too, and that was reported as a logout, restarted nobody's desktop and
+# counted nowhere (2026-12-16). A shell or session manager that ends without a
+# logout leaves a mark (gnome_ended in hdw4s-session), and the mark decides.
+desktop_crashed() {
+  [ "${HDW4S_DESKTOP_PATH:-x11}" = 'wayland' ] && [ -e "${XDG_RUNTIME_DIR}/hdw4s-desktop-crashed" ]
+}
 gnome_exited() {
   local rc=0
+  if desktop_crashed; then
+    # GNOME is winding down, and may be turning off the extensions that crashed
+    # it: give it its second. A shell that left with status 0 or 1 ends nothing
+    # else, so this does not wait for ever.
+    for _ in $(seq 20); do
+      kill -0 "${session_pid}" 2>/dev/null || break
+      sleep 0.25
+    done
+    echo 'hdw4s: the GNOME desktop crashed: gnome-shell or the session manager ended without a logout' >&2
+    exit 1
+  fi
   wait "${session_pid}" 2>/dev/null || rc="$?"
   if [ "${rc}" -eq 0 ]; then
     echo 'hdw4s: the GNOME session ended cleanly (a logout); this desktop is over until the next visit' >&2
@@ -1942,8 +2059,17 @@ gnome_exited() {
 # Wait on the stream, but notice if the desktop underneath it dies. Without
 # this the unit stays "active" while serving a session that no longer has a
 # GNOME in it, which is worse than failing.
+#
+# A STOP IS NOT A FAILURE. The trap above kills the children and returns, so
+# without the first test the loop found the stream dead and exited with its
+# status, 143. Under dbus-run-session (GNOME 46) that code never reached
+# systemd; on GNOME 50 this script IS the unit's main process, so every
+# "systemctl stop" was recorded as a failure and three of them latched the
+# desktop out through the ledger (measured, CT 100, 2026-12-13). See the sleep
+# at the bottom: it is half of this fix.
 while :; do
-  if ! kill -0 "${session_pid}" 2>/dev/null; then
+  [ -z "${stopping}" ] || exit 0
+  if desktop_crashed || ! kill -0 "${session_pid}" 2>/dev/null; then
     gnome_exited
   fi
   if ! kill -0 "${stream_pid}" 2>/dev/null; then
@@ -1952,5 +2078,8 @@ while :; do
     exit "${rc}"
   fi
   [ -z "${user_dirs_kept}" ] || user_dirs_sync loop || :
-  sleep 2
+  # "|| :" because the stop's SIGTERM reaches this sleep too, and under "bash -e"
+  # its 143 ended the script right here, before the test at the top could see
+  # the stop (the first version of that test, measured: still exited/143).
+  sleep 2 || :
 done

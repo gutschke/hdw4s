@@ -1,0 +1,8 @@
+# Read by every GNOME 50 desktop, named or a visitor's, beneath all other layers
+# (hdw4s-session composes the profile), so the machine's own databases, the
+# administrator's template and the person's own choice all win. Nothing is locked.
+#
+# GNOME leaves Log Out out of its menu for a machine's only local user. Logging out
+# is how an hdw4s desktop is ended, so it is there unless somebody turns it off.
+[org/gnome/shell]
+always-show-log-out=true

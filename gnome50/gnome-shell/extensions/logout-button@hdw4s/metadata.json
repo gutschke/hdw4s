@@ -1,0 +1,6 @@
+{
+  "uuid": "logout-button@hdw4s",
+  "name": "Log out button",
+  "description": "Turns the orange screen sharing button into a button that asks and then logs out. An hdw4s desktop exists only to be shown in a browser, so there is no sharing to stop.",
+  "shell-version": ["50"]
+}

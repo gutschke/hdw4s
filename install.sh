@@ -37,7 +37,8 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          hdw4s-firewall.service
          hdw4s-firewall-check.service hdw4s-firewall.timer
          dconf/profile dconf/profile-author dconf/10-policy dconf/locks/10-policy \
-         dconf/named-lock dconf/locks/named-lock
+         dconf/named-lock dconf/locks/named-lock dconf/gnome50
+         gnome50/gnome-shell/extensions/logout-button@hdw4s/{extension.js,metadata.json}
          chrome-policies/hdw4s-ephemeral.json chrome-policies/hdw4s-author.json
          chrome-author-policy.json
          hdw4s-updater.{service,timer} hdw4s-reaper.{service,timer}
@@ -169,6 +170,7 @@ man="${sys}/share/man/man8"
 
 echo -n 'Installing files...'
 install -d -m0755 "${dst}" "${dst}/wrappers" "${dst}/dconf/locks" \
+                  "${dst}/gnome50/gnome-shell/extensions/logout-button@hdw4s" \
                   "${dst}/chrome-policies" "${sys}/sbin" "${man}" /etc/hdw4s
 # Re-running the installed copy and accepting the same path makes src and dst
 # the same directory, and cp then refuses -- with the generic "failed
@@ -203,13 +205,14 @@ chmod 0644 "${dst}"/*.service "${dst}"/*.timer "${dst}"/*.slice \
 # in place would be the kind of difference nobody looks for.
 install -d -m0755 /etc/dconf/profile /etc/dconf/db/hdw4s-ephemeral.d/locks \
                   /etc/dconf/db/hdw4s-template.d /etc/dconf/db/hdw4s-named.d/locks \
-                  /etc/hdw4s/chrome-policies
+                  /etc/dconf/db/hdw4s-gnome50.d /etc/hdw4s/chrome-policies
 install -m0644 "${dst}/dconf/profile"         /etc/dconf/profile/hdw4s-ephemeral
 install -m0644 "${dst}/dconf/profile-author"  /etc/dconf/profile/hdw4s-author
 install -m0644 "${dst}/dconf/10-policy"       /etc/dconf/db/hdw4s-ephemeral.d/10-policy
 install -m0644 "${dst}/dconf/locks/10-policy" /etc/dconf/db/hdw4s-ephemeral.d/locks/10-policy
 install -m0644 "${dst}/dconf/named-lock"       /etc/dconf/db/hdw4s-named.d/10-lock
 install -m0644 "${dst}/dconf/locks/named-lock" /etc/dconf/db/hdw4s-named.d/locks/10-lock
+install -m0644 "${dst}/dconf/gnome50"          /etc/dconf/db/hdw4s-gnome50.d/10-menu
 install -m0644 "${dst}/chrome-policies/hdw4s-ephemeral.json" \
                /etc/hdw4s/chrome-policies/hdw4s-ephemeral.json
 install -m0644 "${dst}/chrome-policies/hdw4s-author.json" \
