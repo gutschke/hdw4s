@@ -1,3 +1,33 @@
+hdw4s (2.8.0) unstable; urgency=medium
+
+  * Runs on Ubuntu 26.04 with GNOME 50 as well as on 24.04 with GNOME 46,
+    from one package. GNOME 50 runs on Wayland, each desktop under its own
+    systemd user manager.
+  * On GNOME 49 and newer the updater installs a temporary Selkies,
+    2.3.0+hdw4s1, from the author's fork, checked against recorded digests,
+    until Selkies releases the support GNOME 50 needs. GNOME 46 keeps the
+    official 2.3.0. SELKIES_VERSION still wins; HDW4S_STOPGAP_URL names a
+    mirror.
+  * On GNOME 50 the orange button in the top bar logs out, after asking.
+    Composed text arrives through an IBus of the desktop's own.
+  * New dependencies: gjs, yaru-theme-gnome-shell; on GNOME 50 also ibus,
+    pipewire and wireplumber. Xorg is needed only beside GNOME 46.
+  * Named desktops now start on kernels without nft's cgroup and fib
+    matches, such as Linux on ChromeOS, if iptables is installed. hdw4s
+    picks nft or iptables by what the kernel can do, and says which;
+    HDW4S_BACKSTOP forces one.
+  * hdw4s check names a GNOME that cannot start, and warns of the passt
+    AppArmor profile on 26.04 that can leave desktops without a network.
+  * Fixed: an open tab starting a desktop again after a logout; a failing
+    desktop's front door shutting for good; the first visitor after a boot
+    being refused; a stale starting card over a live picture.
+  * On GNOME 50 a lost-connection card now goes away once a desktop that
+    stalled sends its picture again; on a still screen this can take up to
+    a minute.
+  * Not tested: a release upgrade from 24.04 to 26.04 with hdw4s installed.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Thu, 17 Dec 2026 18:00:00 -0800
+
 hdw4s (2.7.1) unstable; urgency=medium
 
   * Fixed: a still desktop no longer shows "This tab lost its connection".

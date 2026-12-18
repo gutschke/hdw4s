@@ -418,7 +418,7 @@ also how to restart one from inside it.
 
 **On a GNOME 50 desktop the orange button in the top bar logs out.** GNOME shows
 it while the screen is shared, which here is always, and means it to stop the
-sharing. Here a click asks first, for as long as it takes. If a program objects,
+sharing. So it says nothing about whether somebody is watching. Here a click asks first, for as long as it takes. If a program objects,
 GNOME asks once more, and that question answers itself after 60 seconds. GNOME's
 own stop button returns while something besides the stream shares the screen, and
 where logging out is locked down. The button is a GNOME Shell extension,
