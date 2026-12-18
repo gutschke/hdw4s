@@ -40,6 +40,8 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          dconf/profile dconf/profile-author dconf/10-policy dconf/locks/10-policy \
          dconf/named-lock dconf/locks/named-lock dconf/gnome50
          gnome50/gnome-shell/extensions/logout-button@hdw4s/{extension.js,metadata.json}
+         gnome50/proc1/cgroup
+         gnome50/hdw4s-gnome50.conf hdw4s-gnome50-generator
          chrome-policies/hdw4s-ephemeral.json chrome-policies/hdw4s-author.json
          chrome-author-policy.json
          hdw4s-updater.{service,timer} hdw4s-reaper.{service,timer}
@@ -172,6 +174,7 @@ man="${sys}/share/man/man8"
 echo -n 'Installing files...'
 install -d -m0755 "${dst}" "${dst}/wrappers" "${dst}/dconf/locks" \
                   "${dst}/gnome50/gnome-shell/extensions/logout-button@hdw4s" \
+                  "${dst}/gnome50/proc1" \
                   "${dst}/chrome-policies" "${sys}/sbin" "${man}" /etc/hdw4s
 # Re-running the installed copy and accepting the same path makes src and dst
 # the same directory, and cp then refuses -- with the generic "failed
@@ -189,7 +192,7 @@ chmod 0755 "${dst}"/hdw4s "${dst}"/hdw4s-{session,run-session,firewall,netns,upd
            "${dst}"/hdw4s-ephemeral-slots "${dst}"/hdw4s-webroot \
            "${dst}"/hdw4s-gate-index "${dst}"/hdw4s-selkies-client "${dst}"/hdw4s-refuse "${dst}"/hdw4s-ledger \
            "${dst}"/hdw4s-incarnation "${dst}"/hdw4s-stream-dir \
-           "${dst}"/hdw4s-shared-expose \
+           "${dst}"/hdw4s-shared-expose "${dst}"/hdw4s-gnome50-generator \
            "${dst}"/{install,uninstall}.sh "${dst}"/wrappers/*
 # Read, not executed: the systemd units and the rest.
 chmod 0644 "${dst}"/*.service "${dst}"/*.timer "${dst}"/*.slice \
@@ -300,6 +303,12 @@ for u in "${SOURCES[@]}"; do
   ln -sf "${dst}/${u}" "/etc/systemd/system/${u}"
 done
 echo ' done.'
+
+# Copied, not linked: generators run before ${dst} need be mounted. Unlike the
+# package, this route has nothing that reloads systemd when GNOME changes; a reboot
+# or "systemctl daemon-reload" does.
+install -D -m0755 "${dst}/hdw4s-gnome50-generator" \
+        /etc/systemd/system-generators/hdw4s-gnome50-generator
 
 echo -n 'Installing documentation...'
 gzip -9c "${dst}/hdw4s.8" > "${man}/hdw4s.8.gz"

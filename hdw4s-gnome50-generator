@@ -1,0 +1,33 @@
+#!/bin/sh
+# Gives desktops the settings GNOME 49 and newer need (gnome50/hdw4s-gnome50.conf),
+# on a machine that has such a GNOME and on no other.
+#
+# A systemd generator: run at boot and at every daemon-reload, before units are
+# read, its earlier output already deleted. So the choice follows the GNOME that is
+# installed now, through a release upgrade or a snapshot put back; a file written
+# once at install time would outlive its reason. The package's dpkg trigger
+# (debian/triggers) reloads systemd when GNOME Shell changes under it.
+#
+# /usr is all there is this early, and no program may be asked: the version is read
+# from the name of the Shell's library (14 is GNOME 46, 17 is 49, 18 is 50).
+set -eu
+lib="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50"
+shell="${HDW4S_SHELL_DIR:-/usr/lib/gnome-shell}"
+api=0
+for f in "${shell}"/libshell-*.so; do
+  n="${f##*/libshell-}"; n="${n%.so}"
+  case "${n}" in ''|*[!0-9]*) continue;; esac
+  [ "${n}" -le "${api}" ] || api="${n}"
+done
+[ "${api}" -ge 17 ] || exit 0
+# Without the second file every start would fail with a bare 226/NAMESPACE. Without
+# the settings hdw4s-session refuses by name, and "hdw4s check" says so too.
+if [ ! -r "${lib}/hdw4s-gnome50.conf" ] || [ ! -r "${lib}/proc1/cgroup" ]; then
+  echo "hdw4s-gnome50-generator: ${lib} is incomplete; no GNOME desktop can start" \
+    2>/dev/null > "${HDW4S_KMSG:-/dev/kmsg}" || :
+  exit 0
+fi
+for u in hdw4s@ hdw4s-ephemeral@; do
+  mkdir -p "$1/${u}.service.d"
+  ln -sfn "${lib}/hdw4s-gnome50.conf" "$1/${u}.service.d/50-hdw4s-gnome50.conf"
+done

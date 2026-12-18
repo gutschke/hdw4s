@@ -1,0 +1,3 @@
+# GNOME Shell changed: systemd reads the units again, and hdw4s-gnome50-generator
+# chooses the settings for the version that is there now.
+interest-noawait /usr/lib/gnome-shell

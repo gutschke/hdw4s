@@ -157,6 +157,7 @@ done
 # writes. Left behind, a reinstall came back up with stale User= and port
 # assignments for slots that had since been handed to somebody else.
 rm -f /etc/systemd/system/sockets.target.wants/hdw4s-proxy@*.socket
+rm -f /etc/systemd/system-generators/hdw4s-gnome50-generator
 rm -rf /etc/systemd/system/hdw4s@*.service.d \
        /etc/systemd/system/hdw4s-ephemeral@*.service.d \
        /etc/systemd/system/hdw4s-proxy@*.service.d \

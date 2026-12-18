@@ -126,13 +126,20 @@ def say(msg):
 def unit_facts(unit, run=subprocess.run):
     out = run(["systemctl", "show", "-p", "ActiveState", "-p", "MainPID",
                "-p", "ExecMainPID", "-p", "ControlGroup",
+               "-p", "DelegateSubgroup",
                "-p", "ExecMainStartTimestampMonotonic", "--", unit],
               capture_output=True, text=True, check=False).stdout
     f = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+    # Where systemd starts the main process: the unit's own cgroup, or the one
+    # subgroup the unit names for it (a GNOME 50 desktop, whose user manager
+    # has the others). Only a process started there can still be there unmoved.
+    cgroup, sub = f.get("ControlGroup", ""), f.get("DelegateSubgroup", "")
+    if cgroup and sub:
+        cgroup = "%s/%s" % (cgroup, sub)
     return {"state": f.get("ActiveState", ""),
             "main": int(f.get("MainPID") or 0),
             "execmain": int(f.get("ExecMainPID") or 0),
-            "cgroup": f.get("ControlGroup", ""),
+            "cgroup": cgroup,
             "started": int(f.get("ExecMainStartTimestampMonotonic") or 0) / 1e6}
 
 

@@ -62,6 +62,10 @@ dconf/gnome50            usr/share/hdw4s/dconf
 # The log out button, a GNOME Shell extension. Under our own directory and not in
 # /usr/share/gnome-shell: only hdw4s's GNOME 50 desktops look here.
 gnome50/gnome-shell/extensions/logout-button@hdw4s/* usr/lib/hdw4s/gnome50/gnome-shell/extensions/logout-button@hdw4s
+# What a GNOME 50 desktop sees as PID 1's cgroup (gnome50/hdw4s-gnome50.conf).
+gnome50/proc1/cgroup     usr/lib/hdw4s/gnome50/proc1
+gnome50/hdw4s-gnome50.conf usr/lib/hdw4s/gnome50
+hdw4s-gnome50-generator  usr/lib/systemd/system-generators
 chrome-policies/hdw4s-ephemeral.json  etc/hdw4s/chrome-policies
 chrome-policies/hdw4s-author.json     etc/hdw4s/chrome-policies
 chrome-author-policy.json etc/hdw4s

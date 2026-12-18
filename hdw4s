@@ -1202,12 +1202,12 @@ check_shared() {
 # 26.04 the package installed, updated and passed. Asked of every slot's own
 # HDW4S_SESSION, and of the machine's when there is no slot yet. Sets GNOME_BAD.
 check_gnome() {
-  local version major unit delegate wanted='' inst
+  local version major unit delegate need='no' wanted='' inst f stale=''
   GNOME_BAD=0
   version="$(gnome-shell --version 2>/dev/null)" || return 0
   version="${version##* }"; major="${version%%.*}"
   case "${major}" in ''|*[!0-9]*) return 0;; esac
-  [ "${major}" -ge 49 ] || return 0
+  [ "${major}" -lt 49 ] || need='yes'
   while read -r _ inst _; do
     [ -n "${inst}" ] || continue
     case "$(setting_of "${inst}" HDW4S_SESSION gnome-session)" in
@@ -1221,13 +1221,31 @@ check_gnome() {
   fi
   for unit in ${wanted}; do
     delegate="$(systemctl show -p Delegate --value "${unit}" 2>/dev/null || :)"
-    [ "${delegate}" = 'yes' ] || GNOME_BAD=$(( GNOME_BAD + 1 ))
+    # Nothing readable is a fault only where the settings are needed.
+    [ "${delegate}" = 'yes' ] || delegate='no'
+    [ "${delegate}" = "${need}" ] || GNOME_BAD=$(( GNOME_BAD + 1 ))
   done
-  [ "${GNOME_BAD}" -eq 0 ] || printf '%s\n' \
-    "hdw4s: no GNOME desktop can start here: this machine has GNOME ${version}." \
-    '  From GNOME 49 on a desktop needs a user manager of its own, which this' \
-    '  installation does not set up, so it fails at every start. Set' \
-    '  HDW4S_SESSION to one that runs on X11, such as startxfce4.' >&2
+  # From before the package carried these settings, or put back with a snapshot.
+  for f in "${HDW4S_UNITDIR:-/etc/systemd/system}"/hdw4s{,-ephemeral}@.service.d/gnome50.conf; do
+    [ ! -e "${f}" ] || stale="${stale} ${f}"
+  done
+  if [ "${GNOME_BAD}" -ne 0 ] && [ "${need}" = 'yes' ]; then
+    printf '%s\n' \
+      "hdw4s: no GNOME desktop can start here: this machine has GNOME ${version}." \
+      '  From GNOME 49 on a desktop needs a user manager of its own, and the settings' \
+      '  for that are not in force. Run "systemctl daemon-reload" and check again; if' \
+      '  that does not help, reinstall hdw4s.' >&2
+  elif [ "${GNOME_BAD}" -ne 0 ]; then
+    printf '%s\n' \
+      "hdw4s: no GNOME desktop can start here: this machine has GNOME ${version}," \
+      '  and its desktops are given the settings of GNOME 49 and newer. Run' \
+      '  "systemctl daemon-reload" and check again.' >&2
+  fi
+  [ -z "${stale}" ] || {
+    GNOME_BAD=$(( GNOME_BAD + 1 ))
+    echo "hdw4s: left over from a test, and overriding the package's own settings:${stale}" >&2
+    echo '  Delete it and run "systemctl daemon-reload".' >&2
+  }
 }
 
 cmd_check() {

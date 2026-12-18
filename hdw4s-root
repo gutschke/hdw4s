@@ -67,6 +67,37 @@ def desktop_unit(text):
     return None
 
 
+def unit_by_manager():
+    """The name of the system unit this process is in, asked of PID 1, or None.
+
+    On GNOME 50 a desktop has a cgroup namespace, and /proc/self/cgroup then starts
+    at the desktop: its unit's name is not in it. This tool took that for "outside"
+    and ran the command in the sandbox, where the system is read-only (2026-12-17:
+    "apt install" failed). PID 1 is asked about the caller, busctl, which is where
+    this process is; nothing the desktop's user can set takes part in the answer."""
+    try:
+        r = subprocess.run(["busctl", "--system", "call", "org.freedesktop.systemd1",
+                            "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+                            "GetUnitByPID", "u", "0"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.fullmatch(rb'o "/org/freedesktop/systemd1/unit/(\w+)"\s*', r.stdout)
+    if r.returncode != 0 or not m:
+        return None
+    return re.sub(r"_([0-9a-f]{2})", lambda x: chr(int(x.group(1), 16)), m.group(1).decode())
+
+
+def in_namespace(text):
+    """Does this cgroup line start somewhere other than the machine's own root?
+    There every process is below a slice or a scope, or in the root itself."""
+    for line in text.splitlines():
+        if line.startswith("0::/"):
+            top = line[4:].split("/")[0]
+            return bool(top) and not top.endswith((".slice", ".scope"))
+    return False
+
+
 def command_of(args):
     """The command to run: what follows "--", or root's shell."""
     if not args:
@@ -122,9 +153,17 @@ def main(argv):
         return 2
     try:
         with open(CGROUP) as f:
-            where = desktop_unit(f.read())
+            text = f.read()
     except OSError:
-        where = None
+        text = ""
+    where = desktop_unit(text)
+    if where is None:
+        name = unit_by_manager()
+        if name is None and in_namespace(text):
+            say("this is inside a sandbox, and systemd does not say which; "
+                "not running the command in here")
+            return 1
+        where = desktop_unit("0::/%s" % name) if name else None
     if where and where[1]:
         say("not offered in an ephemeral desktop")
         return 1

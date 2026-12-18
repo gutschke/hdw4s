@@ -114,9 +114,18 @@ skip() { echo "ok" >> "${RESULTS}"; printf '  skip %s (%s)\n' "$1" "$2"; }
 # A sandbox with the CLI's functions loaded and every path it writes to
 # redirected somewhere disposable. The dispatcher is cut off so that sourcing
 # does not run a command.
+# The CLI's functions, for a group to source. hdw4s check asks the real
+# gnome-shell for its version, and on a machine with GNOME 50 every test of it
+# saw a GNOME that cannot start and went red. So a group gets no GNOME, unless
+# it defines gnome-shell itself after sourcing.
+cli_lib() {
+  sed '/^case "${1:-}" in/,$d' "${ROOT}/hdw4s"
+  echo 'gnome-shell() { return 127; }'
+}
+
 sandbox() {
   SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
-  sed '/^case "${1:-}" in/,$d' "${ROOT}/hdw4s" > "${SB}/lib.sh"
+  cli_lib > "${SB}/lib.sh"
   mkdir -p "${SB}/etc" "${SB}/dropin" "${SB}/profiles"
   # Written here, sourced at a group's top level, never from a function:
   # "declare -A" inside a function is local to it, so sourcing hdw4s from a
@@ -4420,7 +4429,7 @@ echo '== an isolated desktop keeps its data in the home and only the short list 
   is  'unset XDG_DATA_DIRS: the service directory goes before the specification'"'"'s default' \
       "$(grep '^DIRS=' <<<"${out}")" "DIRS=${T}/r/hdw4s-share:/usr/local/share:/usr/share"
   is  'the indexer'"'"'s shadow is in the service directory' \
-      "$(find "${T}/r/hdw4s-share/dbus-1/services" -name '*Tracker3*' | wc -l)" '2'
+      "$(find "${T}/r/hdw4s-share/dbus-1/services" \( -name '*Tracker3*' -o -name '*LocalSearch3*' \) | wc -l)" '4'
   is  'and nothing is written into the home'"'"'s data directory' \
       "$(find "${T}/h/.local/share" -mindepth 1 2>/dev/null | wc -l)" '0'
   is  'the keyring'"'"'s D-Bus shadow runs the machine'"'"'s own command with this machine'"'"'s data' \
@@ -4429,7 +4438,7 @@ echo '== an isolated desktop keeps its data in the home and only the short list 
   is  'without SystemdService, which would hand it to a manager there is none of' \
       "$(grep -c '^SystemdService=' "${T}/r/hdw4s-share/dbus-1/services/org.freedesktop.secrets.service")" '0'
   is  'every service that starts the daemon is shadowed, found by its Exec -- the portal'"'"'s too' \
-      "$(find "${T}/r/hdw4s-share/dbus-1/services" -type f ! -name '*Tracker3*' -printf '%f\n' | sort | tr '\n' ' ')" \
+      "$(find "${T}/r/hdw4s-share/dbus-1/services" -type f ! -name '*Tracker3*' ! -name '*LocalSearch3*' -printf '%f\n' | sort | tr '\n' ' ')" \
       'org.freedesktop.impl.portal.Secret.service org.freedesktop.secrets.service '
   is  'and the portal'"'"'s runs with this machine'"'"'s data' \
       "$(grep -c "^Exec=/usr/bin/env XDG_DATA_HOME=${T}/p/data /usr/bin/gnome-keyring-daemon" "${T}/r/hdw4s-share/dbus-1/services/org.freedesktop.impl.portal.Secret.service")" '1'
@@ -4639,6 +4648,16 @@ echo '== hdw4s check names a GNOME that cannot start here =='
   STUB_GNOME=46.0; is 'GNOME 46: nothing to say' "$(chk)" 'bad=0'
   STUB_GNOME=50.1; has 'GNOME 50 with no slot yet is named' "$(chk)" "${said}"
   STUB_DELEGATE=yes; is 'RED ARM: where the unit is delegated it is not' "$(chk)" 'bad=0'; STUB_DELEGATE=no
+  STUB_GNOME=46.0; STUB_DELEGATE=yes
+  has 'GNOME 46 given the settings of GNOME 49 is named too' "$(chk)" 'given the settings of GNOME 49'
+  STUB_DELEGATE='active'
+  is  'GNOME 46: an answer that is not "yes" is no fault' "$(chk)" 'bad=0'
+  STUB_DELEGATE=no; HDW4S_UNITDIR="${SB}/units"; mkdir -p "${HDW4S_UNITDIR}/hdw4s-ephemeral@.service.d"
+  is  'an empty drop-in directory is nothing' "$(chk)" 'bad=0'
+  : > "${HDW4S_UNITDIR}/hdw4s-ephemeral@.service.d/gnome50.conf"
+  has 'a hand-made copy of the settings is named' "$(chk)" "${HDW4S_UNITDIR}/hdw4s-ephemeral@.service.d/gnome50.conf"
+  has 'and counted' "$(chk)" 'bad=1'
+  rm "${HDW4S_UNITDIR}/hdw4s-ephemeral@.service.d/gnome50.conf"; STUB_GNOME=50.1
   printf '%s\n' 'HDW4S_SESSION=startxfce4' > "${CONF}"
   is  'a machine that runs another desktop is not accused' "$(chk)" 'bad=0'
   printf '%s\n' '# rows' '0 alice desktop' '1 bob desktop' > "${SLOTS}"
@@ -4653,6 +4672,36 @@ echo '== hdw4s check names a GNOME that cannot start here =='
   out="$( ( cd "${SB}/cwd" && cmd_check ) 2>&1 )"; rc=$?
   is  'and red with no slot table' "${rc}" '1'
   hasnt 'without blaming /shared' "${out}" 'wrong with /shared'
+)
+
+echo '== the settings of GNOME 49 and newer follow the GNOME that is installed =='
+# Real: the generator, run as systemd runs it. Stood in for: the Shell's directory.
+# That systemd takes the result, and dpkg fires the trigger, takes a machine.
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  mkdir -p "${T}/lib/gnome50"; cp -r "${ROOT}/gnome50/proc1" "${ROOT}/gnome50/hdw4s-gnome50.conf" "${T}/lib/gnome50"
+  gen() {  # $1 the generator, then the libraries there; prints what units get the settings
+    local g="$1" f; shift; rm -rf "${T}/shell" "${T}/out"; mkdir "${T}/shell" "${T}/out"
+    for f; do : > "${T}/shell/libshell-${f}.so"; done
+    HDW4S_LIBDIR="${T}/lib" HDW4S_SHELL_DIR="${T}/shell" HDW4S_KMSG="${T}/log" \
+      "${g}" "${T}/out" "${T}/out" "${T}/out" || echo "rc $?"
+    ( cd "${T}/out" && cat /dev/null ./*/50-hdw4s-gnome50.conf 2>/dev/null | grep -c '^Delegate=yes' ); }
+  G="${ROOT}/hdw4s-gnome50-generator"
+  is 'GNOME 46: neither unit' "$(gen "${G}" 14)" '0'
+  is 'GNOME 48: neither' "$(gen "${G}" 16)" '0'
+  is 'no GNOME: neither' "$(gen "${G}")" '0'
+  is 'a library with no number: neither' "$(gen "${G}" test)" '0'
+  is 'GNOME 49: both' "$(gen "${G}" 17)" '2'
+  is 'GNOME 50: both' "$(gen "${G}" 18)" '2'
+  is 'in the middle of an upgrade the newer one counts' "$(gen "${G}" 14 18)" '2'
+  sed 's/-ge 17/-ge 14/' "${G}" > "${T}/wrong"; chmod +x "${T}/wrong"
+  is 'RED ARM: one that asks for too little is caught' "$(gen "${T}/wrong" 14)" '2'
+  rm "${T}/lib/gnome50/proc1/cgroup"
+  is 'with a file missing neither unit gets them' "$(gen "${G}" 18)" '0'
+  has 'and the log says so' "$(cat "${T}/log")" 'is incomplete'
+  is 'the package ships all three parts' \
+     "$(grep -cE '^(gnome50/hdw4s-gnome50.conf +usr/lib/hdw4s/gnome50|gnome50/proc1/cgroup +usr/lib/hdw4s/gnome50/proc1|hdw4s-gnome50-generator +usr/lib/systemd/system-generators)$' "${ROOT}/debian/install")" '3'
+  is 'and asks dpkg to tell it when GNOME Shell changes' \
+     "$(grep -v '^#' "${ROOT}/debian/triggers")" 'interest-noawait /usr/lib/gnome-shell'
 )
 
 echo '== where a desktop prints: the browser, unless a named one is told otherwise =='
@@ -8540,7 +8589,7 @@ echo '== a pool that cannot hand out a desktop is not a healthy pool =='
 # would be switched off within a week -- so each state is broken, seen red, and
 # repaired, seen green, against the same sandbox.
 ( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
-  sed '/^case "${1:-}" in/,$d' "${ROOT}/hdw4s" > "${SB}/lib.sh"
+  cli_lib > "${SB}/lib.sh"
   HDW4S_ETCDIR="${SB}/etc"; mkdir -p "${HDW4S_ETCDIR}"
   SLOTS="${HDW4S_ETCDIR}/instances"
   RUNDIR="${SB}/run"
@@ -9322,6 +9371,32 @@ org.gnome.Shell@.service.d org.gnome.Shell@user.service.d'
   is 'GNOME 46 never gets here' "$(awk '/^  exec dbus-run-session -- / { x = NR } /^logout_(button|in_menu) \|\|$/ { if (x) n++ } END { print n + 0 }' "${ROOT}/hdw4s-session")" '2'
 )
 
+echo '== programs of a GNOME 50 desktop draw on the GPU it was given =='
+# WHAT IS REAL AND WHAT IS STOOD IN FOR. Real: gpu_for_programs of hdw4s-session.
+# Stood in for: the render node, by links to /dev/null and to nothing. Nothing here
+# shows that a driver works; that takes a machine with a GPU.
+(
+  T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  fn="$(sed -n '/^gpu_for_programs() {/,/^}/p' "${ROOT}/hdw4s-session")"
+  mkdir "${T}/none" "${T}/gone" "${T}/file" "${T}/second" "${T}/card"
+  ln -s /nonexistent "${T}/gone/renderD128"; echo x > "${T}/file/renderD128"
+  ln -s /nonexistent "${T}/second/renderD128"; ln -s /dev/null "${T}/second/renderD129"
+  ln -s /dev/null "${T}/card/card0"
+  draws() {  # <function> <directory>: software, or gpu
+    HDW4S_DRI="${T}/$2" LIBGL_ALWAYS_SOFTWARE=1 bash -euc "$1"'
+      gpu_for_programs; echo "${LIBGL_ALWAYS_SOFTWARE:+software}${LIBGL_ALWAYS_SOFTWARE-gpu}"' | sed 's/software1/software/'
+  }
+  is 'a node it can open: on the GPU'              "$(draws "${fn}" second)" 'gpu'
+  is 'no node: in software, as before'             "$(draws "${fn}" none)" 'software'
+  is 'a node that is gone, or no device: likewise' "$(draws "${fn}" gone) $(draws "${fn}" file)" 'software software'
+  is 'a display node alone is no render node'      "$(draws "${fn}" card)" 'software'
+  is 'and asking makes no file in an empty directory' "$(find "${T}/none" -mindepth 1 | wc -l)" '0'
+  is 'RED ARM: one that does not ask for a device is caught' \
+     "$(draws "${fn/\[ -c \"\$\{node\}\" \] && /}" none) $(find "${T}/none" -mindepth 1 | wc -l)" 'gpu 1'
+  is 'asked before the user manager starts, after GNOME 46 has left' \
+     "$(awk '/^  exec dbus-run-session -- / { x = NR } /^gpu_for_programs$/ && x { g = NR } /exec \/usr\/lib\/systemd\/systemd --user/ && g { print "yes"; exit }' "${ROOT}/hdw4s-session")" 'yes'
+)
+
 echo '== the teardown ends a desktop that is still starting =='
 # THE DEFECT, measured on production 2026-09-27: a GNOME logout with the tab open,
 # the tab's reconnect socket-activated a fresh desktop in the slot, the router asked
@@ -9571,6 +9646,10 @@ echo '== every runtime file is under /run/hdw4s, and nothing names the old place
   # mount, never given an age.
   is 'tmpfiles makes /run/hdw4s root'"'"'s and 0755, with no age' \
      "$(grep -cx 'd /run/hdw4s 0755 root root -' "${ROOT}/hdw4s-tmpfiles.conf")" '1'
+  # And session/ before any desktop has made it: the router reads occupancy there, and without it the first visitor
+  # after a boot was connected before the start was asked for, and refused (seen on 2026-12-16).
+  is 'tmpfiles makes /run/hdw4s/session at boot, root'"'"'s and 0755, with no age' \
+     "$(grep -cx 'd /run/hdw4s/session 0755 root root -' "${ROOT}/hdw4s-tmpfiles.conf")" '1'
   # The sessions' runtime directories sit in session/, in both kinds of unit.
   for u in hdw4s@.service hdw4s-ephemeral@.service; do
     is "${u} puts its runtime directory under session/" \
@@ -9823,6 +9902,52 @@ echo '== the unit wires the ledger as measured: writer after, check in the main 
      "$( { cat "${e}"; echo 'ExecStopPost=-!/usr/lib/hdw4s/hdw4s-ledger record %i'; } | grep -c 'hdw4s-ledger')" '1'
 )
 
+echo '== what is switched off stays off on GNOME 50, and what a person set to start starts =='
+# GNOME 50 starts programs as user units. On 2026-12-16 the welcome window covered every visitor's desktop, the
+# indexer ran though it was off, a second keyring daemon had the home's data directory, and no autostart entry was read.
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  fn="$(sed -n '/^masked_units() {/,/^}/p' "${ROOT}/hdw4s-session")"
+  has 'the list of masked units is found' "${fn}" 'gnome-remote-desktop.service'
+  # shellcheck disable=SC2086
+  m() { env -i PATH="${PATH}" "$@" bash -c "${fn}"$'\n''masked_units' | grep -vE '^(gnome-remote-desktop|xdg-desktop-portal)' | tr '\n' ' '; }
+  is 'a visitor: no welcome window, no indexer, its own keyring left alone' \
+     "$(m HDW4S_SESSION_TYPE=ephemeral HDW4S_ISOLATION=profile HDW4S_LOCAL_DATA=/h/d XDG_DATA_HOME=/h/d)" \
+     'gnome-initial-setup-first-login.service gnome-initial-setup-upgrade-login.service localsearch-3.service localsearch-control-3.service '
+  is 'a named desktop: no second keyring daemon on the home'"'"'s data; its first-run window stays' \
+     "$(m HDW4S_SESSION_TYPE=persistent HDW4S_ISOLATION=profile HDW4S_LOCAL_DATA=/p/data XDG_DATA_HOME=/h/d)" \
+     'localsearch-3.service localsearch-control-3.service gnome-keyring-daemon.service gnome-keyring-daemon.socket '
+  is 'HDW4S_INDEXING=on leaves the indexer' \
+     "$(m HDW4S_ISOLATION=profile HDW4S_INDEXING=on HDW4S_LOCAL_DATA=/h/d XDG_DATA_HOME=/h/d)" ''
+  is 'without a profile of its own nothing of the account'"'"'s is switched off' "$(m HDW4S_ISOLATION=none XDG_DATA_HOME=/h/d)" ''
+  has 'every unit on the list is masked' "$(cat "${ROOT}/hdw4s-session")" 'done < <(masked_units)'
+
+  # systemd's own generator, on the directory the manager is given.
+  gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
+  line="$(sed -n '/^for seen in /,/^done$/p' "${ROOT}/hdw4s-session")"
+  has 'the manager is given the autostart directory' "${line}" 'hdw4s-manager-config/'
+  # What the first-run window's units test there (ConditionPathExists=!%E/gnome-initial-setup-done).
+  mkdir -p "${T}/m/hdw4s-manager-config" "${T}/c"
+  seen_done() { if [ -e "${T}/m/hdw4s-manager-config/gnome-initial-setup-done" ]; then echo yes; else echo no; fi; }
+  rt="${T}/m" XDG_CONFIG_HOME="${T}/c" bash -c "${line}"
+  is 'a first-run window not completed yet is seen as that' "$(seen_done)" 'no'
+  : > "${T}/c/gnome-initial-setup-done"
+  is 'and a completed one, so it does not come back' "$(seen_done)" 'yes'
+  if [ -x "${gen}" ]; then
+    mkdir -p "${T}/p/autostart" "${T}/p/systemd/user" "${T}/etc/autostart" "${T}/rt/hdw4s-manager-config"
+    for n in mine:p shared:etc off:etc; do
+      printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=x' 'Exec=/bin/true' > "${T}/${n#*:}/autostart/${n%:*}.desktop"; done
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=x' 'Hidden=true' > "${T}/p/autostart/off.desktop"
+    units() { rm -rf "${T}/late"; mkdir -p "${T}/late"
+      env -i PATH="${PATH}" HOME="${T}/h" XDG_CURRENT_DESKTOP=GNOME XDG_CONFIG_DIRS="${T}/etc" XDG_CONFIG_HOME="${T}/rt/hdw4s-manager-config" \
+        "${gen}" "${T}/late" "${T}/late" "${T}/late" 2>"${T}/err"
+      (cd "${T}/late" && ls -- *.service 2>/dev/null) | tr '\n' ' '; }
+    is 'RED ARM: without it a person'"'"'s entry is missed and a hidden one started' "$(units)" 'app-off@autostart.service app-shared@autostart.service '
+    rt="${T}/rt" XDG_CONFIG_HOME="${T}/p" bash -c "${line}"
+    is 'with it the person'"'"'s program starts and the hidden one does not' "$(units)" 'app-mine@autostart.service app-shared@autostart.service '
+    is 'and nothing else of the profile is seen there' "$(cd "${T}/rt/hdw4s-manager-config" && printf '%s ' *)" 'autostart gnome-initial-setup gnome-initial-setup-done '
+  else for n in 1 2 3; do skip "the autostart units, ${n} of 3" 'no systemd-xdg-autostart-generator here'; done; fi
+)
+
 echo '== stopping a GNOME 50 desktop does not wait 90 s for a user manager that is stuck =='
 # THE DEFECT, 2026-12-13 and 2026-12-16 on the test desktop: a stop that takes
 # 0.2 s took 90 s. systemd's second TERM killed the shell of a socket's
@@ -9854,22 +9979,23 @@ echo '== stopping a GNOME 50 desktop does not wait 90 s for a user manager that 
   stuck='trap "" TERM; while :; do sleep 0.1; done'
   alive() { kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
 
+  own="user@$(id -u).service"
   in_cg '/../session' "${stuck}"; beside="${pid}"
-  in_cg '/../../hdw4s@bob.service/desktop/init.scope' "${stuck}"; other="${pid}"
+  in_cg "/../../hdw4s@bob.service/${own}/init.scope" "${stuck}"; other="${pid}"
   end
   is 'a desktop with nothing left is over at once' "${rc} $(( ms < 1500 ))" '0 1'
   has 'and the journal says so' "${out}" 'the desktop was gone after'
 
   # The stuck manager: deaf to TERM, nothing beside it.
-  in_cg '/../desktop/init.scope' "${stuck}"; mgr="${pid}"; sleep 0.2
+  in_cg "/../${own}/init.scope" "${stuck}"; mgr="${pid}"; sleep 0.2
   end
   is 'a manager alone and stuck does not keep the stop' "${rc} $(( ms < 5000 ))" '0 1'
   is 'because it was killed' "$(sleep 0.2; alive "${mgr}")" 'gone'
   has 'and the journal says that it was stuck' "${out}" 'its user manager killed (stuck'
 
   # A program that needs longer than the two seconds to save: never cut short.
-  in_cg '/../desktop/app.slice/editor.scope' "sleep 3; echo saved > '${T}/saved'"
-  in_cg '/../desktop/init.scope' "while [ ! -e '${T}/saved' ]; do sleep 0.1; done"
+  in_cg "/../${own}/app.slice/editor.scope" "sleep 3; echo saved > '${T}/saved'"
+  in_cg "/../${own}/init.scope" "while [ ! -e '${T}/saved' ]; do sleep 0.1; done"
   sleep 0.2; end
   is 'a program still saving is waited for' "$(cat "${T}/saved" 2>/dev/null)" 'saved'
   hasnt 'and nobody is killed' "${out:-no output}" 'killed'
@@ -9877,7 +10003,7 @@ echo '== stopping a GNOME 50 desktop does not wait 90 s for a user manager that 
 
   # Without a cgroup namespace the same desktop reads as a full path.
   echo '0::/hdw4s.slice/hdw4s@al.service/.control' > "${T}/proc/self/cgroup"
-  in_cg '/hdw4s.slice/hdw4s@al.service/desktop/init.scope' "${stuck}"; mgr="${pid}"; sleep 0.2
+  in_cg "/hdw4s.slice/hdw4s@al.service/${own}/init.scope" "${stuck}"; mgr="${pid}"; sleep 0.2
   end
   is 'its full path is recognised too' "${rc} $(sleep 0.2; alive "${mgr}")" '0 gone'
   echo '0::/user.slice' > "${T}/proc/self/cgroup"; end
@@ -9918,6 +10044,18 @@ echo '== stopping a GNOME 50 desktop does not wait 90 s for a user manager that 
      "$(grep -cx 'SuccessExitStatus=SIGTERM' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '1'
   is 'the units GNOME 46 uses do not' \
      "$(cat "${ROOT}/hdw4s@.service" "${ROOT}/hdw4s-ephemeral@.service" | grep -cE 'end-desktop|^SuccessExitStatus=.*SIG')" '0'
+
+  # X11 programs hang unless systemd's library can name a process's unit: that takes
+  # the cgroup name logind would use, and a /proc/1/cgroup inside this namespace.
+  # Whether the library then answers takes a real unit; nothing here shows it.
+  is "the desktop's cgroup has the name logind would give it" \
+     "$(unit_cg=/x; eval "$(grep '^desktop_cg=' "${ROOT}/hdw4s-session")"; echo "${desktop_cg}")" "/x/user@$(id -u).service"
+  one="$(sed -n 's,^BindReadOnlyPaths=/usr/lib/hdw4s/\(.*\):/proc/1$,\1,p' "${ROOT}/gnome50/hdw4s-gnome50.conf")"
+  is 'PID 1 reads as it would on any machine, and nothing else of it is there' \
+     "$(ls -A "${ROOT}/${one:-nowhere}") $(cat "${ROOT}/${one:-nowhere}/cgroup")" 'cgroup 0::/init.scope'
+  is 'the package puts it where the drop-in looks' \
+     "$(awk -v f="${one}/cgroup" '$1 == f { print $2 }' "${ROOT}/debian/install")" "usr/lib/hdw4s/${one}"
+  is 'and so does install.sh' "$(grep -cE "^ +(\"[$][{]dst[}]/${one}\" .*|${one}/cgroup)$" "${ROOT}/install.sh")" '2'
 )
 
 echo '== a latched desktop gets a page that says so; anything else, the ordinary one =='
@@ -10285,7 +10423,7 @@ echo '== hdw4s check sees a named desktop that will not start =='
 # loop looked only at running ones, so the owner's latched desktop left this
 # command -- and its timer -- green.
 ( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
-  sed '/^case "${1:-}" in/,$d' "${ROOT}/hdw4s" > "${SB}/lib.sh"
+  cli_lib > "${SB}/lib.sh"
   HDW4S_ETCDIR="${SB}/etc"; mkdir -p "${HDW4S_ETCDIR}" "${SB}/ledger"
   RUNDIR="${SB}/run"
   HDW4S_INCARNATION_DIR="${SB}/run/incarnation"
@@ -10476,7 +10614,7 @@ echo '== exec: the desktop entered is the one systemd started, never the occupan
   # come from systemd's main process, the environment from its direct child,
   # and each is checked. A fake /proc stands in; every arm names its case.
   out="$(python3 - "${ROOT}/hdw4s-enter" "${ROOT}/hdw4s-session-environment" <<'PY'
-import importlib.machinery, importlib.util, os, sys, tempfile
+import importlib.machinery, importlib.util, os, sys, tempfile, types
 l = importlib.machinery.SourceFileLoader("enter", sys.argv[1])
 e = importlib.util.module_from_spec(importlib.util.spec_from_loader("enter", l)); l.exec_module(e)
 CG = "/hdw4s.slice/hdw4s-ephemeral@_hdw4s_0.service"
@@ -10516,6 +10654,22 @@ run("permit", {10: MAIN, 11: (5, 1, 900, CG, BUS)}, {10: [11]})
 run("forged", {10: MAIN, 11: (6, 2, 900, CG, BUS)}, {10: [11]})
 # Same namespaces, but a grandchild: the occupant's process, never chosen.
 run("grandchild", {10: MAIN, 11: (5, 1, 900, CG, []), 12: (5, 1, 900, CG, BUS)}, {10: [11], 11: [12]})
+# GNOME 50: systemd starts the main process in a subgroup (DelegateSubgroup=). There it is entered; one level up, or in another
+# subgroup, where only the occupant could have moved it, it is not.
+def sub(name, at, child=CG + "/session"):
+    facts = e.unit_facts("u", run=lambda *a, **k: types.SimpleNamespace(stdout="ActiveState=active\nMainPID=10\nExecMainPID=10\n"
+        "ControlGroup=%s\nDelegateSubgroup=session\nExecMainStartTimestampMonotonic=100000000\n" % CG))
+    with tempfile.TemporaryDirectory() as t:
+        proc(t, {10: (5, 1, 900, at, ["DCONF_PROFILE"]), 11: (5, 1, 900, child, BUS)}, {10: [11]})
+        try:
+            m, src, pa, pb = e.choose("u", proc=t, facts=lambda u: facts, pidfd_open=lambda p: os.pidfd_open(os.getpid()))
+            os.close(pa); os.close(pb); print(name, "chose", m, src)
+        except e.Refusal:
+            print(name, "refused")
+sub("subgroup", CG + "/session")
+sub("subgroup-up", CG)
+sub("subgroup-moved", CG + "/desktop")
+sub("subgroup-child", CG + "/session", CG + "/desktop/app.slice")
 run("othercg", {10: (5, 1, 900, "/elsewhere", ["DCONF_PROFILE"]), 11: (5, 1, 900, CG, BUS)}, {10: [11]})
 run("userns", {10: (5, 2, 900, CG, ["DCONF_PROFILE"]), 11: (5, 2, 900, CG, BUS)}, {10: [11]})
 run("inactive", {10: MAIN, 11: (5, 1, 900, CG, BUS)}, {10: [11]}, state="inactive")
@@ -10556,6 +10710,10 @@ PY
   has 'RED: a child in a namespace of its own is refused'        "${out}" 'forged refused'
   has 'RED: an occupant-started grandchild is never chosen'      "${out}" 'grandchild refused'
   has 'RED: a main process outside the unit cgroup is refused'   "${out}" 'othercg refused'
+  has 'GNOME 50: the main process in its delegated subgroup is entered' "${out}" 'subgroup chose 10 11'
+  has 'RED: a main process outside that subgroup is refused'     "${out}" 'subgroup-up refused'
+  has 'RED: a main process moved to another subgroup is refused' "${out}" 'subgroup-moved refused'
+  has 'RED: a child from the desktop'"'"'s own subgroup is never chosen' "${out}" 'subgroup-child refused'
   has 'RED: a main process in another user namespace is refused' "${out}" 'userns refused'
   has 'a desktop that is not running is refused, never started'  "${out}" 'inactive refused'
   has 'RED: a main process moved away from the one systemd forked' "${out}" 'moved refused'
@@ -11135,6 +11293,24 @@ echo '== hdw4s-root: root on the machine from a named desktop =='
   is  'an ephemeral desktop is refused' "${rc}" '1'
   has 'and told so' "${out}" 'not offered in an ephemeral desktop'
   out="$("${R}" --bogus 2>&1)"; is 'a malformed command line is a usage error' "$?" '2'
+  # GNOME 50: a cgroup namespace hides the unit's name, so PID 1 is asked. Stood in
+  # for: busctl, by a script that answers what is in a file, or fails without one.
+  mkdir "${SB}/bin"; printf '#!/bin/sh\ncat "%s/answer"\n' "${SB}" > "${SB}/bin/busctl"; chmod +x "${SB}/bin/busctl"
+  printf '0::/user@1000.service/app.slice/vte.scope\n' > "${SB}/cg-ns"
+  hidden() { HDW4S_ROOT_CGROUP="${SB}/cg-ns" PATH="${SB}/bin:${PATH}" "${R}" -- true 2>&1; echo "rc $?"; }
+  out="$(hidden)"
+  has 'in a sandbox that nobody can name, nothing is run in there' "${out}" 'not running the command in here'
+  is  'and that is a failure' "$(tail -1 <<<"${out}")" 'rc 1'
+  echo 'o "/org/freedesktop/systemd1/unit/hdw4s_2dephemeral_40_5fhdw4s_5f0_2eservice"' > "${SB}/answer"
+  has 'an ephemeral desktop is refused there too' "$(hidden)" 'not offered in an ephemeral desktop'
+  echo 'o "/org/freedesktop/systemd1/unit/hdw4s_40al_2dice_2eservice"' > "${SB}/answer"
+  is  'the name of a named desktop is read back whole' "$(PATH="${SB}/bin:${PATH}" python3 -I - "${R}" <<'PY'
+import importlib.machinery, importlib.util, sys
+ld = importlib.machinery.SourceFileLoader("hroot", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("hroot", ld)); ld.exec_module(m)
+print(m.unit_by_manager(), *(m.in_namespace("0::" + p) for p in ("/user@1000.service/x.scope", "/", "/init.scope", "/user.slice/a.scope")))
+PY
+)" 'hdw4s@al-ice.service True False False False'
   if [ "$(id -u)" -ne 0 ]; then
     printf '0::/user.slice/user-1000.slice/session-1.scope\n' > "${SB}/cg-out"
     out="$(HDW4S_ROOT_CGROUP="${SB}/cg-out" "${R}" -- true 2>&1)"; rc=$?
@@ -11178,7 +11354,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2259  # update when tests are added; a wrong number is the point
+EXPECTED=2308  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

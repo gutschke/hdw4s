@@ -44,7 +44,37 @@ FPS = "window.fps || 0"
 LEVEL = "window.currentAudioLevel || 0"
 CLOSED = "(window.selkiesTransport||{}).readyState === 3"
 
+# The page waits for this button before it connects. A page without one is let
+# through: the checks after it say whether a desktop came.
+PRESS_START = ("(()=>{const e=document.getElementById('hdw4s-go');"
+               "if(!e||!e.getClientRects().length) return false;"
+               "e.click(); return true})()")
+
 results = []
+
+
+VEIL_GONE = ("(()=>{const e=document.getElementById('hdw4s-starting');"
+             "return !e||!e.getClientRects().length})()")
+
+
+def start(br):
+    br.wait_for(PRESS_START, lambda v: v is True, timeout=15)
+
+
+def arrived(br, wire_before, timeout=60):
+    """What came since this page was opened: chunks, frames, best frame rate.
+
+    Not a count over a few seconds: a desktop where nothing moves sends next to
+    nothing, and that is as it should be.
+    """
+    fps, deadline = 0, time.time() + timeout
+    while time.time() < deadline:
+        chunks = br.eval(CHUNKS) or 0
+        fps = max(fps, br.eval(FPS) or 0)
+        if chunks and fps and br.eval(VEIL_GONE):
+            break
+        br.pump(0.3)
+    return br.eval(CHUNKS) or 0, video_frames(br) - wire_before, fps
 
 
 def check(name, good, detail=""):
@@ -140,15 +170,16 @@ def main():
         blank, _ = picture(first, "blank")
         first.call("Page.navigate", {"url": page})
         time.sleep(2)
+        seen = video_frames(first)
+        start(first)
 
         status = first.wait_for(HIDDEN, lambda v: v is True, timeout=90)
         check("the status bar goes away, so a frame was painted", status is True,
               "" if status is True else "still showing %r" % first.eval(STATUS))
 
-        chunks, wire = moved(first)
+        chunks, wire, fps = arrived(first, seen)
         check("video is arriving", chunks > 0 and wire > 0,
               "+%d chunks in the page, +%d frames on the wire" % (chunks, wire))
-        fps = first.eval(FPS)
         check("the client reports a frame rate", (fps or 0) > 0, "fps=%s" % fps)
 
         lit, _ = picture(first, "first")
@@ -204,10 +235,12 @@ def main():
         print("\n  --- a second window takes the session over ---")
         second.start()
         check("the second window loads the session", second.open(page), page)
+        seen = video_frames(second)
+        start(second)
         st2 = second.wait_for(HIDDEN, lambda v: v is True, timeout=90)
         check("it gets a picture of its own", st2 is True,
               "" if st2 is True else "still showing %r" % second.eval(STATUS))
-        c2, w2 = moved(second)
+        c2, w2, _ = arrived(second, seen)
         check("video is arriving in the second window", c2 > 0 and w2 > 0,
               "+%d chunks, +%d frames" % (c2, w2))
 
@@ -234,10 +267,12 @@ def main():
         print("\n  --- and back again ---")
         first.call("Page.navigate", {"url": page})
         time.sleep(2)
+        seen = video_frames(first)
+        start(first)
         back = first.wait_for(HIDDEN, lambda v: v is True, timeout=90)
         check("reloading the first window takes it back", back is True,
               "" if back is True else "still showing %r" % first.eval(STATUS))
-        c1b, w1b = moved(first)
+        c1b, w1b, _ = arrived(first, seen)
         check("video is arriving in it again", c1b > 0 and w1b > 0,
               "+%d chunks, +%d frames" % (c1b, w1b))
         c2b, w2b = moved(second, 4.0)

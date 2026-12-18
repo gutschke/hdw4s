@@ -13,6 +13,11 @@ case "$1" in configure|abort-upgrade|abort-remove|abort-deconfigure)
   fi ;;
 esac
 
+# GNOME Shell was installed, upgraded or removed (debian/triggers).
+if [ "$1" = 'triggered' ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || :
+fi
+
 if [ "$1" = 'configure' ]; then
   # The relay's system group, before anything below (or debhelper's own start of
   # the slot minter) hands the stream root to it. Idempotent.
