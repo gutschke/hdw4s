@@ -82,8 +82,9 @@ Suggests: msmtp, iptables, xserver-xorg-core, xserver-xorg-video-dummy
 Description: headless GNOME desktop streamed to a web browser
  Gives an existing account on an existing machine a full GNOME desktop that is
  reachable from a browser, without containers and without a graphics card. A
- systemd template unit starts an X server on the dummy driver, a GNOME session
- and the Selkies streaming server, one instance per session.
+ systemd template unit starts a GNOME session without a monitor, on X11 or on
+ Wayland as that GNOME needs, and the Selkies streaming server, one instance per
+ session.
  .
  Each session is allocated a port from a fixed block, so a reverse proxy in
  front of the machine can be configured once from a predictable mapping. The

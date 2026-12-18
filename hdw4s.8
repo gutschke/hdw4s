@@ -46,7 +46,7 @@
 .SH "DESCRIPTION"
 \fBhdw4s\fR gives an existing account on an existing machine a full GNOME desktop that is reachable from a web browser\. It needs no graphics card and no container: the point is to reach the machine and the account that are already there\.
 .P
-Each session is a systemd unit that runs, as that user, an X server on the \fBdummy\fR driver, a GNOME session, and the Selkies streaming server\. The X server never touches a virtual terminal, a DRM device or an input device, which is what lets an ordinary account start one from a service with no seat and no login\.
+Each session is a systemd unit that runs, as that user, a GNOME session and the Selkies streaming server\. GNOME 46 runs on an X server with the \fBdummy\fR driver, GNOME 50 on Wayland without a monitor\. Neither touches a virtual terminal or an input device, which is what lets an ordinary account start one from a service with no seat and no login\.
 .P
 Sessions are expected to sit behind a reverse proxy that terminates TLS and identifies the user\. The streaming server itself runs with authentication switched off, so that a user who is already known to the proxy lands on their desktop without a second login\. See \fBREVERSE PROXY AND SECURITY\fR\.
 .SH "COMMANDS"
@@ -261,7 +261,7 @@ Two consecutive blocks are actually reserved: the first is what the reverse prox
 .IP
 There is deliberately no site\-wide default\. One existed and was removed: a shared switch for a security\-relevant setting is chosen once, inherited by every session created afterwards, and invisible at the moment it takes effect \-\- so the session that ends up without a credential is not the one anybody decided about\.
 .IP "\(bu" 4
-\fBHDW4S_SESSION\fR: The desktop to start; defaults to \fBgnome\-session\fR\. Anything that runs on X11 works, and nothing else in a session depends on the choice\. GNOME 50, which Ubuntu 26\.04 ships, removes the X11 session that the current Selkies release needs, whereas Xorg and the lighter desktops have no such plan, so changing this is the whole migration when that matters\.
+\fBHDW4S_SESSION\fR: The desktop to start; defaults to \fBgnome\-session\fR\. Anything that runs on X11 works too, and nothing else in a session depends on the choice\. GNOME 50, which Ubuntu 26\.04 ships, runs on Wayland; any other desktop needs \fBxserver\-xorg\-core\fR and \fBxserver\-xorg\-video\-dummy\fR installed there\.
 .IP "\(bu" 4
 \fBHDW4S_IDLE_DAYS\fR: How long a session may go with nobody connected before \fBreap\fR stops it\. Defaults to 7\. Measured by connections rather than by typing, so work left running is not mistaken for an idle desktop\. Connections are looked for every five minutes rather than once a day, because a desktop used only during working hours has nobody connected to it at any moment a nightly check would happen to look\.
 .IP
@@ -434,7 +434,7 @@ That split is not a compromise that can be tuned away\. Those components conflic
 .SH "DISPLAY AND PORT ALLOCATION"
 A session's TCP port comes from a slot recorded in \fB/etc/hdw4s/instances\fR\. The slot is assigned when the session is first enabled and never moves, so a reverse proxy and a firewall can both be configured against it and stay valid when accounts are added or removed\.
 .P
-The X display number is \fInot\fR allocated\. The X server picks the first free one itself and reports it back, which is the only way to claim one without a race\. Nothing outside the machine ever sees the display number, so it does not need to be predictable\.
+The X display number is \fInot\fR allocated\. Where a session has an X server of its own, that server picks the first free one itself and reports it back, which is the only way to claim one without a race\. Nothing outside the machine ever sees the display number, so it does not need to be predictable\.
 .SH "THE EPHEMERAL POOL"
 There are two kinds of session to configure: \fBnamed sessions\fR, one per person, each with its own hostname; and \fBthe ephemeral pool\fR, which grows as it is used and whose sessions nobody provisions\.
 .P
@@ -614,7 +614,7 @@ The marks refuse the same destinations, and every start proves it by trying to r
 .P
 The pasta in Ubuntu 24\.04 (passt 0\.0~git20240220) never answers a TCP keepalive probe, so a desktop's own kernel would end every idle connection that uses keepalive \-\- an idle \fBssh\fR session after about 2 hours 11 minutes\. So the first desktop to start after boot, or after passt changes, tests whether pasta answers one; this takes a few seconds, once, and desktops starting at the same time wait for that one test\. When pasta does not answer, or the test cannot tell, every desktop's namespace raises its keepalive defaults (\fBnet\.ipv4\.tcp_keepalive_time\fR and \fB_intvl\fR to 1000000 seconds, \fB_probes\fR to 255)\. That keeps a program that uses the defaults, as \fBssh\fR does; one that sets its own keepalive timing lasts 255 of its intervals instead of 9, and one that also sets its own probe count is not helped \-\- only a passt from 2024\-11 or later answers for them all\. When pasta answers, the defaults stand\. \fBhdw4s check\fR says which, and reports a running desktop that should have them raised but has not\.
 .P
-Newer passt packages than Ubuntu 24\.04's (Debian's since trixie) also ship an AppArmor profile named \fBpasta\fR, written for rootless containers, and it refuses the way hdw4s runs pasta: pasta dies without a message and the desktop has no network\. hdw4s does not refuse to start because of it, since a later profile may allow it, but when pasta fails with that profile in enforce mode the message says so, and \fBhdw4s check\fR warns before anything fails\. To set it aside, as Ubuntu 24\.04 does by not confining pasta at all:
+Newer passt packages (Ubuntu's in 26\.04, Debian's since trixie) also ship an AppArmor profile named \fBpasta\fR, written for rootless containers, and it refuses the way hdw4s runs pasta: pasta dies without a message and the desktop has no network\. hdw4s does not refuse to start because of it, since a later profile may allow it, but when pasta fails with that profile in enforce mode the message says so, and \fBhdw4s check\fR warns before anything fails\. To set it aside, as Ubuntu 24\.04 does by not confining pasta at all:
 .IP "" 4
 .nf
 ln \-s /etc/apparmor\.d/usr\.bin\.pasta /etc/apparmor\.d/disable/
@@ -713,7 +713,7 @@ Where the session's streaming server listens\. Made by \fBhdw4s\-stream@<instanc
 X server configuration for the \fBdummy\fR driver\. Deliberately not \fB/etc/X11/xorg\.conf\fR, which belongs to the machine's own display\.
 .TP
 \fB/usr/lib/hdw4s/gnome50/\fR
-The log out button's GNOME Shell extension\. Only GNOME 50 desktops read it\.
+What only GNOME 50 desktops use: the settings of their units and the log out button's GNOME Shell extension\. \fBhdw4s\-gnome50\-generator\fR, a systemd generator, puts the settings in force at boot and at every \fBsystemctl daemon\-reload\fR where the installed GNOME is 49 or newer, and nowhere else\. Do not copy them to \fB/etc\fR\.
 .TP
 \fB/var/lib/hdw4s/<instance>/\fR
 An isolated session's profile\.
@@ -811,9 +811,9 @@ One property is given up\. \fBmsmtp\fR needs the mail system listening at the mo
 .P
 This package is for machines with no screen\. A session for an account that is also logged in at a physical console on the same machine is not supported and not tested\. It is not prevented either, and no reason is known why it could not work \-\- the conflict it would cause is the one \fBHDW4S_ISOLATION=profile\fR addresses \-\- but nothing here detects it or warns about it, and two desktops writing one account's settings corrupt them rather than reporting anything\.
 .P
-A session gives GNOME a private D\-Bus, so gnome\-session cannot reach a systemd user manager and falls back to its own service manager\. Two things follow, and both are load\-bearing rather than incidental\. The desktop's components stay inside the session's control group, which is what lets \fBKillMode=control\-group\fR reap the whole desktop when the unit stops \-\- as user units they would belong to the account's \fBuser@\.service\fR and survive it\. And the package depends on that fallback existing at all: \fBGNOME 49 removes it and GNOME 50 replaces it with a hard refusal, and GNOME 50 also removes the X11 session\fR the current Selkies release needs\. Neither version works here, and the limit is on the package rather than on any optional part of it\.
+\fBGNOME 46 and GNOME 50 are the versions tested\fR, those of Ubuntu 24\.04 and 26\.04\. With both, the desktop's programs stay inside the session's control group, which is what lets a stop of the unit end all of them\. A session gives GNOME a private D\-Bus, where GNOME 46 finds no systemd user manager and starts its components itself\. GNOME 49 and newer cannot do that, so there the session runs a user manager of its own inside its unit\. The account's \fBuser@\.service\fR is not involved in either case\.
 .P
-That limit does not reach the rest of the design\. The X server, the streaming, the audio and the isolation are all indifferent to which desktop is started, so setting \fBHDW4S_SESSION\fR to one that is not being withdrawn from X11 \-\- Xfce, MATE, LXQt \-\- avoids both halves of it\. That is a smaller change than it sounds, and a much smaller one than bridging a Wayland session back onto an X11 display, which is possible but visibly a workaround\.
+GNOME 46 sometimes undoes a change of the window's size\. The picture is then cropped, out of date or black, often with \fIYour desktop is starting\fR over it, until the window changes its size again or the desktop is restarted\. GNOME 50 does not do this\.
 .P
 Snap and Flatpak applications ignore the wrappers and some of the environment used to isolate a session, so they may still share state between desktops\.
 .P

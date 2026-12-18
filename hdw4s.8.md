@@ -31,10 +31,11 @@ that is reachable from a web browser. It needs no graphics card and no
 container: the point is to reach the machine and the account that are already
 there.
 
-Each session is a systemd unit that runs, as that user, an X server on the
-`dummy` driver, a GNOME session, and the Selkies streaming server. The X server
-never touches a virtual terminal, a DRM device or an input device, which is what
-lets an ordinary account start one from a service with no seat and no login.
+Each session is a systemd unit that runs, as that user, a GNOME session and the
+Selkies streaming server. GNOME 46 runs on an X server with the `dummy` driver,
+GNOME 50 on Wayland without a monitor. Neither touches a virtual terminal or an
+input device, which is what lets an ordinary account start one from a service with
+no seat and no login.
 
 Sessions are expected to sit behind a reverse proxy that terminates TLS and
 identifies the user. The streaming server itself runs with authentication
@@ -518,10 +519,9 @@ belongs to the copy of the streaming server, of which there is one.
 
   * `HDW4S_SESSION`:
     The desktop to start; defaults to `gnome-session`. Anything that runs on
-    X11 works, and nothing else in a session depends on the choice. GNOME 50,
-    which Ubuntu 26.04 ships, removes the X11 session that the current Selkies
-    release needs, whereas Xorg and the lighter desktops have no such plan, so
-    changing this is the whole migration when that matters.
+    X11 works too, and nothing else in a session depends on the choice. GNOME 50,
+    which Ubuntu 26.04 ships, runs on Wayland; any other desktop needs
+    `xserver-xorg-core` and `xserver-xorg-video-dummy` installed there.
 
   * `HDW4S_IDLE_DAYS`:
     How long a session may go with nobody connected before `reap` stops it.
@@ -976,7 +976,8 @@ slot is assigned when the session is first enabled and never moves, so a reverse
 proxy and a firewall can both be configured against it and stay valid when
 accounts are added or removed.
 
-The X display number is *not* allocated. The X server picks the first free one
+The X display number is *not* allocated. Where a session has an X server of its
+own, that server picks the first free one
 itself and reports it back, which is the only way to claim one without a race.
 Nothing outside the machine ever sees the display number, so it does not need to
 be predictable.
@@ -1461,7 +1462,7 @@ later answers for them all. When pasta answers, the defaults stand. `hdw4s
 check` says which, and reports a running desktop that should have them raised
 but has not.
 
-Newer passt packages than Ubuntu 24.04's (Debian's since trixie) also ship an
+Newer passt packages (Ubuntu's in 26.04, Debian's since trixie) also ship an
 AppArmor profile named `pasta`, written for rootless containers, and it refuses
 the way hdw4s runs pasta: pasta dies without a message and the desktop has no
 network. hdw4s does not refuse to start because of it, since a later profile may
@@ -1666,7 +1667,10 @@ therefore open every desktop on the machine, so a session refuses to start as on
     `/etc/X11/xorg.conf`, which belongs to the machine's own display.
 
   * `/usr/lib/hdw4s/gnome50/`:
-    The log out button's GNOME Shell extension. Only GNOME 50 desktops read it.
+    What only GNOME 50 desktops use: the settings of their units and the log out
+    button's GNOME Shell extension. `hdw4s-gnome50-generator`, a systemd generator,
+    puts the settings in force at boot and at every `systemctl daemon-reload` where
+    the installed GNOME is 49 or newer, and nowhere else. Do not copy them to `/etc`.
 
   * `/var/lib/hdw4s/<instance>/`:
     An isolated session's profile.
@@ -1893,23 +1897,16 @@ work -- the conflict it would cause is the one `HDW4S_ISOLATION=profile`
 addresses -- but nothing here detects it or warns about it, and two desktops
 writing one account's settings corrupt them rather than reporting anything.
 
-A session gives GNOME a private D-Bus, so gnome-session cannot reach a systemd
-user manager and falls back to its own service manager. Two things follow, and
-both are load-bearing rather than incidental. The desktop's components stay
-inside the session's control group, which is what lets `KillMode=control-group`
-reap the whole desktop when the unit stops -- as user units they would belong to
-the account's `user@.service` and survive it. And the package depends on that
-fallback existing at all: **GNOME 49 removes it and GNOME 50 replaces it with a
-hard refusal, and GNOME 50 also removes the X11 session** the current Selkies
-release needs. Neither version works here, and the limit is on the package
-rather than on any optional part of it.
+**GNOME 46 and GNOME 50 are the versions tested**, those of Ubuntu 24.04 and 26.04.
+With both, the desktop's programs stay inside the session's control group, which is
+what lets a stop of the unit end all of them. A session gives GNOME a private D-Bus,
+where GNOME 46 finds no systemd user manager and starts its components itself.
+GNOME 49 and newer cannot do that, so there the session runs a user manager of its
+own inside its unit. The account's `user@.service` is not involved in either case.
 
-That limit does not reach the rest of the design. The X server, the streaming,
-the audio and the isolation are all indifferent to which desktop is started, so
-setting `HDW4S_SESSION` to one that is not being withdrawn from X11 -- Xfce,
-MATE, LXQt -- avoids both halves of it. That is a smaller change than it sounds,
-and a much smaller one than bridging a Wayland session back onto an X11 display,
-which is possible but visibly a workaround.
+GNOME 46 sometimes undoes a change of the window's size. The picture is then cropped,
+out of date or black, often with *Your desktop is starting* over it, until the window
+changes its size again or the desktop is restarted. GNOME 50 does not do this.
 
 Snap and Flatpak applications ignore the wrappers and some of the environment
 used to isolate a session, so they may still share state between desktops.

@@ -20,10 +20,11 @@ other's settings.
 
 ### 1. One session, one systemd unit
 
-A session is `hdw4s@<user>.service`. It runs, as that user, an X server on the
-`dummy` driver, a GNOME session, and the streaming server. No graphics card is
-involved and no virtual terminal is claimed, which is what lets an ordinary
-account start a desktop from a service that has no seat and no login.
+A session is `hdw4s@<user>.service`. It runs, as that user, a GNOME session and
+the streaming server: GNOME 46 on an X server with the `dummy` driver, GNOME 50 on
+Wayland without a monitor. No graphics card is needed and no virtual terminal is
+claimed, which is what lets an ordinary account start a desktop from a service that
+has no seat and no login.
 
 Systemd owns the cleanup. The runtime directory and the session's private `/tmp`
 go away when the unit stops, however it stops, so there are no stale locks or
@@ -35,8 +36,8 @@ Each session gets a slot, recorded once and never moved, that fixes its TCP
 port. A reverse proxy and a firewall can both be configured against that and
 stay valid as accounts come and go.
 
-The X display number is left to the X server, which claims the first free one
-without a race and reports back when it is ready to serve. Nothing outside the
+Where a session has an X server, the display number is left to it: it claims the first
+free one without a race and reports back when it is ready to serve. Nothing outside the
 machine ever sees it, so it does not need to be predictable.
 
 ### 3. A shared home directory does not have to mean a shared desktop
@@ -251,7 +252,8 @@ warning.
 
 ## Requirements
 
-Ubuntu 24.04 or a Debian of comparable vintage, GNOME, and no graphics card.
+Ubuntu 24.04 or 26.04, or a Debian of comparable vintage, and GNOME. No graphics
+card is needed.
 
 **A machine with no screen.** hdw4s is for headless machines. Running a session
 for an account that is also logged in at a physical console on the same
@@ -264,18 +266,18 @@ desktops sharing one account's settings corrupt them without complaint.
 refused; sessions on *different* machines sharing one home directory are a
 supported case and are unaffected.
 
-**GNOME 46 at most.** A session runs GNOME on a private D-Bus of its own, so
-gnome-session cannot reach a systemd user manager and falls back to its own
-service manager. That fallback is what the package runs on, and it is also what
-keeps the desktop inside the session's control group, where stopping the unit
-can reap it. GNOME 49 removes the fallback and GNOME 50 refuses outright; GNOME
-50 also drops the X11 session that hdw4s runs. So GNOME after 46 does not work
-here, and that limits the whole package, not an optional part of it.
-`hdw4s check` says so on such a machine.
+**GNOME 46 or GNOME 50.** These are what the two Ubuntu releases ship, and the only
+versions tested. One package serves both and goes by the GNOME it finds, also after
+a release upgrade. GNOME 50 has no X11 session and needs a systemd user manager, so
+there each desktop runs on Wayland with a manager of its own, inside its unit, where
+stopping the unit still ends everything. `hdw4s check` says if that is not in place.
 
-Neither limit affects the rest of the design. Nothing in a session (the X
-server, the streaming, the audio, the isolation) depends on which desktop is
-started, so `HDW4S_SESSION=startxfce4` avoids both.
+On Ubuntu 26.04 the AppArmor profile that comes with `passt` can leave desktops without a
+network. `hdw4s check` warns of it, and hdw4s(8), **NETWORK**, has the two commands that
+set it aside.
+
+Another desktop, such as `HDW4S_SESSION=startxfce4`, runs on X11 with either. Next to
+GNOME 50 it needs `xserver-xorg-core` and `xserver-xorg-video-dummy`.
 
 **Linux on ChromeOS.** Its kernel lacks the nft matches the machine-side half of
 a desktop's network fence is built from, so it is built from `iptables` marks
@@ -285,7 +287,7 @@ way, not visitors'; what else it gives up is in hdw4s(8), **NETWORK**.
 
 ## Testing
 
-Ubuntu 24.04 is what this is developed and tested on.
+Ubuntu 24.04 and 26.04 are what this is developed and tested on.
 `.github/clean-install-test.sh` installs the built package onto a freshly
 bootstrapped 24.04 system and checks that the streaming server ends up
 installed and loadable. A Debian of similar vintage is expected to work but may

@@ -933,9 +933,8 @@ fi
 # can reap it -- components started as user units would belong to the account's
 # user@.service and outlive a "systemctl stop" of this session.
 #
-# It is load-bearing and it is not guaranteed: GNOME 46 still has the fallback,
-# GNOME 49 removed it. That is one of the two things pinning this package to
-# GNOME 46; see hdw4s(8).
+# GNOME 49 removed that fallback. From there on the desktop gets a user manager of
+# its own inside this unit; see "this desktop's own user manager" below.
 # Choose the session's locale here, before the bus exists.
 #
 # LC_ALL=C at the top of this script keeps its own parsing predictable and is
