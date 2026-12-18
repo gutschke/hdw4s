@@ -2820,7 +2820,7 @@ cmd_unset() {
 
 # HDW4S_APP_*, the installed app's name and icon, take effect AT ONCE: hdw4s-webroot
 # rewrites the manifest and the icons of each web root it concerns, and never the gated
-# page, so a running desktop is not disturbed (hdw4s-webroot, cmd_identity). WHO: one
+# page, so a running desktop is not disturbed ("hdw4s-webroot identity"). WHO: one
 # desktop, the pool's seats (":pool"), or every desktop when the setting is machine-wide.
 # A failure is said and not fatal: the setting is saved and the next start applies it.
 app_apply_now() {
