@@ -10404,6 +10404,18 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   is 'without a profile of its own nothing of the account'"'"'s is switched off' "$(m HDW4S_ISOLATION=none XDG_DATA_HOME=/h/d)" ''
   has 'every unit on the list is masked' "$(cat "${ROOT}/hdw4s-session")" 'done < <(masked_units)'
 
+  # With the portal masked, libadwaita was light though the person chose dark
+  # (Files, 2026-12-18): it must be told to read the setting itself, before the
+  # manager starts, or no program in the desktop inherits it.
+  has 'the portal is among them' "${fn}" 'xdg-desktop-portal.service'
+  order() { awk '/^export ADW_DISABLE_PORTAL=1$/ { a = NR } /^  exec \/usr\/lib\/systemd\/systemd --user$/ { m = NR }
+               END { print (a && m && a < m) ? "before" : "not before" }' "$1"; }
+  is 'libadwaita is told the portal is absent, before the manager starts' "$(order "${ROOT}/hdw4s-session")" 'before'
+  # RED ARM: the same line moved past the manager's start is seen.
+  { grep -vx 'export ADW_DISABLE_PORTAL=1' "${ROOT}/hdw4s-session"; echo 'export ADW_DISABLE_PORTAL=1'; } > "${T}/late"
+  is 'RED ARM: told after the manager started is caught' "$(order "${T}/late")" 'not before'
+  is "and \"hdw4s exec\" hands it on" "$(grep -cx 'ADW_DISABLE_PORTAL' "${ROOT}/hdw4s-session-environment")" '1'
+
   # systemd's own generator, on the directory the manager is given.
   gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
   line="$(sed -n '/^for seen in /,/^done$/p' "${ROOT}/hdw4s-session")"
@@ -11233,12 +11245,12 @@ PY
   got="$(HDW4S_LIBDIR="${d}" bash -e -c "${loop}"$'\n''echo "${activation[*]}"' 2>&1)"
   is 'the session start uploads exactly the names not marked exec' "${got}" 'A D'
   # A desktop without its own IBus address (GNOME 46) must not name one.
-  printf 'IBUS_ADDRESS_FILE\nA\n' > "${d}/hdw4s-session-environment"
-  got="$(for f in '-u IBUS_ADDRESS_FILE' 'IBUS_ADDRESS_FILE=/x'; do
+  printf 'IBUS_ADDRESS_FILE\nA\nADW_DISABLE_PORTAL\n' > "${d}/hdw4s-session-environment"
+  got="$(for f in '-u IBUS_ADDRESS_FILE -u ADW_DISABLE_PORTAL' 'IBUS_ADDRESS_FILE=/x ADW_DISABLE_PORTAL=1'; do
            # shellcheck disable=SC2016,SC2086
            env ${f} HDW4S_DESKTOP_PATH=x11 HDW4S_LIBDIR="${d}" bash -e -c "${loop}"$'\n''echo "${activation[*]}"' 2>&1
          done | paste -sd/)"
-  is "IBus's address file is uploaded where the desktop has one" "${got}" 'A/IBUS_ADDRESS_FILE A'
+  is "IBus's address file and libadwaita's portal switch are uploaded where the desktop has them" "${got}" 'A/IBUS_ADDRESS_FILE A ADW_DISABLE_PORTAL'
   got="$(HDW4S_LIBDIR="${d}/none" bash -e -c "${loop}"$'\n''echo "survived ${#activation[@]}"' 2>&1)"
   has 'a missing list is a warning, and the session goes on' "${got}" 'survived 0'
   rm -rf "${d}"
@@ -11846,7 +11858,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2460  # update when tests are added; a wrong number is the point
+EXPECTED=2464  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

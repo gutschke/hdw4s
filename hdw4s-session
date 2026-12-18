@@ -1085,6 +1085,13 @@ masked_units() {
 while read -r masked; do
   ln -sfn /dev/null "${units}/${masked}"
 done < <(masked_units)
+# Without the portal, libadwaita stops following the person's style: it asks the
+# portal whether to be dark, gets no answer, and is light whatever
+# org.gnome.desktop.interface color-scheme says (Files, 2026-12-18; libadwaita
+# 1.9). Told the portal is not there, it reads that setting itself, and follows
+# it as it changes. Exported before the manager starts, so that every program in
+# the desktop has it, and in hdw4s-session-environment for "hdw4s exec".
+export ADW_DISABLE_PORTAL=1
 # THE ORANGE BUTTON LOGS OUT, and the menu always has Log Out. GNOME shows the
 # button while the screen is shared, which here is always, and its "stop sharing"
 # means nothing. A GNOME Shell extension of ours (gnome50/gnome-shell) makes it ask
