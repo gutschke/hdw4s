@@ -954,7 +954,7 @@ echo '== the pool'"'"'s settings are one thing, not one per seat =='
   name="$(sed -n "s/^POOL_CONF_NAME='\(.*\)'$/\1/p" "${ROOT}/hdw4s")"
   is 'the tool names the file' "${name}" '_hdw4s_pool.conf'
   is 'the unit reads it between the machine'"'"'s and the seat'"'"'s' \
-     "$(sed -n 's/^EnvironmentFile=-//p' "${ROOT}/hdw4s-ephemeral@.service" | tr '\n' ' ')" \
+     "$(sed -n 's/^EnvironmentFile=-\(\/etc\/\)/\1/p' "${ROOT}/hdw4s-ephemeral@.service" | tr '\n' ' ')" \
      "/etc/hdw4s/hdw4s.conf /etc/hdw4s/${name} /etc/hdw4s/%i.conf "
   has 'the session sources it' "$(cat "${ROOT}/hdw4s-session")" "pool_conf='/etc/hdw4s/${name}'"
   has 'the router reads it'    "$(cat "${ROOT}/hdw4s-demux")" "POOL_CONF_NAME = \"${name}\""
