@@ -600,7 +600,9 @@ belongs to the copy of the streaming server, of which there is one.
     alone, by every start; a value in the pool's or a desktop's own file is not
     read. While the marks are in force, `hdw4s check` and `hdw4s pool size` say
     which way it is set, and a visitor whose desktop is refused is told that
-    visitors' desktops are not offered here.
+    visitors' desktops are not offered here. Turning it off refuses the next
+    start, not the desktops already running; `hdw4s check` names those until
+    they end.
 
   * `HDW4S_NET_ALLOW`:
     Essentials: destinations every desktop this setting applies to may reach

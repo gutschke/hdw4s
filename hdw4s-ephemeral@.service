@@ -407,8 +407,17 @@ BindReadOnlyPaths=/run/hdw4s/net/%i/resolv.conf:/etc/resolv.conf
 # and read by systemd before the desktop starts. Not a setting -- read after
 # the configuration files, so a value written there cannot replace it -- and
 # not optional: the net unit always writes it, so a missing file means the
-# namespace was not made, and the desktop must not start.
-EnvironmentFile=/run/hdw4s/net/%i/media.env
+# namespace was not made, and the desktop must not start. That refusal is the
+# ExecStartPre= below, NOT this line, which is "-": systemd loads the file again
+# for every command, the ExecStopPost= ones included, and the net unit removes
+# it when it stops. A browser that reconnects while a desktop is being stopped
+# starts the relay, which cancels the stop job and with it the order that keeps
+# the net unit up until the desktop is down; without the "-" the desktop then
+# failed "resources" and skipped its ExecStopPost= -- the scrub of a visitor's
+# records, the ledger's record of a named desktop's run. Measured on a
+# development box, 2026-12-18.
+EnvironmentFile=-/run/hdw4s/net/%i/media.env
+ExecStartPre=!/usr/bin/test -f /run/hdw4s/net/%i/media.env
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 

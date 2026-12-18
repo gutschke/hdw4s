@@ -5881,6 +5881,18 @@ print("check busy:", m.report_backstop(1))
 for vis in ("no", "yes"):
     firewall("iptables yes auto this kernel lacks them", vis)
     print("check visitors[%s]:" % vis, m.marks_visitors_said())
+# The setting and the machine disagree: turned off with a visitor still on marks.
+import io, contextlib
+W["table"] = marked; real_units = m.running_net_units
+m.running_net_units = lambda: ["_hdw4s_0", "alice"]
+for vis in ("no", "yes"):
+    firewall("iptables yes auto this kernel lacks them", vis); out = io.StringIO()
+    with contextlib.redirect_stdout(out): m.report_backstop(1)
+    print("diverge[%s]:" % vis, " | ".join(l for l in out.getvalue().splitlines() if "visitors" in l))
+m.running_net_units = real_units
+out = io.StringIO()
+with contextlib.redirect_stdout(out): rc = m.main(["backstop-mode"])
+print("mode for the pool: %s rc %s" % (out.getvalue().strip(), rc))
 firewall("none yes forced HDW4S_BACKSTOP=nft, and this kernel lacks them")
 print("check none:", m.report_backstop(1))
 firewall("nft yes auto this kernel has the matches"); m.running_net_units = lambda: []
@@ -6006,6 +6018,10 @@ PY
   has 'a named desktop leaves none'           "${o}" 'named desktop word: False'
   has 'nor one that had started'              "${o}" 'word after it was up: False'
   has 'check: marks with visitors off says how to lift it' "${o}" "check visitors[no]: named desktops only; a visitor's desktop does not start until 'hdw4s set HDW4S_EPHEMERAL_ON_IPTABLES=yes'"
+  has 'check: off with a visitor still on marks says both' "${o}" "diverge[no]: netns       visitors: named desktops only"
+  has 'and which desktop runs regardless'      "${o}" "but 1 visitor's desktop(s) run on the marks now, started while it was allowed, until they end: _hdw4s_0"
+  hasnt 'agreeing, it says nothing more'       "$(grep '^diverge\[yes\]' <<<"${o}")" 'but 1'
+  has 'netns says the mode a start would use, for the pool' "${o}" 'mode for the pool: iptables rc 0'
   has 'check: with it on, says the weaker guarantee' "${o}" "check visitors[yes]: visitors' desktops start on it too (HDW4S_EPHEMERAL_ON_IPTABLES=yes): the weaker guarantee between strangers"
   # Both gates ask one predicate, and nothing asks is_visitor apart (review B1).
   # Its definition and the two gates.
@@ -11849,6 +11865,17 @@ m = importlib.util.module_from_spec(spec); ld.exec_module(m); print(m.made_by_ro
 )
 
 
+echo '== a desktop stopped under a reconnecting tab still runs its stop steps =='
+(
+  # media.env goes with the net unit; systemd loads it for EVERY command, the
+  # ExecStopPost= ones too, so it is optional to load and required to START.
+  for u in hdw4s@.service hdw4s-ephemeral@.service; do
+    has "${u}: loads media.env optionally" "$(cat "${ROOT}/${u}")" 'EnvironmentFile=-/run/hdw4s/net/%i/media.env'
+    hasnt "${u}: never as required" "$(grep -v '^#' "${ROOT}/${u}")" 'EnvironmentFile=/run/hdw4s/net/%i/media.env'
+    has "${u}: and refuses to start without it" "$(cat "${ROOT}/${u}")" 'ExecStartPre=!/usr/bin/test -f /run/hdw4s/net/%i/media.env'
+  done
+)
+
 echo '== hdw4s-root: root on the machine from a named desktop =='
 ( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
   # What can be checked without root: how the command's end is reported, who is
@@ -11931,7 +11958,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2490  # update when tests are added; a wrong number is the point
+EXPECTED=2500  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

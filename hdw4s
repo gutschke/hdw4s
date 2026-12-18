@@ -4267,8 +4267,10 @@ seat_busy() {
 pool_backstop_note() {
   local fw="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-firewall" mode answer
   [ "${1:-0}" -gt 0 ] || return 0
-  mode="$("${fw}" --backstop-mode 2>/dev/null)" || return 0
-  [ "${mode%% *}" = 'iptables' ] || return 0
+  # hdw4s-netns's answer, not the firewall's: a machine that has keyed the table
+  # on cgroups since boot stays there, and its seats start whatever this says.
+  mode="$("${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-netns" backstop-mode 2>/dev/null)" || return 0
+  [ "${mode}" = 'iptables' ] || return 0
   answer="$("${fw}" --ephemeral-on-iptables 2>/dev/null)" || answer=''
   if [ "${answer}" = 'yes' ]; then
     printf '%s\n' \
