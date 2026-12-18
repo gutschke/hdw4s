@@ -8694,6 +8694,39 @@ PY
   hasnt 'and names no icon URL a browser would fetch' "${got}" 'rel="icon" href="/'
   got="$(pages "${d}/nothing-built-yet")"
   hasnt 'with no slot built, the pages are as they were' "${got}" 'rel="icon"'
+
+  # ONE ICON EVERYWHERE, AND AFTER IT CHANGES TOO. The pool's icon is applied to the
+  # built slots under a running router (hdw4s-webroot identity writes the file the page
+  # links, in place), so the router must follow it without a restart; it read it once,
+  # at start, and served the old one until it was restarted. And it is the POOL's icon:
+  # a named desktop's tree, with an icon of its own, is never the one copied, even
+  # where its name sorts first.
+  mkdir -p "${d}/web/Alice" "${d}/etc"
+  printf '<html><head><link rel="icon" href="icon.png"></head></html>' > "${d}/web/Alice/index.html"
+  printf 'alices-own-icon' > "${d}/web/Alice/icon.png"
+  printf '7000 Alice desktop\n7001 _hdw4s_0 ephemeral\n' > "${d}/etc/instances"
+  b64() { printf '%s' "$1" | base64 -w0; }
+  got="$(HDW4S_WEBROOT_DIR="${d}/web" python3 - "${ROOT}/hdw4s-demux" "${d}" <<'PY'
+import importlib.machinery, importlib.util, os, sys
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader("demux", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("demux", l))
+l.exec_module(m)
+m.SLOTS_FILE = os.path.join(sys.argv[2], "etc", "instances")
+icon = os.path.join(sys.argv[2], "web", "_hdw4s_0", "icon.png")
+print("before\t%s" % m.page("x", "y").decode())
+tmp = icon + ".new"
+with open(tmp, "w") as f:
+    f.write("the-pools-new-icon")
+os.rename(tmp, icon)
+print("after\t%s" % m.page("x", "y").decode())
+PY
+)"
+  has 'the pool'"'"'s pages show the pool'"'"'s icon, not a named desktop'"'"'s' \
+    "$(sed -n 's/^before\t//p' <<<"${got}")" "base64,$(b64 the-small-icon)\""
+  has 'and its new icon once it changes, with no restart' \
+    "$(sed -n 's/^after\t//p' <<<"${got}")" "base64,$(b64 the-pools-new-icon)\""
+  hasnt 'never the named desktop'"'"'s' "${got}" "$(b64 alices-own-icon)"
 )
 
 echo '== BOTH session kinds publish an identity, or the gate refuses forever =='
@@ -11998,7 +12031,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2502  # update when tests are added; a wrong number is the point
+EXPECTED=2505  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

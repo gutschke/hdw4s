@@ -1678,6 +1678,9 @@ STATE_INVENTORY = {
     # Which refusals have been logged. Cleared wholesale above its bound; the
     # cost of that is one repeated log line per session still being refused.
     "_SAID": "rate limiter",
+    # The pool's icon as last read, with the stamps it was read under. Losing
+    # it costs one read of a page and an icon file.
+    "ICON_CACHE": "cache",
     # Rebound once, by main(), from the pool the box is configured with. An
     # authority: it is the Max-Age a browser is handed, so a wrong value locks
     # somebody out of a running desktop. Pinned on purpose -- and pinned is
@@ -4566,16 +4569,41 @@ def load_icon_link(root=None):
     but the front door: an icon URL here is one more request that must never
     reach arrival(). A data: URL makes no request at all.
 
-    Read once, at start, like the names script. Nothing to copy -- no slot
-    built yet, a page with no icon link, a file too big to inline -- leaves
-    the pages as they were, with no link, which is what they have always
-    been."""
-    base = WEBROOT_DIR if root is None else root
+    THE POOL'S, from a seat's tree: each desktop may have an icon of its own
+    (HDW4S_APP_ICON), and these are the pool's pages. The seats come first,
+    in the slot table's order; any other tree only where no seat has one to
+    copy, as before seats could differ.
+
+    Nothing to copy -- no slot built yet, a page with no icon link, a file too
+    big to inline -- leaves the pages as they were, with no link, which is
+    what they have always been. Not read once: icon_link() follows it."""
+    return _icon_link(WEBROOT_DIR if root is None else root)[0]
+
+
+def _icon_trees(base):
+    """The trees to copy the icon from, the pool's seats first."""
     try:
-        slots = sorted(os.listdir(base))
+        names = sorted(os.listdir(base))
     except OSError:
-        return ""
-    for inst in slots:
+        return []
+    seats = ephemeral_slots() or []
+    return [n for n in seats if n in names] + [n for n in names if n not in seats]
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _icon_link(base):
+    """(link, key): the link, and what it was read from -- the tree list and
+    the stamps of the page and the icon file -- so a later call can tell,
+    from a few stat()s, that nothing has changed."""
+    trees = _icon_trees(base)
+    for inst in trees:
         tree = os.path.join(base, inst)
         try:
             with open(os.path.join(tree, "index.html"), "r", encoding="utf-8") as f:
@@ -4604,22 +4632,42 @@ def load_icon_link(root=None):
                     ".jpeg": "image/jpeg"}.get(os.path.splitext(path)[1].lower())
             if kind is None:
                 continue
-            return '<link rel="icon" href="data:%s;base64,%s">' % (
-                kind, base64.b64encode(data).decode("ascii"))
-    return ""
+            page_path = os.path.join(tree, "index.html")
+            return ('<link rel="icon" href="data:%s;base64,%s">' % (
+                kind, base64.b64encode(data).decode("ascii")),
+                (base, tuple(trees), page_path, _stamp(page_path), path, _stamp(path)))
+    return "", (base, tuple(trees))
 
 
-ICON_LINK = load_icon_link()
+# The last icon read, and what it was read from. A CACHE: losing it costs one
+# read of a page and an icon. Followed rather than read once at start, because
+# the pool's icon is changed under a running router (hdw4s-webroot identity
+# writes, in place, the file the page links) and every page must show the new
+# one -- the owner's one icon everywhere, 2026-09-27 -- without a restart.
+ICON_CACHE = {}
+
+
+def icon_link():
+    """The icon link for a page now: the cached one while the trees, the page
+    and the icon file are as they were, else read again."""
+    base = WEBROOT_DIR
+    key = ICON_CACHE.get("key")
+    if key and key[0] == base and key[1] == tuple(_icon_trees(base)) and (
+            len(key) == 2 or (_stamp(key[2]) == key[3] and _stamp(key[4]) == key[5])):
+        return ICON_CACHE["link"]
+    link, key = _icon_link(base)
+    ICON_CACHE["link"], ICON_CACHE["key"] = link, key
+    return link
 
 
 def card(title, inner, tail="", head=""):
     """A page: TITLE as its heading, INNER (markup) under it, on the card.
     TAIL goes after the card (a script, for the pages that have one); HEAD
     goes before the body (the starting page's no-script refresh). Every one
-    carries the session page's icon (load_icon_link())."""
+    carries the pool's icon, as its seats show it now (icon_link())."""
     return ("<!doctype html><meta charset=utf-8><title>%s</title>%s%s"
             "<style>%s</style><body><div class=\"card\"><h1>%s</h1>%s</div>%s"
-            % (title, ICON_LINK, head, PAGE_CSS, title, inner, tail)).encode()
+            % (title, icon_link(), head, PAGE_CSS, title, inner, tail)).encode()
 
 
 def load_names_js():
