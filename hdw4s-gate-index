@@ -458,6 +458,11 @@ __ACT__
   // for the other device that had taken their desktop.
   var DROPPED = '<p>This tab lost its connection to the desktop.</p>'
     + '<p>Nothing in the desktop is lost by that, and you can bring it back here.</p>';
+  // The server's word that the desktop stopped sending its picture and could not be
+  // asked for a new one. What became of the programs is not known, so nothing is
+  // promised about them.
+  var GONE = '<p>The desktop stopped sending its picture.</p>'
+    + '<p>You can try to bring it back here.</p>';
 
   // The button's words are part of the state, not decoration around it. It used to
   // read "Take over and disconnect other sessions" in static markup, on every state
@@ -662,7 +667,7 @@ __ACT__
     verdict = level;
     window.__hdw4sLost = why; window.__hdw4sLostTaken = taken;
     note('card: ' + why + (taken ? ' (taken over)' : ''));
-    quietBanner(); show(taken ? LOST : DROPPED, LOST_GO);
+    quietBanner(); show(taken ? LOST : why === 'gone' ? GONE : DROPPED, LOST_GO);
   }
 
   // --- deterministic detection, from the transport, not from upstream's UI ----------
@@ -945,6 +950,7 @@ __ACT__
     t.addEventListener('message', function(ev){
       var d = ev && ev.data;
       if (typeof d === 'string' && d.lastIndexOf('KILL ', 0) === 0) lost('kill', d);
+      if (d === 'DESKTOP_LOST') lost('gone');
     });
     t.addEventListener('close', function(ev){
       if (ev && ev.code === 4001) lost('close4001');
@@ -1019,9 +1025,37 @@ __ACT__
   //   - KNOWN BLIND SPOT, measured: after GNOME 50's screen-sharing indicator is pressed
   //     the capture is dead but Selkies answers from a retained frame, so this sees a
   //     live desktop. That is the Closed-handler repair's, not this page's.
+  //
+  // THE QUESTION IS A PING WHERE THE CLIENT ANSWERS ONE (Selkies page ping; draft,
+  // not yet in a released Selkies). The page posts {type:'pagePing', id} to its own
+  // window; a client that knows it answers {type:'pagePong', id, rtt_ms} when the echo
+  // arrives, however late, or {type:'pagePong', id, error:'closed'} when the connection
+  // drops first. The client keeps no deadline: the 2.5 s above are this page's own.
+  //   - rtt_ms, on the socket the ping went out on: the answer a frame used to be.
+  //     The quiet starts again, and nothing is drawn or sent to get it.
+  //   - nothing by the tick's 2.5 s: one unanswered question, as a key frame that never
+  //     came was. Two make DROPPED, within the same bounds.
+  //   - closed: no verdict. The client reconnects by itself, within a second where the
+  //     server is there, so the second question may go out on the next connection. With
+  //     none open when it falls due, the card comes up as for any missing handle.
+  //   - Until a socket has answered one ping, a key frame goes out beside it, so a
+  //     client older than the ping is asked exactly as before. The cost is one key
+  //     frame per socket; after that a still screen costs one ping per ~10.5 s.
+  // THE WAIT IS COUNTED IN TICKS THAT RAN ON TIME, as well as in time. On a busy page
+  // thread a tick can run before the answer that came in meanwhile, so the clock alone
+  // would call an answered question unanswered. Measured in Firefox, 2026-12-16: while
+  // the thread is blocked again and again, timers run between the blocks and a worker's
+  // messages wait, 4 s behind blocks of 0.5 s, 7 s behind 0.6 s, and 30 s behind 3 s. So a
+  // tick more than 0.55 s after the last does not count. Five that do are the same 2.5 s
+  // on a free thread. With 0.75 s, blocks of 0.6 and 0.7 s put the card up over a live
+  // desktop every time.
+  // AND THE WAIT HAS AN END. A thread that is never free, or a browser that slows this
+  // page's timers, never runs a tick on time: two minutes after the first question, one
+  // still unanswered counts however late the ticks are.
   var probes = 0, probeAt = 0, probedOn = null, droppedOn = null, droppedAt = 0, droppedWhen = 0;
-  var wdLast = -1, wdRises = 0;
+  var wdLast = -1, wdRises = 0, wdFirstAt = 0;
   var firstFrameAt = 0, canaried = false;
+  var pingSeq = 0, pings = {}, pingOn = null, waited = 0, moved = false, tickAt = 0, askedAt = 0;
   // Reset on the way back as well as on the way out. A tab that has just been shown
   // again has a pipeline that is restarting, so the first tick or two after it
   // legitimately see no new frames -- and counting those is the same mistake one
@@ -1030,9 +1064,25 @@ __ACT__
   function sendProbe(){
     var t = window.selkiesTransport;
     if (!t || typeof t.send !== 'function' || t.readyState !== 1) return false;
-    if (probes > 0 && t !== probedOn) return false;   // both questions on ONE socket
-    try { t.send('REQUEST_KEYFRAME'); probedOn = t; return true; } catch(e){ return false; }
+    if (probes === 0) { pings = {}; moved = false; askedAt = Date.now(); }
+    if (probes > 0 && t !== probedOn && !moved) return false;   // both questions on ONE socket, unless it closed
+    var id = 'hdw4s-' + (++pingSeq), asked = false;
+    waited = 0; pings[id] = t;
+    try { window.postMessage({type: 'pagePing', id: id}, location.origin); asked = true; } catch(e){}
+    if (asked && t === pingOn) { probedOn = t; return true; }
+    try { t.send('REQUEST_KEYFRAME'); probedOn = t; return true; } catch(e){ if (asked) probedOn = t; return asked; }
   }
+  window.addEventListener('message', function(ev){
+    if (ev.source !== window || ev.origin !== location.origin) return;
+    var d = ev.data;
+    if (!d || d.type !== 'pagePong' || typeof d.id !== 'string'
+        || !Object.prototype.hasOwnProperty.call(pings, d.id)) return;
+    var t = pings[d.id]; delete pings[d.id];
+    if (d.error === 'closed') { moved = true; note('the connection closed under a ping (pagePong: closed)'); return; }
+    if (d.error || typeof d.rtt_ms !== 'number') return;
+    pingOn = t;
+    if (gate.hidden && t === window.selkiesTransport && t.readyState === 1) { still = 0; probes = 0; }
+  });
   // What happened to the cards on this page, oldest first, for whoever reads the
   // console or the page's state afterwards. Bounded so a long-open tab cannot grow it.
   window.__hdw4sHistory = window.__hdw4sHistory || [];
@@ -1054,6 +1104,14 @@ __ACT__
   // the socket still open on the later one. One chunk is not enough, because Selkies
   // keeps feeding a superseded socket until it closes it -- queued frames, then a 1006
   // -- and a single tick between the two would take the card down over a takeover.
+  // OR frames that rise again at least 5 s after they first came back, on that same
+  // socket, open on every tick between. A still GNOME 50 desktop answers the probes
+  // that were waiting with ONE frame and then sends nothing until something changes
+  // (the clock, once a minute), so its frames never rise on two ticks in a row and
+  // the card stayed up for ever (measured 2026-12-17: 3 chunks in 92 s after the
+  // stall, each alone). X11 answers with a ~40 s stream and comes down by the first
+  // rule. A superseded socket is closed within seconds of its takeover, so it is not
+  // open 5 s later; and nothing that arrives before then is counted.
   // Which socket (seats A and C, B1/A2): only one that BOTH probes went out on, open at
   // the time, and that has not opened since. A card that went up any other way (no
   // handle, a socket still connecting during the client's own reconnect) is bound to
@@ -1062,16 +1120,19 @@ __ACT__
     if (verdict !== 1 || window.__hdw4sLost !== 'stalled') return;
     var t = window.selkiesTransport;
     if (!droppedOn || t !== droppedOn || t.readyState !== 1 || n <= droppedAt
-        || (t.__hdw4sOpenedAt || 0) > droppedWhen) { wdRises = 0; wdLast = n; return; }
-    wdRises = (wdLast >= 0 && n > wdLast) ? wdRises + 1 : 0; wdLast = n;
-    if (wdRises < 2) return;
+        || (t.__hdw4sOpenedAt || 0) > droppedWhen) { wdRises = 0; wdLast = n; wdFirstAt = 0; return; }
+    var now = Date.now(), rose = wdLast >= 0 && n > wdLast;
+    if (!wdFirstAt) wdFirstAt = now;
+    wdRises = rose ? wdRises + 1 : 0; wdLast = n;
+    if (wdRises < 2 && !(rose && now - wdFirstAt >= 5000)) return;
     verdict = 0; window.__hdw4sLost = null; window.__hdw4sLostTaken = false;
-    droppedOn = null; probedOn = null; still = 0; probes = 0; last = n; wdRises = 0; wdLast = -1;
+    droppedOn = null; probedOn = null; still = 0; probes = 0; last = n; wdRises = 0; wdLast = -1; wdFirstAt = 0;
     gate.hidden = true;
     window.__hdw4sWithdrawn = (window.__hdw4sWithdrawn || 0) + 1;
     note('withdrew the lost-connection card: frames came back on the same open connection');
   }
   setInterval(function(){
+    var late = Date.now() - tickAt > 550; tickAt = Date.now();
     if (SECONDARY || !booted) { still = 0; probes = 0; return; }
     // THE TAKEOVER DETECTORS RUN FIRST, AND BEHIND ANY CARD. They used to run only with
     // the card down, so once the backstop had shown DROPPED nothing looked again, and a
@@ -1099,14 +1160,16 @@ __ACT__
     if (still === 0) probes = 0;
     if (everMoved && still >= 20) {   // ~10 s with no frames: now ASK, do not conclude
       var now = Date.now();
-      if (probes < 2 && (probes === 0 || now - probeAt >= 2500)) {
+      var due = probes === 0 || now - askedAt >= 120000 || (!late && ++waited >= 5 && now - probeAt >= 2500);
+      if (!due) return;
+      if (probes < 2) {
         if (sendProbe()) { probes++; probeAt = now; return; }
         // No usable handle: unknown, and unknown shows the card. Never "alive".
-      } else if (now - probeAt < 2500) return;
+      }
       var held = window.selkiesTransport;
-      droppedOn = (probes === 2 && held && held === probedOn && held.readyState === 1)
+      droppedOn = (probes === 2 && !moved && held && held === probedOn && held.readyState === 1)
                   ? held : null;
-      droppedAt = n; droppedWhen = now; wdRises = 0; wdLast = -1; probedOn = null;
+      droppedAt = n; droppedWhen = now; wdRises = 0; wdLast = -1; wdFirstAt = 0; probedOn = null;
       lost('stalled');
     }
   }, 500);
@@ -2240,23 +2303,29 @@ if "if (inGate && ev.type === 'click') return;" not in _ref.group(1) \
                      "inside the card -- refusing to build")
 # THE WITHDRAWAL'S BINDING (seats A and C, review A2/B1). A card is bound only to the
 # socket BOTH probes went out on, open when the card goes up; anything else binds to
-# nothing. Frames must rise on two consecutive ticks, and a socket that opened after
+# nothing. Frames must rise on two consecutive ticks, or rise again at least 5 s after
+# they first came back with the socket open on every tick between (a still GNOME 50
+# desktop sends one frame and then only on change); and a socket that opened after
 # the card went up never withdraws it -- that is the client's own reconnect, whose
 # SETTINGS may have evicted the holder.
 _bind = re.search(r"droppedOn = \(([^;]*)\)\s*\? held : null;", html)
 if _bind is None or not all(x in _bind.group(1) for x in
-                            ("probes === 2", "held === probedOn", "held.readyState === 1")):
+                            ("probes === 2", "!moved", "held === probedOn", "held.readyState === 1")):
     raise SystemExit("hdw4s-gate-index: a lost-connection card can be bound to a socket "
                      "the probes did not go out on, or one that was not open. Frames on "
                      "the client's own reconnect would then withdraw it -- refusing to build")
-if "if (probes > 0 && t !== probedOn) return false;" not in _sp.group(1):
+if "if (probes > 0 && t !== probedOn && !moved) return false;" not in _sp.group(1) \
+        or html.count("moved = true") != 1 or "if (d.error === 'closed') { moved = true;" not in html:
     raise SystemExit("hdw4s-gate-index: the two probes may go out on different sockets "
-                     "-- refusing to build")
-for _needle in ("(t.__hdw4sOpenedAt || 0) > droppedWhen", "if (wdRises < 2) return;"):
+                     "without the client saying the first one closed -- refusing to build")
+for _needle in ("(t.__hdw4sOpenedAt || 0) > droppedWhen",
+                "if (wdRises < 2 && !(rose && now - wdFirstAt >= 5000)) return;",
+                "{ wdRises = 0; wdLast = n; wdFirstAt = 0; return; }"):
     if _needle not in _wd:
         raise SystemExit("hdw4s-gate-index: withdrawDropped() no longer requires %s. One "
-                         "chunk, or frames on a socket that opened under the card, must not "
-                         "take it down -- refusing to build" % _needle)
+                         "chunk, frames on a socket that opened under the card, or frames "
+                         "spread over a socket that closed between them, must not take it "
+                         "down -- refusing to build" % _needle)
 
 # (h) THE PAUSE IS WHAT THE CLIENT SAID, ON AN OPEN SOCKET, OR A HIDDEN TAB -- and the
 # page only listens (PM ruling 2026-12-14; seat A's A-pause-signal.md). Each clause is
@@ -2291,6 +2360,40 @@ if re.search(r"postMessage\([^;]*pipeline(StatusUpdate|Control)", html):
 if "!videoHeard && !canaried" not in _body or "canaried = true;" not in _body:
     raise SystemExit("hdw4s-gate-index: the tick no longer reports a client that never "
                      "announced its video state -- refusing to build")
+
+# (i) THE PING REPLACES THE KEY FRAME ONLY WHERE A REPLY SAID IT MAY. A key frame is
+# skipped only on a socket that has already answered a ping with rtt_ms; anything else
+# -- an older client, a socket not yet heard from -- is asked the old way as well. Each
+# clause is a tidy-up that would leave a page asking a question nobody answers, so a
+# live still desktop gets the card: the defect the probe was built to end. Only this
+# window's own replies count, and the ping goes only to this origin. The runtime arms
+# are the page-script test in the suite and a live development box.
+_spp = _sp.group(1)
+if "if (asked && t === pingOn) { probedOn = t; return true; }" not in _spp \
+        or len(re.findall(r"(?<![\w.])pingOn = ", html)) != 2 \
+        or "    pingOn = t;\n" not in html \
+        or html.index("    pingOn = t;\n") < html.index("if (d.error || typeof d.rtt_ms !== 'number') return;") \
+        or "postMessage({type: 'pagePing', id: id}, location.origin)" not in _spp:
+    raise SystemExit("hdw4s-gate-index: the silence probe may skip its key frame on a "
+                     "socket that never answered a ping, or posts the ping beyond this "
+                     "origin. A client that cannot answer would then get the card on a "
+                     "live still desktop -- refusing to build")
+_pl = re.search(r"window\.addEventListener\('message', function\(ev\)\{\n    if \(ev\.source "
+                r"!== window \|\| ev\.origin !== location\.origin\) return;\n    var d = ev\.data;\n"
+                r"    if \(!d \|\| d\.type !== 'pagePong'", html)
+if _pl is None:
+    raise SystemExit("hdw4s-gate-index: the pagePong listener is missing or takes replies "
+                     "from other windows -- refusing to build")
+# AND THE PAGE'S OWN LATENESS IS NOT SILENCE: a question is unanswered only after five
+# ticks that ran on time as well as 2.5 s, or ticks on a busy thread outrun an answer
+# already in. And that wait has an end, or a page whose ticks are always late would show
+# a dead server's last picture for ever.
+if "var late = Date.now() - tickAt > 550; tickAt = Date.now();" not in _body \
+        or "var due = probes === 0 || now - askedAt >= 120000 || (!late && ++waited >= 5 && now - probeAt >= 2500);\n      if (!due) return;" \
+        not in _body or "waited = 0;" not in _spp or "askedAt = Date.now();" not in _spp:
+    raise SystemExit("hdw4s-gate-index: a question can count as unanswered because the "
+                     "page's own tick ran late, or never counts when every tick does "
+                     "-- refusing to build")
 
 # THE CARD MAY NOT POINT AT A DOOR THAT DOES NOT SERVE THE PAGE, checked on the bytes
 # about to be written rather than on the template, for the same reason the two guards

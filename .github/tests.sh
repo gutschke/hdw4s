@@ -6851,13 +6851,18 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
   # A card bound to a socket the probes did not go out on, or one still connecting:
   # the client's own reconnect would then withdraw it.
   arm 'a card bound without two probes is refused' \
-    's/droppedOn = (probes === 2 \&\& held \&\& /droppedOn = (held \&\& /' 'bound to a socket the probes did not go out on'
+    's/droppedOn = (probes === 2 \&\& !moved \&\& /droppedOn = (!moved \&\& /' 'bound to a socket the probes did not go out on'
   arm 'two probes on different sockets are refused' \
-    's/^    if (probes > 0 \&\& t !== probedOn) return false;.*$//' 'may go out on different sockets'
+    's/^    if (probes > 0 \&\& t !== probedOn \&\& !moved) return false;.*$//' 'may go out on different sockets'
   arm 'a withdrawal over a socket that opened under the card is refused' \
     's/ || (t.__hdw4sOpenedAt || 0) > droppedWhen)/)/' 'no longer requires (t.__hdw4sOpenedAt'
   arm 'a withdrawal on one chunk is refused' \
-    's/^    if (wdRises < 2) return;$/    if (wdRises < 1) return;/' 'no longer requires if (wdRises < 2)'
+    's/^    if (wdRises < 2 \&\& /    if (wdRises < 1 \&\& /' 'no longer requires if (wdRises < 2'
+  arm 'a withdrawal on one chunk after no wait is refused' \
+    's/now - wdFirstAt >= 5000)) return;$/now - wdFirstAt >= 0)) return;/' 'no longer requires if (wdRises < 2'
+  arm 'a withdrawal that keeps its first frame across a socket that was not open is refused' \
+    's/{ wdRises = 0; wdLast = n; wdFirstAt = 0; return; }$/{ wdRises = 0; wdLast = n; return; }/' \
+    'no longer requires { wdRises = 0'
   arm 'a withdrawal that does not need the socket open is refused' \
     's/ || t.readyState !== 1 || n <= droppedAt/ || n <= droppedAt/' 'no longer requires t.readyState'
   arm 'a withdrawal that does not need new frames is refused' \
@@ -6903,6 +6908,296 @@ echo '== a card may only get stronger, the detectors run behind it, and no input
     's/^      canaried = true;$/      canaried = 1;/' 'never announced its video state'
   arm 'a verdict write spelled without spaces is refused' \
     's/^    hearTransport();$/    hearTransport(); if (0) verdict=0;/' 'only 4 of them in the checked form'
+)
+
+echo '== the silence probe pings where the client answers, and asks for a key frame where it does not =='
+# WHY: a key-frame request on a still desktop costs a whole frame each time the quiet
+# runs ten seconds, and the Selkies page ping (a window message answered by a round
+# trip on the session's own socket) costs a few bytes. The page uses the ping only on
+# a socket that has answered one, so a client older than the ping is asked exactly as
+# before. Each scenario below is one way the client can answer, on a link that delivers
+# ("up") or one that does not ("down").
+#
+# Run on the backstop block the generator WRITES. Stood in for: the browser and the
+# client -- a clock, a 500 ms tick, a socket that counts key-frame requests and, on an
+# "up" link, answers each with a frame 300 ms later, and a window whose postMessage
+# answers a ping as the scenario's client would:
+#   new     the echo after 40 ms, on an "up" link only    slow  the same after 4 s
+#   busy    as new, on a page thread that from 10 s to 45 s gets a turn every 3 s, in
+#           which the tick runs and the messages that came in wait, as Firefox has it
+#   forever as busy, without an end
+#   closed  the first ping's socket closes after 10 ms, and a new one opens 400 ms later
+#           that shows no frame until it is asked; "gone", none opens
+#   old     no answer at all
+# Nothing here shows a real Selkies answering: that needs a live development box.
+(
+  d="$(mktemp -d)"; trap 'rm -rf "${d}"' EXIT
+  printf '%s' '<html><body><script type="module" src="./x.js"></script></body></html>' \
+    > "${d}/in.html"
+  if ! command -v node >/dev/null; then
+    bad 'the page-script tests can run' 'node is needed to run the page script'
+    exit 0
+  fi
+  python3 "${ROOT}/hdw4s-gate-index" "${d}/in.html" "${d}/out.html" >/dev/null 2>"${d}/err" \
+    || { bad 'the shipped page builds' "$(cat "${d}/err")"; exit 0; }
+  python3 - "${d}/out.html" > "${d}/block.js" <<'PY'
+import re, sys
+html = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"\n  var last = -1, still = 0, everMoved = false;\n.*?\n  \}, 500\);\n", html, re.S)
+print(m.group(0) if m else "")
+PY
+  cat > "${d}/sim.js" <<'JS'
+const fs = require('fs');
+const [file, client, link] = process.argv.slice(2);
+const src = fs.readFileSync(file, 'utf8');
+if (!/setInterval\(function\(\)\{/.test(src)) { process.stdout.write('no backstop in the page'); process.exit(0); }
+let now = 1000000, tick = null, pings = 0, keys = 0, card = 'none';
+const queue = [], winL = {}, docL = {};
+const on = (m) => (k, f) => (m[k] = m[k] || []).push(f);
+const location = {origin: 'https://h.example'};
+const socket = () => ({readyState: 1, send(m) {
+  if (m !== 'REQUEST_KEYFRAME') return;
+  keys++;
+  if (link === 'up') queue.push({at: now + 300, run: () => { if (this.readyState === 1) window.videoChunksReceived++; }});
+}});
+const window = {selkiesTransport: socket(), videoChunksReceived: 1, addEventListener: on(winL),
+  postMessage(msg, origin) {
+    if (!msg || msg.type !== 'pagePing' || origin !== location.origin) return;
+    pings++;
+    const reply = (at, extra) => queue.push({at, run: () => (winL.message || []).forEach(f =>
+      f({source: window, origin: location.origin, data: Object.assign({type: 'pagePong', id: msg.id}, extra)}))});
+    if (client === 'old') return;
+    if ((client === 'closed' || client === 'gone') && pings === 1) {
+      queue.push({at: now + 10, run: () => { window.selkiesTransport.readyState = 3; }});
+      if (client === 'closed') queue.push({at: now + 400, run: () => { window.selkiesTransport = socket(); }});
+      return reply(now + 10, {error: 'closed'});
+    }
+    const ms = client === 'slow' ? 4000 : 40;
+    if (link === 'up') reply(now + ms, {rtt_ms: ms});
+  }};
+const document = {hidden: false, addEventListener: on(docL)};
+const gate = {hidden: true};
+const lost = (why) => { if (card === 'none') card = why + '@' + ((now - 1000000) / 1000); gate.hidden = false; };
+const RealDate = globalThis.Date;
+class Date extends RealDate { static now() { return now; } }
+const setInterval = (f) => { tick = f; };
+const console = {log: () => {}};
+new Function('window', 'document', 'location', 'Date', 'setInterval', 'console', 'SECONDARY',
+  'booted', 'hearTransport', 'checkStatus', 'gate', 'streamPaused', 'videoHeard', 'lost', 'verdict', src)
+  (window, document, location, Date, setInterval, console, false, true, () => {}, () => {}, gate,
+   () => false, true, lost, 0);
+for (let ms = 0; ms <= (client === 'forever' ? 200000 : 60000); ms += 10) {
+  now = 1000000 + ms;
+  const busy = ms > 10000 && (client === 'forever' || client === 'busy' && ms < 45000);
+  if (!busy) for (let i = 0; i < queue.length; ) { if (queue[i].at <= now) queue.splice(i, 1)[0].run(); else i++; }
+  if (busy ? (ms - 10000) % 3000 === 0 : ms % 500 === 0) tick();
+}
+process.stdout.write('pings=' + pings + ' keyframes=' + keys + ' card=' + card);
+JS
+  sim() { node "${d}/sim.js" "${3:-${d}/block.js}" "$1" "$2" 2>&1 | tail -1; }
+
+  # THE PING PATH. One key frame on the first quiet (the socket has not answered a ping
+  # yet), then a ping every ~10.5 s and no card; a dead link is DROPPED at 15 s, within
+  # the 16.5 s bound.
+  is 'a client that answers pings: pings, one key frame, no card' \
+    "$(sim new up)" 'pings=5 keyframes=1 card=none'
+  is 'a client that answers pings, link down: two silences make DROPPED within the bound' \
+    "$(sim new down)" 'pings=2 keyframes=2 card=stalled@15'
+  has 'an answer later than the 2.5 s still counts: no card' "$(sim slow up)" 'card=none'
+  has 'a page thread busy across the tick: no card' "$(sim busy up)" 'card=none'
+  has 'a busy page thread, link down: the card still comes' "$(sim busy down)" 'card=stalled@'
+  # THE WAIT HAS AN END. On a thread that never runs a tick on time, an unanswered
+  # question counts two minutes after the first one.
+  is 'a page thread that is never free, link down: the card comes at the ceiling' \
+    "$(sim forever down)" 'pings=2 keyframes=2 card=stalled@133'
+  # CLOSED IS NOT A VERDICT. The second question goes out on the next connection; with
+  # none, the card comes when it falls due.
+  has 'closed, then a new connection: asked there, no card' "$(sim closed up)" 'card=none'
+  is 'closed, then a new connection that is silent: DROPPED within the bound' \
+    "$(sim closed down)" 'pings=2 keyframes=2 card=stalled@15'
+  is 'closed, and no new connection: DROPPED when the second question falls due' \
+    "$(sim gone up)" 'pings=1 keyframes=1 card=stalled@12.5'
+  # THE KEY-FRAME PATH. An older client gives no reply at all, so a key frame goes out
+  # every time: live with key frames and DROPPED on a dead link, as before the ping.
+  is 'an older client: key frames, no card' "$(sim old up)" 'pings=5 keyframes=5 card=none'
+  is 'an older client, link down: DROPPED within the bound' \
+    "$(sim old down)" 'pings=2 keyframes=2 card=stalled@15'
+
+  # RED ARMS, on broken copies of the block the generator wrote. The generator's own
+  # guards refuse most of these copies; those refusals are arms of their own below.
+  red() {   # red <name> <sed expression> <client> <link> <expected>
+    sed "$2" "${d}/block.js" > "${d}/red.js"
+    if cmp -s "${d}/red.js" "${d}/block.js"; then
+      bad "$1" 'the red arm changed nothing, so it proves nothing'; return
+    fi
+    is "$1" "$(sim "$3" "$4" "${d}/red.js")" "$5"
+  }
+  red 'RED ARM: a page deaf to rtt_ms shows the card on a live still desktop' \
+    's/^    if (gate.hidden \&\& t === window.selkiesTransport \&\& t.readyState === 1) { still = 0; probes = 0; }$//' \
+    new up 'pings=3 keyframes=1 card=stalled@25.5'
+  red 'RED ARM: a page that drops the key frame for any ping shows an older client the card' \
+    's/if (asked \&\& t === pingOn) {/if (asked) {/' old up 'pings=2 keyframes=0 card=stalled@15'
+  red 'RED ARM: a page that waits by the clock alone shows the card to a busy thread' \
+    's/(!late \&\& ++waited >= 5 \&\& now - probeAt >= 2500)/now - probeAt >= 2500/' busy up 'pings=2 keyframes=2 card=stalled@16'
+  red 'RED ARM: a page that counts late ticks shows the card to a busy thread' \
+    's/(!late \&\& ++waited/(++waited/' busy up 'pings=2 keyframes=2 card=stalled@40'
+  red 'RED ARM: a page with no ceiling never shows the card on a thread that is never free' \
+    's/ || now - askedAt >= 120000//' forever down 'pings=1 keyframes=1 card=none'
+  red 'RED ARM: a page that keeps to the closed connection shows the card over the next' \
+    "s/{ moved = true; note/{ note/" closed up 'pings=1 keyframes=1 card=stalled@12.5'
+
+  # THE GUARD (i), seen refusing. Each sed is anchored at the page's indentation: the
+  # guard carries the same words, and an unscoped edit rewrites both into agreement.
+  arm() {   # arm <name> <sed expression> <words the refusal must say>
+    sed "$2" "${ROOT}/hdw4s-gate-index" > "${d}/red"
+    if cmp -s "${d}/red" "${ROOT}/hdw4s-gate-index"; then
+      bad "$1" 'the red arm changed nothing, so it proves nothing'; return
+    fi
+    rm -f "${d}/redout.html"
+    python3 "${d}/red" "${d}/in.html" "${d}/redout.html" >/dev/null 2>"${d}/rederr" \
+      && bad "$1" 'it was accepted' \
+      || has "$1" "$(cat "${d}/rederr")" "$3"
+    hasnt "$1 (and writes no page)" "$(ls "${d}")" 'redout.html'
+  }
+  arm 'a key frame skipped for any ping is refused' \
+    's/^    if (asked \&\& t === pingOn) { probedOn = t; return true; }$/    if (asked) { probedOn = t; return true; }/' \
+    'skip its key frame'
+  arm 'a socket marked as answering on closed is refused' \
+    "s/^    if (d.error === 'closed') { moved = true;/    if (d.error === 'closed') { pingOn = t; moved = true;/" \
+    'without the client saying'
+  arm 'a ping posted to any origin is refused' \
+    "s/^\(    try { window.postMessage({type: 'pagePing', id: id}, \)location.origin)/\1'*')/" 'beyond this origin'
+  arm 'a question timed by late ticks is refused' \
+    's/^\(      var due = probes === 0 || now - askedAt >= 120000 || \)(!late \&\& ++waited/\1(++waited/' \
+    'tick ran late'
+  arm 'a wait with no ceiling is refused' \
+    's/^\(      var due = probes === 0\) || now - askedAt >= 120000/\1/' 'or never counts'
+  arm 'a card bound to a connection that was asked once is refused' \
+    's/(probes === 2 \&\& !moved \&\& held/(probes === 2 \&\& held/' 'the probes did not go out on'
+  arm 'a pagePong listener that takes any window is refused' \
+    "/^  function sendProbe/,/'pagePong'/ s/ev.source !== window || //" \
+    'takes replies'
+
+  # THE WITHDRAWAL, run on the same block: a card from two unanswered key frames on a
+  # dead link, then the link back 10 s later, as the server answers each stack. Stood
+  # in for: the live withdrawal arm (Selkies stopped for 20 s, then continued) and what
+  # each capture sends after it, as measured 2026-12-17: X11 a stream of frames, GNOME 50
+  # one frame for the waiting key-frame requests and then one per minute when the clock
+  # changes. Nothing here is a real Selkies.
+  #   x11      after CONT, a frame every 33 ms for 40 s
+  #   gnome50  one frame 0.3 s after CONT, then one at 60 s and at 120 s
+  #   frozen   one frame after CONT and nothing else
+  #   taken    frames at +0.3, +1.3 and +2.3 s (never two ticks in a row), the socket
+  #            closed at +2.5 s, a new one at +3 s streaming frames: the client's own
+  #            reconnect after a takeover. Never withdrawn.
+  cat > "${d}/wsim.js" <<'JS'
+const fs = require('fs');
+const [file, stack] = process.argv.slice(2);
+const src = fs.readFileSync(file, 'utf8');
+let now = 1000000, tick = null, card = 'none', back = 'never';
+const queue = [], winL = {}, docL = {}, at = (s) => 1000000 + s * 1000;
+const on = (m) => (k, f) => (m[k] = m[k] || []).push(f);
+const location = {origin: 'https://h.example'};
+let up = false;
+const frame = (t) => () => { if (t.readyState === 1) window.videoChunksReceived++; };
+const socket = () => ({readyState: 1, send(m) { if (m === 'REQUEST_KEYFRAME' && up) queue.push({at: now + 300, run: frame(this)}); }});
+const window = {selkiesTransport: socket(), videoChunksReceived: 1, addEventListener: on(winL), postMessage() {}};
+const document = {hidden: false, addEventListener: on(docL)};
+const gate = {hidden: true};
+const RealDate = globalThis.Date;
+class Date extends RealDate { static now() { return now; } }
+const setInterval = (f) => { tick = f; };
+const console = {log: () => {}};
+const cardUp = (why) => { if (card === 'none') card = why + '@' + ((now - 1000000) / 1000); };
+new Function('window', 'document', 'location', 'Date', 'setInterval', 'console', 'SECONDARY',
+  'booted', 'hearTransport', 'checkStatus', 'gate', 'streamPaused', 'videoHeard', 'cardUp',
+  'var verdict = 0; function lost(why){ if (verdict) return; verdict = 1; window.__hdw4sLost = why; '
+  + 'gate.hidden = false; cardUp(why); }\n' + src)
+  (window, document, location, Date, setInterval, console, false, true, () => {}, () => {}, gate,
+   () => false, true, cardUp);
+const CONT = 25;
+const t0 = window.selkiesTransport;
+queue.push({at: at(CONT), run: () => {
+  up = true;
+  if (stack === 'taken') {
+    [0.3, 1.3, 2.3].forEach(s => queue.push({at: at(CONT + s), run: frame(t0)}));
+    queue.push({at: at(CONT + 2.5), run: () => { t0.readyState = 3; }});
+    queue.push({at: at(CONT + 3), run: () => { const t = socket(); window.selkiesTransport = t;
+      for (let s = 0.1; s < 40; s += 0.033) queue.push({at: at(CONT + 3 + s), run: frame(t)}); }});
+    return;
+  }
+  queue.push({at: at(CONT + 0.3), run: frame(t0)});
+  if (stack === 'x11') for (let s = 0.333; s < 40; s += 0.033) queue.push({at: at(CONT + s), run: frame(t0)});
+  if (stack === 'gnome50') [60, 120].forEach(s => queue.push({at: at(s), run: frame(t0)}));
+}});
+for (let ms = 0; ms <= 130000; ms += 10) {
+  now = 1000000 + ms;
+  for (let i = 0; i < queue.length; ) { if (queue[i].at <= now) queue.splice(i, 1)[0].run(); else i++; }
+  if (ms % 500 === 0) { tick(); if (card !== 'none' && back === 'never' && gate.hidden) back = String(ms / 1000); }
+}
+process.stdout.write('card=' + card + ' withdrawn=' + back + ' level=' + (window.__hdw4sLost || 'none'));
+JS
+  wsim() { node "${d}/wsim.js" "${2:-${d}/block.js}" "$1" 2>&1 | tail -1; }
+  is 'X11 after a stall: the card comes down on the stream at once' \
+    "$(wsim x11)" 'card=stalled@15 withdrawn=26 level=none'
+  is 'GNOME 50 after a stall: the card comes down when the screen next changes' \
+    "$(wsim gnome50)" 'card=stalled@15 withdrawn=60 level=none'
+  is 'one frame and then nothing: the card stays' \
+    "$(wsim frozen)" 'card=stalled@15 withdrawn=never level=stalled'
+  is 'frames spread over a socket that a takeover closed, then a new socket: the card stays' \
+    "$(wsim taken)" 'card=stalled@15 withdrawn=never level=stalled'
+  wred() {   # wred <name> <sed expression> <stack> <expected>
+    sed "$2" "${d}/block.js" > "${d}/red.js"
+    if cmp -s "${d}/red.js" "${d}/block.js"; then
+      bad "$1" 'the red arm changed nothing, so it proves nothing'; return
+    fi
+    is "$1" "$(wsim "$3" "${d}/red.js")" "$4"
+  }
+  wred 'RED ARM: two ticks in a row as the only evidence leaves a GNOME 50 card up for ever' \
+    's/ \&\& !(rose \&\& now - wdFirstAt >= 5000)) return;$/) return;/' gnome50 \
+    'card=stalled@15 withdrawn=never level=stalled'
+  wred 'RED ARM: no wait after the first frame takes the card down on one frame' \
+    's/now - wdFirstAt >= 5000/now - wdFirstAt >= 0/' frozen \
+    'card=stalled@15 withdrawn=25.5 level=none'
+  wred 'RED ARM: a withdrawal not bound to the socket takes the card down over a takeover' \
+    's/ || t !== droppedOn / /' taken \
+    'card=stalled@15 withdrawn=29 level=none'
+)
+
+echo '== a desktop whose picture ended says so =='
+# The server sends DESKTOP_LOST when its capture has ended and nothing restarts it
+# (GNOME 50: Mutter closed the session and refused another). The handler and the choice
+# of card run here, cut out of the page; a real server sending it needs a live box.
+(
+  d="$(mktemp -d)"; trap 'rm -rf "${d}"' EXIT
+  if ! command -v node >/dev/null; then
+    bad 'the lost-desktop tests can run' 'node is needed to run the page script'
+    exit 0
+  fi
+  cat > "${d}/sim.js" <<'JS'
+const [file, msg] = process.argv.slice(2);
+const src = require('fs').readFileSync(file, 'utf8');
+const cut = (from) => { const i = src.indexOf(from); return src.slice(i, src.indexOf('\n  }\n', i) + 5); };
+const on = {};
+const window = {selkiesTransport: {addEventListener: (k, f) => { on[k] = f; }}};
+let shown = 'none';
+new Function('window', 'shown', `var booted = true, SECONDARY = false, verdict = 0, heardTransport = null,
+  gate = {hidden: true}, LOST = 'LOST', DROPPED = 'DROPPED', GONE = 'GONE', LOST_GO = '';
+  function note(){} function quietBanner(){} function show(k){ gate.hidden = false; shown(k); }
+  ${cut('  function lost(why, said){')} ${cut('  function hearTransport(){')} hearTransport();`)
+  (window, (k) => { shown = k; });
+on.message({data: msg});
+process.stdout.write(shown);
+JS
+  is 'DESKTOP_LOST shows the card for a picture that ended' \
+    "$(node "${d}/sim.js" "${ROOT}/hdw4s-gate-index" DESKTOP_LOST 2>&1 | tail -1)" 'GONE'
+  is 'a takeover still shows its own card' \
+    "$(node "${d}/sim.js" "${ROOT}/hdw4s-gate-index" 'KILL taken' 2>&1 | tail -1)" 'LOST'
+  is 'any other word shows none' \
+    "$(node "${d}/sim.js" "${ROOT}/hdw4s-gate-index" VIDEO_STOPPED 2>&1 | tail -1)" 'none'
+  sed "/^      if (d === 'DESKTOP_LOST') lost('gone');$/d" "${ROOT}/hdw4s-gate-index" > "${d}/red"
+  is 'RED ARM: a page without the line shows none' \
+    "$(node "${d}/sim.js" "${d}/red" DESKTOP_LOST 2>&1 | tail -1)" 'none'
 )
 
 echo '== the starting veil keeps every way out it claims to have =='
@@ -10106,7 +10401,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2023  # update when tests are added; a wrong number is the point
+EXPECTED=2069  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ $(( pass + fail )) -ne "${EXPECTED}" ]; then

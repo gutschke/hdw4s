@@ -694,26 +694,20 @@ belongs to the copy of the streaming server, of which there is one.
     `microphone-enabled=false|locked` to the streaming server -- the one
     condition on which it refuses microphone data outright, so a desktop cannot
     be listened to by a client that asks nicely or through a flaw in the page.
-    Set it to `yes` and the refusal is lifted while the lock stays on, so the
-    operator still decides and a connected page still cannot change it. It does
-    not switch anyone's microphone on, and deliberately does not start the
-    uplink either: a session that asks the browser for a device as it connects
-    never starts its video stream at all when that request cannot be
-    satisfied -- a declined prompt, a machine with no microphone -- and the
-    desktop stays blank with nothing said. So the capture device inside the
-    session appears once the uplink is turned on from the session's own menu,
-    and not before. Read when a session starts, so a restart applies it.
+    With `yes` the browser asks its user for the microphone when a program on
+    the desktop opens it, and lets go of it when the program does. The side menu
+    can switch it off. Nothing is asked for as the page connects. Read when a
+    session starts, so a restart applies it.
 
   * `HDW4S_WEBCAM`:
     Whether these desktops may see a camera. Defaults to `no`, which passes
-    `webcam-enabled=false|locked` -- the one condition on which the streaming
-    server turns webcam frames away. `yes` lifts the refusal, keeps the lock,
-    and additionally preloads the V4L2 interposer into the session's
-    applications. That last part is not optional: a container has no camera and
-    no kernel device for one, so the interposer is what answers a program's
-    camera calls, out of a socket the streaming server serves. It is preloaded
-    into the session and deliberately **not** into the streaming server, which
-    is the other end of that socket. Read when a session starts.
+    `webcam-enabled=false|locked`, refused in the same way. With `yes` the
+    browser asks when a program opens the camera, and the V4L2 interposer is
+    preloaded into the session's applications: a container has no camera and no
+    kernel device for one, so the interposer answers a program's camera calls,
+    out of a socket the streaming server serves. It is deliberately **not**
+    preloaded into the streaming server, the other end of that socket. Read when
+    a session starts.
 
   * `SELKIES_VERSION`:
     Pin a Selkies release and stop following upstream.
