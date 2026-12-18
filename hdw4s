@@ -1241,6 +1241,15 @@ check_gnome() {
       '  and its desktops are given the settings of GNOME 49 and newer. Run' \
       '  "systemctl daemon-reload" and check again.' >&2
   fi
+  # Asked of the server itself, so it holds for whichever release learns it.
+  f="${HDW4S_SELKIES:-/opt/selkies/bin/selkies}"
+  if [ "${need}" = 'yes' ] && [ -n "${wanted}" ] && [ -r "${f}" ] &&
+     ! grep -q PIXELFLUX_MUTTER_DIRECT "${f}"; then
+    GNOME_BAD=$(( GNOME_BAD + 1 ))
+    printf '%s\n' \
+      "hdw4s: the Selkies installed here cannot show a GNOME ${version} desktop. Run" \
+      '  "/usr/lib/hdw4s/hdw4s-update"; it installs one that can, or says why not.' >&2
+  fi
   [ -z "${stale}" ] || {
     GNOME_BAD=$(( GNOME_BAD + 1 ))
     echo "hdw4s: left over from a test, and overriding the package's own settings:${stale}" >&2

@@ -13,9 +13,11 @@ case "$1" in configure|abort-upgrade|abort-remove|abort-deconfigure)
   fi ;;
 esac
 
-# GNOME Shell was installed, upgraded or removed (debian/triggers).
+# GNOME Shell was installed, upgraded or removed (debian/triggers). The updater
+# waits for dpkg to finish, as explained at the end of this file.
 if [ "$1" = 'triggered' ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
   systemctl daemon-reload || :
+  systemctl start --no-block hdw4s-updater.service || :
 fi
 
 if [ "$1" = 'configure' ]; then

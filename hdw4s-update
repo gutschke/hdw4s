@@ -92,6 +92,24 @@ KNOWN_GOOD_SHA256_DEB='a382ebe860d14fb2b1adf42d1c1ecb9eb55f17b19d1acd21d01cf987c
 KNOWN_GOOD_SDIST='selkies-2.3.0.tar.gz'
 KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d178a908a8'
 
+# THE STOP-GAP FOR GNOME 49 AND NEWER. Such a GNOME has no X11 session, and the
+# release above cannot drive it. Until upstream releases one that can, those
+# machines get a build of upstream's source with the missing changes, published on
+# a fork. Its address and hashes are recorded here and nothing about it is asked of
+# the network, so a machine that has it needs the fork for nothing. With the hashes
+# empty it is not published yet, and that is said.
+# HDW4S_STOPGAP_URL names another place to fetch the same files from, a mirror or a
+# test server; the hashes below decide what is installed, wherever it came from.
+# To remove it: raise KNOWN_GOOD; delete this block and every "STOPGAP" below. A
+# machine that runs it then moves to the release by itself.
+# The hashes are of the bytes built 2026-12-17 by upstream's release recipe from the
+# fork's commit 0eff6337 (upstream 3232fa07 with the GNOME 49 changes), taken before
+# they were published: the release on the fork has to carry exactly these files.
+STOPGAP='2.3.0+hdw4s1'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.0%2Bhdw4s1}"
+STOPGAP_SHA256_DEB='b5865ca8b5924c470506ef35ca8296dd7fa71c3ce8daaefd3344aeb0d5f55952'
+STOPGAP_SHA256_SDIST='cbf60c170843341f2873ab88ea40cf21b671212eece8d3260f869b6e58df6189'
+
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
 # The trap above exists for the other kind -- a command that failed where
@@ -279,7 +297,7 @@ asset_for_platform() {
       sed 's/.*"assets":\[//' |
       grep -o '"name":"[^"]*"' |
       sed 's/^"name":"//; s/"$//' |
-      grep -E "^selkies-[0-9][0-9A-Za-z.]*-${arch}\.deb\$" |
+      grep -E "^selkies-[0-9][0-9A-Za-z.+]*-${arch}\.deb\$" |
       head -n1; } || :
 }
 
@@ -302,6 +320,28 @@ asset_url() {
     sed -n '/"browser_download_url"/{
               s|.*"browser_download_url":"\([^"]*\)".*|\1|p;q
             }'
+}
+
+# The Shell's library names its GNOME: 14 is 46, 17 is 49. 0 is no GNOME Shell.
+# The same rule as hdw4s-gnome50-generator's.
+gnome_api() {
+  local f n api=0
+  for f in "${HDW4S_SHELL_DIR:-/usr/lib/gnome-shell}"/libshell-*.so; do
+    n="${f##*/libshell-}"; n="${n%.so}"
+    case "${n}" in ''|*[!0-9]*) continue;; esac
+    [ "${n}" -le "${api}" ] || api="${n}"
+  done
+  printf '%s' "${api}"
+}
+
+# The STOPGAP's release document, in the shape GitHub's has, for the functions above.
+stopgap_release() {
+  local v="${STOPGAP}" u="${STOPGAP_URL}/selkies-${STOPGAP//+/%2B}"
+  printf '{"tag_name": "v%s", "assets": [\n' "${v}"
+  printf ' {"name": "selkies-%s-amd64.deb", "digest": "sha256:%s", "browser_download_url": "%s"},\n' \
+    "${v}" "${STOPGAP_SHA256_DEB}" "${u}-amd64.deb"
+  printf ' {"name": "selkies-%s.tar.gz", "digest": "sha256:%s", "browser_download_url": "%s"}\n]}\n' \
+    "${v}" "${STOPGAP_SHA256_SDIST}" "${u}.tar.gz"
 }
 
 # Fetch one release document. "latest" or a tag; empty output is the caller's
@@ -558,6 +598,8 @@ cache_deb() {
     [ -d "${old}" ] || continue
     name="$(basename "${old}")"
     [ "${name}" != "${new}" ] || continue
+    # Not a version: what take_over_diversions() kept, which it promised to keep.
+    [ "${name}" != 'diverted' ] || continue
     [ -z "${prev}" ] || [ "${name}" != "${prev}" ] || continue
     rm -rf "${old}"
   done
@@ -668,6 +710,33 @@ failed_since() {
     case "${at}" in ''|*[!0-9]*) continue ;; esac
     [ "${at}" -lt "$1" ] || echo "${unit}"
   done
+}
+
+# A diversion made by hand under the prefix puts somebody's own build where dpkg's
+# file belongs. Taken over just before dpkg runs: the build is moved to the cache,
+# where it stays and is named, and the diversion is removed, which puts dpkg's own
+# file back; dpkg then replaces that as it would anywhere else. A client verified
+# while the build stood there was verified against the build, so the installed
+# version's client loses its mark unless it was verified just now, for this install.
+take_over_diversions() {
+  local line path keep
+  [ -n "${diverted}" ] || return 0
+  keep="${CACHE}/diverted/$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "${CACHE}"; mkdir -m 0700 "${CACHE}/diverted" 2>/dev/null || :; mkdir -m 0700 "${keep}"
+  while read -r line; do
+    path="${line#local diversion of }"; path="${path% to *}"
+    if [ -e "${path}" ] || [ -L "${path}" ]; then
+      mv -f "${path}" "${keep}/${path##*/}" || return 1
+      echo "  ${path} was diverted; the file there is kept as ${keep}/${path##*/}."
+    fi
+    dpkg-divert --local --rename --remove "${path}" >/dev/null || {
+      [ ! -e "${keep}/${path##*/}" ] || mv -f "${keep}/${path##*/}" "${path}"
+      echo "hdw4s: could not remove the diversion of ${path}; left as it was." >&2
+      return 1
+    }
+  done <<<"${diverted}"
+  [ -z "${current}" ] || [ "${current}" = "${wanted}" ] ||
+    rm -f "${CACHE}/${current}/web.verified"
 }
 
 # --- INSTALLING -------------------------------------------------------------
@@ -789,6 +858,19 @@ if ! wait_for_dpkg; then
 fi
 
 preflight || die
+
+# A diverted file is somebody's own build in the package's place: dpkg would put
+# the new one beside it, and the old one would go on running while dpkg called the
+# package installed and clean. One made by hand is taken over at the install
+# (take_over_diversions); one made by another package is that package's, and stops this.
+diverted="$(dpkg-divert --list "${PREFIX}/*" 2>/dev/null || :)"
+foreign="$(printf '%s\n' "${diverted}" | grep -v '^local diversion of ' | grep . || :)"
+[ -z "${foreign}" ] || {
+  echo "hdw4s: another package diverts files under ${PREFIX}, so an update would not take effect:" >&2
+  printf '%s\n' "${foreign}" | sed 's/^/  /' >&2
+  echo '  That package has to give them back first.' >&2
+  die
+}
 prune_cache
 
 status="$(pkg_status "${PKG}")"
@@ -802,6 +884,9 @@ if [ -n "${SELKIES_VERSION:-}" ]; then
   wanted="$(version_from_tag "${SELKIES_VERSION}")"
   pinned='yes'
   echo "Selkies pinned to v${wanted} by /etc/hdw4s/hdw4s.conf."
+elif [ "$(gnome_api)" -ge 17 ]; then
+  wanted="${STOPGAP}"
+  echo "This GNOME needs the Selkies build v${wanted}."
 else
   echo -n 'Checking for Selkies updates...'
   # curl's own diagnosis is worth keeping -- "could not resolve" and "connection
@@ -867,6 +952,15 @@ else
   fi
 fi
 
+if [ "${wanted}" = "${STOPGAP}" ]; then
+  if [ -z "${STOPGAP_SHA256_DEB}" ] || [ -z "${STOPGAP_SHA256_SDIST}" ]; then
+    echo 'hdw4s: GNOME 49 and newer need a Selkies that is not released yet, so no' >&2
+    echo '  GNOME desktop can start here. Upgrade hdw4s when a newer one is out.' >&2
+    die
+  fi
+  stopgap_release > "${release}"
+fi
+
 # The release document for whatever version was settled on, which is where both
 # the asset name and its published digest come from. For the unpinned path
 # above it has already been fetched, unless the gate moved the target back.
@@ -908,7 +1002,11 @@ fi
 # still the ones dpkg put there is another, and a session that fails because
 # somebody edited the prefix reports neither. Ask both, and reinstall on either
 # answer.
-if [ "${current}" = "${wanted}" ]; then
+if [ "${current}" = "${wanted}" ] && [ -n "${diverted}" ]; then
+  echo "Selkies v${wanted} is installed, with a build of somebody's own in its place:"
+  printf '%s\n' "${diverted}" | sed 's/^/  /'
+  echo '  Installing it again over that.'
+elif [ "${current}" = "${wanted}" ]; then
   damage="$(dpkg --verify "${PKG}" 2>&1 || :)"
   if [ -z "${damage}" ]; then
     echo -n "Selkies v${wanted} is already installed; checking it still loads..."
@@ -994,8 +1092,16 @@ url="$(asset_url "${asset}")"
   echo "Upstream lists ${asset} with no download URL; aborting." >&2
   die
 }
+frc=0
 curl -fsSL --proto '=https' --proto-redir '=https' --max-time 900 --retry 3 \
-     -o "${workdir}/${asset}" "${url}"
+     -o "${workdir}/${asset}" "${url}" || frc="$?"
+if [ "${frc}" -ne 0 ]; then
+  echo ' failed.'
+  echo "Could not download ${url}; nothing has been changed." >&2
+  # As above: 22 is an answer that will not change by waiting, the rest is the network.
+  [ "${frc}" -ne 22 ] || die
+  exit 0
+fi
 echo ' done.'
 
 echo -n '  Verifying...'
@@ -1015,6 +1121,7 @@ else
   }
   verify_sha256 "${workdir}/${asset}" "${published}" 'package' || die
   checked="the digest GitHub publishes for ${asset}"
+  [ "${wanted}" != "${STOPGAP}" ] || checked='the hash recorded in hdw4s'
 fi
 
 # The asset is named by the release, so a wrong one is unlikely; the point of
@@ -1075,6 +1182,7 @@ if ! install_client "${workdir}/unpacked${PREFIX}/bin/selkies"; then
 fi
 rm -rf "${workdir}/unpacked"
 
+take_over_diversions || die
 swap_began="$(date +%s)"
 echo -n '  Installing...'
 if ! install_deb "${workdir}/${asset}"; then

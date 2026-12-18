@@ -4644,10 +4644,17 @@ echo '== hdw4s check names a GNOME that cannot start here =='
   cp "${HDW4S_LIBDIR}/hdw4s-netns" "${HDW4S_LIBDIR}/hdw4s-ephemeral-slots"; chmod +x "${HDW4S_LIBDIR}"/*
   chk() { ( cd "${SB}/cwd" && check_gnome; echo "bad=${GNOME_BAD}" ) 2>&1; }
   said='no GNOME desktop can start here: this machine has GNOME 50.1'
+  HDW4S_SELKIES="${SB}/selkies"
   rm -f "${SLOTS}"
   STUB_GNOME=46.0; is 'GNOME 46: nothing to say' "$(chk)" 'bad=0'
   STUB_GNOME=50.1; has 'GNOME 50 with no slot yet is named' "$(chk)" "${said}"
   STUB_DELEGATE=yes; is 'RED ARM: where the unit is delegated it is not' "$(chk)" 'bad=0'; STUB_DELEGATE=no
+  STUB_DELEGATE=yes; echo 'a server for X11' > "${HDW4S_SELKIES}"
+  has 'a Selkies that cannot drive this GNOME is named' "$(chk)" 'cannot show a GNOME 50.1 desktop'
+  echo 'reads PIXELFLUX_MUTTER_DIRECT' > "${HDW4S_SELKIES}"
+  is  'one that can is not' "$(chk)" 'bad=0'
+  echo 'a server for X11' > "${HDW4S_SELKIES}"; STUB_GNOME=46.0; STUB_DELEGATE=no
+  is  'nor is either one on GNOME 46' "$(chk)" 'bad=0'; rm "${HDW4S_SELKIES}"
   STUB_GNOME=46.0; STUB_DELEGATE=yes
   has 'GNOME 46 given the settings of GNOME 49 is named too' "$(chk)" 'given the settings of GNOME 49'
   STUB_DELEGATE='active'
@@ -5321,6 +5328,128 @@ JSON
     '{"name":"selkies-2.2.1-ubuntu24.04-amd64.deb","browser_download_url":"https://x/old"}]}' \
     > "${SB}/rel.json"
   is 'RED: a 2.2-style package is not picked'      "$(asset_for_platform)" ''
+)
+
+echo '== GNOME 49 and newer get the stop-gap Selkies, and nothing else does =='
+# Real: hdw4s-update from the diversion guard to the download, run as one piece. Stood
+# in for: the Shell's directory, dpkg, dpkg-divert and curl, which notes what it is
+# asked for and fails as told.
+# shellcheck disable=SC2016  # the part run below expands these, not this shell
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  U="${ROOT}/hdw4s-update"
+  { echo 'set -eo pipefail; die() { echo "died"; exit 1; }'
+    sed -n "/^KNOWN_GOOD/p; /^STOPGAP/p; /^API=/p; /^PREFIX=/p; /^PKG=/p" "${U}"
+    echo 'STOPGAP_SHA256_DEB="${H1-aa}"; STOPGAP_SHA256_SDIST="${H2-bb}"'
+    sed -n '/^version_from_tag() /p; /^fetch_release() {/,/^}/p; /^asset_digest() {/,/^}/p
+            /^asset_for_platform() {/,/^}/p; /^sdist_asset() {/,/^}/p; /^asset_url() {/,/^}/p
+            /^gnome_api() {/,/^}/p; /^stopgap_release() {/,/^}/p' "${U}"
+    echo 'workdir="${T}/w"; current="${HAVE:-}"; prune_cache() { :; }; cached_deb_for() { :; }'
+    echo 'smoke_test() { echo fine; }; have_client() { :; }'
+    sed -n '/^# A diverted file is/,/^}$/p; /^release="[$]{workdir}/,/^echo . done..$/p' "${U}"
+    echo 'echo "sdist $(asset_url "$(sdist_asset)") $(asset_digest "${asset}")"'; } > "${T}/part"
+  mkdir "${T}/bin"
+  printf '%s\n' '#!/bin/sh' 'case "$1" in --print-architecture) echo "${ARCH:-amd64}";; esac' > "${T}/bin/dpkg"
+  printf '%s\n' '#!/bin/sh' 'case "${DIVERTED:-}" in' \
+    'local) echo "local diversion of /opt/selkies/bin/selkies to /opt/selkies/bin/selkies.packaged";;' \
+    'pkg) echo "diversion of /opt/selkies/bin/selkies to /opt/selkies/bin/selkies.x by other";; esac' > "${T}/bin/dpkg-divert"
+  printf '%s\n' '#!/bin/bash' 'url="${*: -1}"; echo "${url}" >> "${T}/asked"; [ "${NET:-0}" = 0 ] || exit "${NET}"' \
+    'while [ "$1" != -o ]; do shift; done' \
+    'echo "{\"tag_name\": \"v2.3.0\", \"assets\":[{\"name\":\"selkies-2.3.0-amd64.deb\",\"browser_download_url\":\"https://up/deb\"},{\"name\":\"selkies-2.3.0.tar.gz\",\"browser_download_url\":\"https://up/src\"}]}" > "$2"' > "${T}/bin/curl"
+  chmod +x "${T}"/bin/*
+  upd() {  # $1 the Shell's library number, then settings; prints what was said and asked for
+    local n="$1"; shift; rm -rf "${T}/w" "${T}/s" "${T}/asked"; mkdir "${T}/w" "${T}/s"; : > "${T}/asked"
+    [ -z "${n}" ] || : > "${T}/s/libshell-${n}.so"
+    env -i PATH="${T}/bin:${PATH}" T="${T}" HDW4S_SHELL_DIR="${T}/s" "$@" bash "${T}/part" 2>&1
+    echo "rc $?"; sed 's/^/asked /' "${T}/asked"; }
+  fork='https://github.com/gutschke/selkies/releases/download/v2.3.0%2Bhdw4s1/selkies-2.3.0%2Bhdw4s1'
+  out="$(upd 18)"
+  has 'GNOME 50: the stop-gap is fetched from its own address' "${out}" "asked ${fork}-amd64.deb"
+  has 'with its source, and held to the recorded hash' "$(upd 18 H1="$(printf 'a%.0s' {1..64})")" "sdist ${fork}.tar.gz aaaa"
+  hasnt 'and GitHub is asked nothing' "${out}" 'api.github.com'
+  has 'GNOME 49 as well' "$(upd 17)" "asked ${fork}-amd64.deb"
+  for n in 14 16 ''; do
+    out="$(upd "${n}")"
+    has "library '${n}': the official release" "${out}" 'asked https://up/deb'
+    hasnt "library '${n}': and not the stop-gap" "${out}" 'hdw4s1'
+  done
+  is 'with it installed, the nightly run asks the network for nothing' "$(upd 18 HAVE=2.3.0+hdw4s1 | grep -c '^asked')" '0'
+  has 'RED ARM: the official one, installed, is replaced on GNOME 50' "$(upd 18 HAVE=2.3.0)" "asked ${fork}-amd64.deb"
+  has "an administrator's pin wins on GNOME 50" "$(upd 18 SELKIES_VERSION=2.3.0)" 'asked https://up/deb'
+  has 'not published yet: said in words' "$(upd 18 H1=)" 'not released yet'
+  hasnt 'and nothing is fetched' "$(upd 18 H2=)" 'asked'
+  has 'another architecture is refused' "$(upd 18 ARCH=arm64)" 'publishes no package for this system'
+  has "a package's diversion stops it" "$(upd 18 DIVERTED=pkg)" 'died'
+  out="$(upd 18 DIVERTED=local)"
+  hasnt 'a hand-made one does not' "${out}" 'died'
+  has 'it is fetched, to be installed over it' "${out}" "asked ${fork}-amd64.deb"
+  has 'RED ARM: installed and clean, but diverted, it is installed again' \
+      "$(upd 18 HAVE=2.3.0+hdw4s1 DIVERTED=local)" "asked ${fork}-amd64.deb"
+  has 'and so is the release on GNOME 46' "$(upd 14 HAVE=2.3.0 DIVERTED=local)" 'asked https://up/deb'
+  has 'the stop-gap goes back to the release when GNOME 46 is back' "$(upd 14 HAVE=2.3.0+hdw4s1)" 'asked https://up/deb'
+  has 'the address can be given, for a mirror or a test' \
+      "$(upd 18 HDW4S_STOPGAP_URL=https://127.0.0.1:8443/d)" 'asked https://127.0.0.1:8443/d/selkies-2.3.0%2Bhdw4s1-amd64.deb'
+  is 'the hashes cannot' "$(grep -c '^STOPGAP_SHA256_[A-Z]*=.[$]' "${U}")" '0'
+  has 'offline is tomorrow'"'"'s matter' "$(upd 18 NET=6)" 'rc 0'
+  has 'a file that is gone is a failure' "$(upd 18 NET=22)" 'rc 1'
+  is 'the same GNOMEs get it as get the settings' \
+     "$(grep -o 'ge 17' "${U}" | sort | uniq -c | tr -s ' ')" "$(grep -o 'ge 17' "${ROOT}/hdw4s-gnome50-generator" | sort | uniq -c | tr -s ' ')"
+)
+
+echo '== a diversion made by hand under /opt/selkies is taken over at the install =='
+# Real: take_over_diversions() of hdw4s-update, and dpkg-divert itself on a database of
+# its own. Stood in for: where the prefix and the cache are, and the time.
+# shellcheck disable=SC2016  # the part run below expands these, not this shell
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  U="${ROOT}/hdw4s-update"
+  if ! command -v dpkg-divert >/dev/null; then
+    for _ in 1 2 3 4 5 6 7 8 9; do skip 'a diversion taken over' 'no dpkg-divert here'; done; exit 0
+  fi
+  export T
+  mkdir -p "${T}/bin" "${T}/db/updates"; : > "${T}/db/diversions"; : > "${T}/db/status"
+  printf '%s\n' '#!/bin/sh' "exec $(command -v dpkg-divert) --admindir \"\${T}/db\" \"\$@\"" > "${T}/bin/dpkg-divert"
+  chmod +x "${T}/bin/dpkg-divert"
+  { echo 'set -eo pipefail; die() { echo "died"; exit 1; }'
+    echo 'PREFIX="${T}/opt/selkies"; CACHE="${T}/cache"; current="${HAVE}"; wanted="${WANT}"'
+    sed -n '/^take_over_diversions() {/,/^}/p' "${U}"
+    sed -n '/^# A diverted file is/,/^}$/p' "${U}"
+    echo 'take_over_diversions || echo "refused"'; } > "${T}/part"
+  run() {  # a hand-built file diverted the way gnome50-install-selkies.sh does it, then the part
+    rm -rf "${T}/opt" "${T}/cache"; : > "${T}/db/diversions"
+    mkdir -p "${T}/opt/selkies/bin" "${T}/cache/2.3.0"
+    echo hand > "${T}/opt/selkies/bin/selkies"; echo pkg > "${T}/opt/selkies/bin/selkies.packaged"
+    echo 2.3.0 > "${T}/cache/2.3.0/web.verified"
+    PATH="${T}/bin:${PATH}" dpkg-divert --local --no-rename \
+      --divert "${T}/opt/selkies/bin/selkies.packaged" --add "${T}/opt/selkies/bin/selkies" >/dev/null
+    env -i PATH="${T}/bin:${PATH}" T="${T}" "$@" bash "${T}/part" 2>&1; }
+  out="$(run HAVE=2.3.0 WANT=2.3.0+hdw4s1)"
+  hasnt 'it goes through' "${out}" 'refused'
+  is "dpkg's own file is back in its place" "$(cat "${T}/opt/selkies/bin/selkies")" 'pkg'
+  is 'and nothing is diverted any more' "$(PATH="${T}/bin:${PATH}" dpkg-divert --list '*')" ''
+  is 'the hand-built one is kept, and said where' "$(cat "${T}"/cache/diverted/*/selkies)" 'hand'
+  has 'said where' "${out}" "${T}/cache/diverted/"
+  is 'the client it verified is no longer called verified' "$(ls "${T}/cache/2.3.0")" ''
+  run HAVE=2.3.0+hdw4s1 WANT=2.3.0+hdw4s1 >/dev/null
+  is 'unless it is the one just verified for the same version' "$(ls "${T}/cache/2.3.0")" 'web.verified'
+  # RED ARM: a diversion by another package is not ours to undo.
+  rm -rf "${T}/opt"; mkdir -p "${T}/opt/selkies/bin"; : > "${T}/opt/selkies/bin/selkies"; : > "${T}/db/diversions"
+  PATH="${T}/bin:${PATH}" dpkg-divert --package other --no-rename \
+    --divert "${T}/opt/selkies/bin/selkies.x" --add "${T}/opt/selkies/bin/selkies" >/dev/null
+  has "RED ARM: another package's diversion is refused" \
+      "$(env -i PATH="${T}/bin:${PATH}" T="${T}" HAVE= WANT=2.3.0 bash "${T}/part" 2>&1)" 'died'
+  is 'and left as it was' "$(PATH="${T}/bin:${PATH}" dpkg-divert --list '*' | grep -c 'by other')" '1'
+)
+
+echo '== the cache keeps what a takeover kept, and prunes old versions =='
+# Real: cache_deb() and prune_cache() of hdw4s-update. Seen on a test machine, 2026-12-17: the
+# install right after a takeover deleted the kept build with the old versions.
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  eval "$(sed -n '/^cache_deb() {/,/^}/p; /^prune_cache() {/,/^}/p' "${ROOT}/hdw4s-update")"
+  CACHE="${T}/c"; mkdir -p "${CACHE}/2.2.0" "${CACHE}/2.3.0" "${CACHE}/diverted/20261217-165502"
+  echo hand > "${CACHE}/diverted/20261217-165502/selkies"; echo new > "${T}/selkies-9-amd64.deb"
+  cache_deb 9 "${T}/selkies-9-amd64.deb" abc 2.3.0
+  is 'RED ARM: the kept build is still there' "$(cat "${CACHE}/diverted/20261217-165502/selkies" 2>&1)" 'hand'
+  is 'a version two back is pruned' "$(ls -d "${CACHE}/2.2.0" 2>/dev/null)" ''
+  is 'the new and the previous one stay' "$(cd "${CACHE}" && ls -d 2.3.0 9)" "$(printf '2.3.0\n9')"
 )
 
 echo '== the four spellings of one release =='
@@ -11354,7 +11483,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2308  # update when tests are added; a wrong number is the point
+EXPECTED=2350  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

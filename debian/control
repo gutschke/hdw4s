@@ -35,6 +35,11 @@ Rules-Requires-Root: no
 # before the stream starts. Selkies' vendored copy is not used for that, because it
 # is an upstream internal that moves when Selkies does. It is in universe, as
 # xdotool already is, so this adds no archive component.
+#
+# One package serves GNOME 46 and GNOME 50. "gnome-shell (<< 49~) | x" asks for x
+# only beside a newer GNOME, which gives its picture through PipeWire and takes
+# composed text through IBus; "(>= 49~) | x" only beside an older one, which runs on
+# Xorg. Another desktop on a machine with GNOME 49 or newer needs Xorg: Suggests.
 Package: hdw4s
 Architecture: all
 Depends: ${misc:Depends},
@@ -47,6 +52,8 @@ Depends: ${misc:Depends},
          gjs,
          yaru-theme-gnome-shell,
          gnome-shell (<< 49~) | ibus,
+         gnome-shell (<< 49~) | pipewire,
+         gnome-shell (<< 49~) | wireplumber,
          nftables,
          iproute2,
          mount,
@@ -61,8 +68,8 @@ Depends: ${misc:Depends},
          xauth,
          xdotool,
          x11-xserver-utils,
-         xserver-xorg-core,
-         xserver-xorg-video-dummy,
+         gnome-shell (>= 49~) | xserver-xorg-core,
+         gnome-shell (>= 49~) | xserver-xorg-video-dummy,
          libpulse0,
          libva2,
          libva-drm2,
@@ -71,7 +78,7 @@ Depends: ${misc:Depends},
          libgbm1,
          libegl1
 Recommends: pipewire-pulse, wireplumber, gnome-keyring, pulseaudio-utils
-Suggests: msmtp
+Suggests: msmtp, xserver-xorg-core, xserver-xorg-video-dummy
 Description: headless GNOME desktop streamed to a web browser
  Gives an existing account on an existing machine a full GNOME desktop that is
  reachable from a browser, without containers and without a graphics card. A

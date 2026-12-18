@@ -7,7 +7,9 @@ OnCalendar=daily
 # Upstream is a single GitHub host and the API is rate limited per source
 # address, so spread the fleet out rather than having every machine ask at
 # midnight.
-RandomizedDelaySec=1h
+# After a release upgrade another GNOME may need another Selkies, at once.
+OnBootSec=2min
+RandomizedDelaySec=10min
 Persistent=true
 
 [Install]

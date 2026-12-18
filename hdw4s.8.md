@@ -1661,6 +1661,18 @@ the machine before installing, rather than unpacking something that then cannot
 be configured. That pins the bytes to what somebody saw; it is not a signature,
 and upstream publishes none. See SECURITY.md.
 
+GNOME 49 and newer get a build of upstream's source with the changes such a
+GNOME needs, from the project's own fork, until upstream releases them; its
+hashes are recorded in `hdw4s-update`, and older GNOME keeps the release. Which
+of the two is read from the installed GNOME Shell at every run, so a release
+upgrade or a snapshot put back moves the machine over by itself.
+`SELKIES_VERSION` still wins.
+
+A file under `/opt/selkies` that was diverted by hand with `dpkg-divert`, to
+run a build of one's own, is taken over at the next install: the build is
+moved under `/var/lib/hdw4s/selkies/diverted/`, the diversion removed, and
+the package installed. A diversion made by another package stops the update.
+
 It restarts only sessions nobody is connected to. A session in use keeps the
 version it started with until it next stops on its own, which is when picking
 up a new one costs nothing. An updater that reboots a desktop somebody is
