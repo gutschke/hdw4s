@@ -2050,6 +2050,11 @@ gnome_exited() {
   wait "${session_pid}" 2>/dev/null || rc="$?"
   if [ "${rc}" -eq 0 ]; then
     echo 'hdw4s: the GNOME session ended cleanly (a logout); this desktop is over until the next visit' >&2
+    # 80 tells the unit of a named desktop that it was a logout and not a stop:
+    # a success there too (SuccessExitStatus=), and hdw4s-ledger notes it, so that
+    # an open tab that reconnects does not start the desktop again. GNOME 46 also
+    # leaves with 0 when the unit is stopped, which is no logout.
+    [ "${HDW4S_SESSION_TYPE:-}" = 'ephemeral' ] || [ -n "${stopping:-}" ] || exit 80
     exit 0
   fi
   echo "hdw4s: the GNOME session exited (status ${rc})" >&2

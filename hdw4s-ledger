@@ -12,6 +12,11 @@ set -o nounset -o pipefail
 #                                    exit 75 if starts are refused now
 #   hdw4s-ledger state <instance>    one line for "hdw4s check" and the
 #                                    refusal page; see state() below
+#   hdw4s-ledger settle <instance>   as root, before "ended" is asked: wait until
+#                                    a desktop that is stopping has stopped
+#   hdw4s-ledger ended <instance>    exit 0 if the last run ended in a logout
+#                                    and nothing has started the desktop since
+#   hdw4s-ledger clear <instance>    as root: it is being started now
 #
 # WHY NOT systemd's START LIMIT, which did this job until 2026-10-03. It counts
 # STARTS, not failures, and more of them than are visible: measured on systemd
@@ -57,9 +62,13 @@ WINDOW=1200
 # The status the session exits with when this refuses it. hdw4s@.service names
 # the same number in RestartPreventExitStatus=, and tests.sh compares the two.
 REFUSED=75
+# The status a named desktop's session exits with after a logout: the same number
+# as in hdw4s-run-session and in SuccessExitStatus= of hdw4s@.service. Like the
+# rest, it comes from systemd, so nobody can note a logout of another desktop.
+LOGOUT=80
 
 usage() {
-  echo 'usage: hdw4s-ledger record|check|state <instance>' >&2
+  echo 'usage: hdw4s-ledger record|check|state|settle|ended|clear <instance>' >&2
   exit 2
 }
 [ "$#" -eq 2 ] || usage
@@ -74,6 +83,7 @@ case "${instance}" in
     exit 2 ;;
 esac
 file="${LEDGER_DIR}/${instance}"
+ended="${LEDGER_DIR}/${instance}+ended"  # no instance name has a "+"
 
 # Said at warning priority when there is a journal to say it to, and plainly
 # when run by hand -- a "<4>" on a terminal is rubbish.
@@ -113,10 +123,46 @@ state() {
   fi
 }
 
+# A tab reconnects the moment its stream closes, and the relay is gone before the
+# desktop is; how it ended is noted only when it has stopped. Measured after a real
+# logout: the tab was back 180 ms before that. 100 seconds is more than a desktop may
+# take to stop.
+#
+# NOT ASKED BY WHAT READS THE NETWORK: systemctl in a DynamicUser= unit was refused by
+# the bus on one machine (systemd 259, 2026-12-16) and not on others. Where not even
+# root gets an answer, the note itself is waited for, as long as the desktop's stream
+# directory is there, which hdw4s-stream@ removes after it. Three seconds at most: a
+# visitor waits as well.
+settle() {
+  local answer deadline=$(( SECONDS + 100 )) i
+  while [ "${SECONDS}" -lt "${deadline}" ]; do
+    if ! answer="$(${HDW4S_SYSTEMCTL:-systemctl} show -P ActiveState "hdw4s@${instance}.service" 2>&1)" ||
+       [ -z "${answer}" ]; then
+      say 4 "hdw4s: cannot ask systemd whether ${instance} has stopped (${answer:-no answer});" \
+            "waiting up to 3 seconds for the note of a logout instead"
+      for (( i = 0; i < 30; i++ )); do
+        [ ! -e "${ended}" ] && [ -d "${HDW4S_STREAM_ROOT:-/run/hdw4s/stream}/${instance}/s" ] || return 0
+        sleep 0.1
+      done
+      return 0
+    fi
+    [ "${answer}" = 'deactivating' ] || return 0
+    sleep 0.1
+  done
+  say 4 "hdw4s: ${instance} is still stopping after 100 seconds; not waiting any longer"
+}
+
 case "${verb}" in
   record)
     # Nothing to record for a success, or for our own refusal (see the header).
     : "${SERVICE_RESULT:?record is run by systemd as ExecStopPost=}"
+    # The last run decides: a stop, a crash or a refusal after it is no logout.
+    if [ "${SERVICE_RESULT}:${EXIT_CODE:-}:${EXIT_STATUS:-}" = "success:exited:${LOGOUT}" ]; then
+      ( umask 022; : > "${ended}" ) ||
+        say 4 "hdw4s: cannot note the logout of ${instance}; an open tab will start it again."
+    else
+      rm -f "${ended}" || :
+    fi
     [ "${SERVICE_RESULT}" != 'success' ] || exit 0
     [ "${EXIT_CODE:-}:${EXIT_STATUS:-}" != "exited:${REFUSED}" ] || exit 0
     # A FIXED FORMAT: epoch, systemd's own result word, code/status -- each
@@ -161,6 +207,17 @@ case "${verb}" in
     ;;
   state)
     state
+    ;;
+  settle)
+    settle
+    ;;
+  ended)
+    # 1 is "no"; a directory that cannot be looked into is no answer.
+    [ -x "${LEDGER_DIR}" ] || { echo "cannot look into ${LEDGER_DIR}" >&2; exit 2; }
+    [ -e "${ended}" ]
+    ;;
+  clear)
+    rm -f "${ended}"
     ;;
   *) usage ;;
 esac

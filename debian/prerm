@@ -1,6 +1,17 @@
 #!/bin/sh
 set -e
 
+# BACK TO THE OLD FORM, at every upgrade and removal: a package without the unit that
+# the relays require today would leave every named desktop's address dead, and the
+# version does not tell which package that is. One that has it converts them again in
+# its postinst. Nothing is stopped; the next start of a relay reads it.
+case "$1" in upgrade|remove|deconfigure)
+  if [ -z "${DPKG_ROOT:-}" ] && [ -x /usr/lib/hdw4s/hdw4s-relay-dropin ]; then
+    /usr/lib/hdw4s/hdw4s-relay-dropin downgrade || :
+    [ ! -d /run/systemd/system ] || systemctl daemon-reload || :
+  fi ;;
+esac
+
 # Only on removal. Stopping the relay sockets on upgrade would close every
 # desktop's front door and nothing starts them again: the instance sockets are
 # enabled through sockets.target.wants symlinks, which a daemon-reload does not
@@ -38,7 +49,9 @@ if [ "$1" = 'remove' ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ];
   done
   # hdw4s-ephemeral@ by name too: they used to go down with the firewall unit's
   # stop, through Requires=, and that stop is now refused (see below).
-  for u in $(systemctl list-units --plain --no-legend 'hdw4s-proxy@*' 'hdw4s@*' \
+  # The relays' checks would start a desktop again, so those go before the desktops.
+  systemctl stop 'hdw4s-proxy@*' 'hdw4s-visit@*' >/dev/null 2>&1 || :
+  for u in $(systemctl list-units --plain --no-legend 'hdw4s-proxy@*' 'hdw4s-visit@*' 'hdw4s@*' \
              'hdw4s-ephemeral@*' 2>/dev/null | awk '{print $1}'); do
     systemctl stop "${u}" >/dev/null 2>&1 || :
   done

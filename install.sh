@@ -24,7 +24,8 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          hdw4s@.service hdw4s-ephemeral@.service hdw4s-ephemeral-slots.service
          hdw4s-ephemeral-slots hdw4s-webroot hdw4s-gate-index hdw4s-names.js
          hdw4s-title.js
-         hdw4s-refuse hdw4s-refuse@.service hdw4s-ledger
+         hdw4s-refuse hdw4s-refuse@.service hdw4s-visit@.service hdw4s-ledger
+         hdw4s-relay-dropin
          hdw4s-teardown hdw4s-teardown@.service hdw4s-teardown@.path
          hdw4s-slot-scrub@.service hdw4s-slot-webroot@.service
          hdw4s-start hdw4s-start@.service hdw4s-start@.path
@@ -317,6 +318,7 @@ echo 'Fetching Selkies...'
   echo 'Could not fetch Selkies now; the daily timer will retry.'
 }
 
+"${dst}/hdw4s-relay-dropin" upgrade || :
 systemctl daemon-reload
 systemctl enable --now hdw4s-firewall.service
 systemctl enable --now hdw4s-firewall.timer

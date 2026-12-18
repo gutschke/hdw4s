@@ -18,7 +18,7 @@ deadline="${2:-120}"
 
 # The path the relay's own ExecStart= names; see hdw4s-proxy@.service. Inside the
 # relay's namespace this is the only stream directory that exists.
-sock="/run/hdw4s/stream/${instance}/s/stream.sock"
+sock="${HDW4S_STREAM_ROOT:-/run/hdw4s/stream}/${instance}/s/stream.sock"  # a test hook
 
 # A CONNECT, the question the relay will ask, rather than a look at the file: a
 # socket file is not a listener. python3 because bash's /dev/tcp has no AF_UNIX
@@ -34,6 +34,14 @@ for _ in $(seq 1 "${deadline}"); do
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.connect(sys.argv[1])' "${sock}" 2>/dev/null; then
     exit 0
+  fi
+  # NO DIRECTORY, NO DESKTOP: hdw4s-stream@ makes it before the desktop starts, which
+  # is before this, and removes it when the desktop is gone. Waiting on would keep the
+  # address to ourselves, and nobody could start the desktop again meanwhile. systemd
+  # itself cannot be asked from the relay's namespace.
+  if [ ! -d "${sock%/*}" ]; then
+    echo "hdw4s: ${instance} is not running; not waiting for it" >&2
+    exit 1
   fi
   sleep 1
 done

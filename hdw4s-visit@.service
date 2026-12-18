@@ -1,0 +1,72 @@
+[Unit]
+Description=Visit check after a logout of the HDW4S session %i
+Documentation=man:hdw4s(8)
+# WHAT A CONNECTION TO A NAMED DESKTOP'S ADDRESS STARTS. The relay requires this
+# ("hdw4s enable" writes that) and this starts the desktop, or after a logout finds
+# that only tabs came back, and fails. How it tells: hdw4s-refuse, AFTER A LOGOUT.
+#
+# IN FRONT OF THE RELAY, AND NOT REQUIRED BY THE DESKTOP. There, a tab and an
+# administrator's "systemctl start" were one and the same job, and refusing the tab
+# refused both. Sockets= below also opens the front door, and a start of the desktop
+# would have opened one that an administrator had closed. (Seen 2026-12-16.)
+#
+# It may run as often as a tab knocks; only what it lets through reaches the
+# desktop, and so the desktop's own start limit.
+StartLimitIntervalSec=0
+# THE RELAY HAS THIS LINE TOO, AND THAT IS NOT ENOUGH. When a desktop fails as it
+# starts, systemd's automatic restart of it also stops the relay, and so takes back
+# the relay's start, which is waiting for this. A start that is taken back is not a
+# failure and runs no OnFailure=. Nothing emptied the door's queue then, the check ran
+# five times a second, and the socket failed for good: a dead address, from one open
+# tab and one failing ExecStartPre=. (Seen 2026-12-16.) Where both fail, as after a
+# "no", it is one refusal: the unit is the same.
+OnFailure=hdw4s-refuse@%i.service
+
+[Service]
+Type=oneshot
+# The front door's own listening socket, as in hdw4s-refuse@.service. systemd does
+# not watch that socket while the relay has a start job, so this reads it alone.
+Sockets=hdw4s-proxy@%i.socket
+# A PERSON GETS THEIR DESKTOP WHATEVER HAPPENS HERE. "-" ignores every failure, also
+# one to set up the sandbox, and timeout(1) ends what hangs.
+#
+# First a desktop that is stopping stops, which may take its 90 seconds: how it ended
+# is known only then. As root ("+"), because the bus may refuse a dynamic user; it
+# reads nothing from the network.
+ExecStart=-+/usr/bin/timeout -k 5 110 /usr/lib/hdw4s/hdw4s-ledger settle %i
+# Then who came is heard, which takes about 10 seconds. This needs no bus.
+ExecStart=-/usr/bin/timeout -k 5 30 /usr/lib/hdw4s/hdw4s-refuse --visit %i
+# Only status 79, NO_VISIT in hdw4s-refuse, is a no. Asked of systemd, which shows
+# the command below beside those above: [9] keeps the pattern from finding itself.
+# "+" as root, which what reads the network must not be. Nothing from there gets here.
+ExecStart=+/bin/sh -c 'case "$$(systemctl show -P ExecStart hdw4s-visit@%i.service)" in *status=7[9]*) exit 79;; esac; exec systemctl start hdw4s@%i.service'
+
+# As confined as hdw4s-refuse@.service, for the same reasons.
+DynamicUser=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+# As in hdw4s-refuse@.service: what an inherited socket needs to be counted as
+# permitted at all. PrivateNetwork=yes above means that this process cannot open a
+# connection of its own regardless.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+
+# For each of the three: the last waits until the desktop is up, for which
+# hdw4s@.service allows 120 seconds.
+TimeoutStartSec=150

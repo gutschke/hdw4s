@@ -125,6 +125,9 @@ cd hdw4s
 sudo ./install.sh
 ```
 
+Before installing an older checkout over a newer one, run
+`sudo /usr/local/lib/hdw4s/hdw4s-relay-dropin downgrade`.
+
 Keep universe enabled afterwards. The streaming server uses `xdotool` for
 keystrokes that some applications accept no other way, and if it disappears the
 keyboard partly stops working while everything else looks fine.

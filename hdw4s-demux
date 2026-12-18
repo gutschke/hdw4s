@@ -7409,10 +7409,9 @@ def main():
         log("  Every slot will be treated as available. After a restart of this"
             " service that re-lets desktops that never stopped, and the visitor"
             " already using one is not told.")
-        log("  systemd makes it when the first desktop since boot starts, and"
-            " keeps it when that desktop stops, so before then no slot has a"
-            " desktop to lose. Absent after a desktop has run, this router is"
-            " routing without the fact it routes on.")
+        log("  systemd-tmpfiles makes it at boot (/usr/lib/tmpfiles.d/hdw4s.conf),"
+            " and it stays. Until it is back, this router is routing without the"
+            " fact it routes on, and a first visitor can be refused.")
     # The corroborator, reported separately because "no opinion" and "agrees"
     # are different states and only one of them is evidence.
     published = [n for n in pool if slot_incarnation(n)]

@@ -4,6 +4,10 @@ Documentation=man:hdw4s(8)
 # Ordered before the session by an After= on the session unit, not by a Before= here:
 # one relationship stated in one place stays true, two halves drift.
 
+# It runs as often as anybody visits. With systemd's limit of five in ten seconds, a
+# start after a burst of visits would have had no identity, and refused itself.
+StartLimitIntervalSec=0
+
 [Service]
 Type=oneshot
 ExecStart=/usr/lib/hdw4s/hdw4s-incarnation %i

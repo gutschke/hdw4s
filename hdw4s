@@ -1970,7 +1970,8 @@ enable_slot() {
   # cannot be overridden by a drop-in -- an empty "Requires=" does not reset the
   # list. So the relay names no session unit and this supplies it.
   #
-  # BindsTo=, not Requires=, and the difference is only visible on the path a
+  # THE RELAY ENDS WITH ITS SESSION, HOWEVER THAT ENDS (StopPropagatedFrom= and PartOf= today;
+  # measured when the choice was between these two). The difference is only visible on the path a
   # person actually takes. Requires= ends the relay when the session is STOPPED;
   # it does not when the session EXITS ON ITS OWN, which is what logging out of
   # GNOME does. Measured on a logout, both ways:
@@ -2006,15 +2007,24 @@ enable_slot() {
   # about -- and it is harmless now, because the next desktop in the slot is
   # started on purpose and listens at the same path (the relay sees the slot's
   # stream directory, which outlives each session; see hdw4s-proxy@.service),
-  # and the router waits for that listener before it connects. A NAMED desktop keeps BindsTo=: it is reached at
-  # its own hostname and coming back on connect is its whole design.
-  local sdep='BindsTo'
-  ! ephemeral_shaped "${type}" || sdep='Requisite'
+  # and the router waits for that listener before it connects.
+  #
+  # A NAMED desktop is reached at its own hostname, and coming back on connect is
+  # its whole design; but not for a tab that was left open after a logout, so a
+  # connection starts the check that tells them apart, and that starts the desktop.
+  # hdw4s-relay-dropin gives the desktops of an older release the same lines.
+  local deps
+  if ephemeral_shaped "${type}"; then
+    deps=("Requisite=$(unit_of "${inst}")" "After=$(unit_of "${inst}")")
+  else
+    deps=("Requires=hdw4s-visit@${inst}.service" "After=hdw4s-visit@${inst}.service"
+          "After=$(unit_of "${inst}")" "StopPropagatedFrom=$(unit_of "${inst}")"
+          "PartOf=$(unit_of "${inst}")")
+  fi
   printf '%s\n' \
     '# Written by "hdw4s enable": the session unit behind this relay.' \
     '[Unit]' \
-    "${sdep}=$(unit_of "${inst}")" \
-    "After=$(unit_of "${inst}")" \
+    "${deps[@]}" \
     > "${DROPIN}/hdw4s-proxy@${inst}.service.d/30-session.conf"
 
   # THE AUTHORING SLOT IS NOT REAPED BY DEFAULT, and this is a correction to an
@@ -3932,7 +3942,8 @@ cmd_disable() {
   refuse_internal_slot "${inst}" disable || fail
   split_instance "${inst}" || fail
   systemctl disable --now "hdw4s-proxy@${inst}.socket" 2>/dev/null || :
-  systemctl stop "hdw4s-proxy@${inst}.service" 2>/dev/null || :
+  # The check too, and before the desktop: it starts the desktop for whoever knocked.
+  systemctl stop "hdw4s-proxy@${inst}.service" "hdw4s-visit@${inst}.service" 2>/dev/null || :
   systemctl stop "$(unit_of "${inst}")" 2>/dev/null || :
   echo "Session ${inst} stopped. Its slot is still reserved;"
   echo "use 'hdw4s release ${inst}' to give it up."
@@ -3961,6 +3972,11 @@ retire_slot() {
     unit="$(unit_of "${inst}")"
   fi
   systemctl disable --now "hdw4s-proxy@${inst}.socket" 2>/dev/null || :
+  # A person's desktop has a check in front that starts it: gone before the desktop is.
+  # The pool and the authoring slot have none.
+  case "${unit}" in hdw4s@*)
+    systemctl stop "hdw4s-proxy@${inst}.service" "hdw4s-visit@${inst}.service" 2>/dev/null || : ;;
+  esac
   systemctl stop "hdw4s-proxy@${inst}.service" "${unit}" 2>/dev/null || :
   # The filesystem socket, which systemd will not remove for a unit that is
   # listening on a port: its address list no longer names a path, so there is

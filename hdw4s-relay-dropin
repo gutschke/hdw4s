@@ -1,0 +1,111 @@
+#!/bin/bash -e
+export LC_ALL='C'
+export PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+set -o nounset -o pipefail
+
+# How the relay of a named desktop is tied to it, for the desktops that are enabled
+# already: "hdw4s enable" writes the drop-in, and this follows a change of it.
+#
+#   hdw4s-relay-dropin print <instance>   what "hdw4s enable" writes
+#   hdw4s-relay-dropin upgrade            postinst, install.sh: to that form
+#   hdw4s-relay-dropin downgrade          prerm: back to the old one, because the
+#                                         package to come may lack hdw4s-visit@
+#
+# THE WORST CASE IS THE OLD BEHAVIOUR, NEVER A DEAD ADDRESS. The old form works with
+# these units: a tab that was left open then starts the desktop again after a
+# logout, and that is all. The new form does not work without hdw4s-visit@, and a
+# package that lacks it can have any version. So every upgrade goes back to the old
+# form first, and the new package's postinst comes forward again.
+#
+# LINE BY LINE, both ways: only the lines that tie the relay are exchanged, so what an
+# administrator added stays. A file without them as hdw4s writes them is left alone
+# by an upgrade, and named.
+#
+# Files only. The caller reloads systemd, and nothing is restarted: a relay that is
+# running keeps its connections, and the next start of it uses the new file.
+
+DROPIN="${HDW4S_DROPIN_DIR:-/etc/systemd/system}"  # a test hook, not a setting
+HEADER='# Written by "hdw4s enable": the session unit behind this relay.
+[Unit]'
+
+# A CONNECTION STARTS THE CHECK, AND THE CHECK STARTS THE DESKTOP, so that the check
+# can say no; see hdw4s-visit@.service. The relay ends when the desktop does, however
+# it ends: one that outlived it would hold the address, and nobody could come back.
+# That takes two lines. StopPropagatedFrom= covers a desktop that ends by itself, but
+# is not followed when the desktop is stopped along with something else, such as its
+# slice; PartOf= covers that, and not the first.
+new_lines() {
+  printf '%s\n' "Requires=hdw4s-visit@$1.service" "After=hdw4s-visit@$1.service" \
+    "After=hdw4s@$1.service" "StopPropagatedFrom=hdw4s@$1.service" "PartOf=hdw4s@$1.service"
+}
+old_lines() { printf '%s\n' "BindsTo=hdw4s@$1.service" "After=hdw4s@$1.service"; }
+
+# retie <instance> <lines>: the file on stdin with its tying lines replaced by these,
+# where the first that names what the relay needs was. Fails if there is none.
+# "Requires=hdw4s@" is what the first releases wrote.
+retie() {
+  unit="$1.service" lines="$2" awk '
+    BEGIN { s = ENVIRON["unit"]
+            tie["BindsTo=hdw4s@" s]; tie["Requires=hdw4s@" s]; tie["Requires=hdw4s-visit@" s]
+            ours["After=hdw4s@" s]; ours["After=hdw4s-visit@" s]
+            ours["StopPropagatedFrom=hdw4s@" s]; ours["PartOf=hdw4s@" s] }
+    $0 in tie { if (!done) print ENVIRON["lines"]; done = 1; next }
+    $0 in ours { next }
+    { print }
+    END { exit !done }'
+}
+
+# replace <file> <text>: whole or not at all. systemd reads only names in ".conf".
+replace() {
+  local tmp
+  tmp="$(mktemp "$1.XXXXXX")" &&
+    printf '%s\n' "$2" > "${tmp}" && chmod 0644 "${tmp}" && mv -fT "${tmp}" "$1" && return
+  [ -z "${tmp:-}" ] || rm -f "${tmp}"
+  echo "hdw4s: could not write $1" >&2
+  return 1
+}
+
+upgrade() { # <instance> <file> <text>
+  local text
+  if [ ! -L "$2" ] && text="$(retie "$1" "$(new_lines "$1")" <<<"$3")"; then
+    [ "${text}" = "$3" ] || replace "$2" "${text}"
+    return
+  fi
+  echo "hdw4s: $2 was edited and is left as it is. After a logout, a browser tab" \
+       "that is still open may start that desktop again. \"hdw4s enable $1\" writes the current file." >&2
+}
+
+# names <text> <pattern>: does a setting in it match? What a comment says is no matter.
+names() {
+  local settings
+  settings="$(grep -v '^[[:space:]]*[#;]' <<<"$1")" || return 1
+  [[ ${settings} =~ $2 ]]
+}
+
+downgrade() {
+  local text
+  # Nothing here that the older units lack: as it is.
+  names "$3" 'hdw4s-visit@|StopPropagatedFrom=' || return 0
+  if ! text="$(retie "$1" "$(old_lines "$1")" <<<"$3")" || names "${text}" 'hdw4s-visit@'; then
+    cp -fT "$2" "$2.edited" || :
+    echo "hdw4s: $2 was edited; the edited file is kept as $2.edited" >&2
+    text="${HEADER}"$'\n'"$(old_lines "$1")"
+  fi
+  replace "$2" "${text}"
+}
+
+case "${1:-}:$#" in
+  print:2) printf '%s\n' "${HEADER}"; new_lines "$2" ;;
+  upgrade:1|downgrade:1)
+    rc=0
+    for file in "${DROPIN}"/hdw4s-proxy@*.service.d/30-session.conf; do
+      [ -f "${file}" ] || continue
+      instance="${file%.service.d/30-session.conf}"; instance="${instance##*/hdw4s-proxy@}"
+      text="$(cat "${file}")" || { rc=1; continue; }
+      # A pool seat's relay, or the authoring slot's, is tied in another way.
+      ! names "${text}" 'hdw4s-ephemeral@' || continue
+      "$1" "${instance}" "${file}" "${text}" || rc=1
+    done
+    exit "${rc}" ;;
+  *) echo 'usage: hdw4s-relay-dropin print <instance> | upgrade | downgrade' >&2; exit 2 ;;
+esac

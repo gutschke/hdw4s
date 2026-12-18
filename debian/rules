@@ -71,6 +71,8 @@ override_dh_installsystemd:
 # unit and stopped when it no longer needs it, exactly as the stream directory.
 	dh_installsystemd -phdw4s --no-enable --no-start hdw4s-net@.service
 	dh_installsystemd -phdw4s --no-enable --no-start hdw4s-refuse@.service
+# Started by the relay of a named desktop; never by hand.
+	dh_installsystemd -phdw4s --no-enable --no-start hdw4s-visit@.service
 # The teardown watcher and the teardown itself. --no-enable --no-start for
 # the same reason as the two above and one of its own: HOW MANY SLOTS THERE
 # ARE IS A SETTING, so the set of instances cannot be known at packaging

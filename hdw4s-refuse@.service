@@ -2,6 +2,13 @@
 Description=Refusal for the HDW4S front door of %i
 Documentation=man:hdw4s(8)
 # Named by OnFailure= on hdw4s-proxy@%i.service, never started on its own.
+#
+# NO START LIMIT. This is what empties the door's queue; refused five times in ten
+# seconds, as a desktop that keeps failing and a tab that retries do it, it left the
+# connection there, systemd started the relay over and over, and the socket ended up
+# failed: an address that only an administrator could bring back. It cannot run away:
+# each run lasts a second at least, and a connection is what starts one.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -26,6 +33,10 @@ Sockets=hdw4s-proxy@%i.socket
 # asked about and list none. An ephemeral slot has no ledger and gets the
 # ordinary page.
 ExecStart=/usr/lib/hdw4s/hdw4s-refuse %i
+# hdw4s-visit@ fails on purpose when a tab reconnects after a logout (see there),
+# and a unit left "failed" would read as a fault. "+" as root; nothing to reset is
+# the usual case, and is not worth a line.
+ExecStartPre=-+/bin/sh -c 'systemctl reset-failed hdw4s-visit@%i.service 2>/dev/null || :'
 
 # It reads a socket, reads one ledger record by name through hdw4s-ledger,
 # and writes one of two pages. Nothing else is needed, and the unit runs at the

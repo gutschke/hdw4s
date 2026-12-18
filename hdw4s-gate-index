@@ -539,12 +539,14 @@ __ACT__
   // from the router and never from a cached copy of this page; it is a replace()
   // so the back button does not return to a page whose desktop is gone. Nothing on
   // that address can mint: an unknown session is answered with the ended page.
+  // A NAMED DESKTOP HAS ONE TOO, after a logout: its front door (hdw4s-refuse, AFTER
+  // A LOGOUT) answers there, and starts nothing for that address either.
   var endedGoing = false;
   function ended(){
     if (endedGoing) return;
     endedGoing = true;
-    try { console.log('[hdw4s gate] this desktop has ended: the router answered '
-                      + '410 for its own session; showing the ended page'); } catch(e){}
+    try { console.log('[hdw4s gate] this desktop has ended: its front door answered '
+                      + '410; showing the ended page'); } catch(e){}
     try { location.replace(location.pathname + '?hdw4s_ended=1'); } catch(e){}
   }
 
@@ -563,10 +565,15 @@ __ACT__
   // as "no identity published", showed the card, and on the click loaded a client
   // script that was also answered 410, so the starting veil said "Your desktop is
   // starting" for ever. So a 410 leaves for the ended page at once. A named
-  // desktop's door is the streaming server's own, which answers a missing file 404,
-  // so this changes nothing there.
+  // desktop's door is the streaming server's own, which answers a missing file 404;
+  // 410 comes from there only after a logout.
+  //
+  // The file is written as the desktop starts, so its age, by the server's own two
+  // dates, is the desktop's. The starting veil asks it.
+  var desktopBorn = null;   // on this page's clock; null while it is not known
   function fetchIncarnation(cb){
     var done = false;
+    desktopBorn = null;     // it may be another desktop by now
     function once(v){ if (!done) { done = true; cb(v); } }
     // A hidden tab's timers are throttled but its network is not; the timeout is
     // here so a hung request cannot leave the person looking at a blank page.
@@ -575,6 +582,11 @@ __ACT__
       fetch('hdw4s-incarnation', {cache: 'no-store'}).then(function(r){
         if (r.status === 410) { ended(); return once(null); }
         if (!r.ok) return once(null);
+        try {
+          var age = Date.parse(r.headers.get('date'))
+                  - Date.parse(r.headers.get('last-modified'));
+          if (age >= 0) desktopBorn = Date.now() - age;
+        } catch(e){}
         return r.text().then(function(t){ once((t || '').trim() || null); },
                              function(){ once(null); });
       }, function(){ once(null); });
@@ -737,10 +749,16 @@ __ACT__
   // tab's return without a card. The same holds today for a hidden tab resuming.
   var switchPosted = 0;
   var NativeFetch = window.fetch;
+  function loggedOut(r){
+    if (!r || r.status !== 410 || !r.headers.get('Hdw4s-Ended')) return false;
+    ended();
+    return true;
+  }
   if (typeof NativeFetch === 'function') {
     // OBSERVED, NEVER ALTERED: the caller gets back the very promise the browser
     // made, and the look at the answer hangs off it on a branch of its own, so a
-    // fault in here cannot change what any fetch on this page returns.
+    // fault in here cannot change what any fetch on this page returns. The one
+    // exception is the WebRTC client's probe after a logout, below.
     window.fetch = function(input, init){
       var p = NativeFetch.apply(window, arguments);
       try {
@@ -754,8 +772,23 @@ __ACT__
                  function(){});
         }
         if (method.toUpperCase() === 'GET' && /\/api\/websockets$/.test(path)) {
-          p.then(function(r){ streamNeverOpened(r ? r.status : 0); },
+          p.then(function(r){ if (!loggedOut(r)) streamNeverOpened(r ? r.status : 0); },
                  function(){ streamNeverOpened('unreachable'); });
+        }
+        // LOGGED OUT, AND SAID SO BY THE DOOR. A client that lost its connection asks
+        // here before it tries again, and reloads the page in the end; a reload is a
+        // visit, and would start the desktop that the person just left. So the first
+        // such answer takes the page to the ended page. The header is that door's
+        // alone; the pool's router and everybody else's 410 change nothing here.
+        // The websocket client only tries again, which starts nothing. The WebRTC one
+        // reloads at any answer, which would overtake us, so it hears this one late, in
+        // case the page is still here then.
+        if (method.toUpperCase() === 'GET'
+            && /\/api\/[^\/]+\/signaling\/?$/.test(path)) {
+          return p.then(function(r){
+            return loggedOut(r)
+              ? new Promise(function(hear){ setTimeout(function(){ hear(r); }, 10000); }) : r;
+          });
         }
       } catch(e){}
       return p;
@@ -1298,6 +1331,10 @@ __ACT__
   // REVEAL, and it says what is happening while it does. Black with no explanation
   // reads as a fault; a sentence reads as a wait.
   //
+  // ONLY FOR A DESKTOP THAT HAS JUST STARTED. This runs on every page load, and a
+  // desktop in use may well show one colour. Whether it is new is read from its age
+  // (desktopBorn); what the picture looks like decides only while it is new.
+  //
   // IT FAILS OPEN, THREE WAYS, and that is the part not to simplify away:
   //
   //  1. IF IT CANNOT SAMPLE, IT COMES DOWN AT ONCE. No element to read, a context
@@ -1315,8 +1352,18 @@ __ACT__
   // THE ORACLE IS THE PIXELS THE VISITOR IS BEING SENT, not the client's account of
   // itself. Frame counters were climbing throughout the black period in every run
   // above -- frames arriving proves the transport and never the picture.
-  var VEIL_FLOOR = 16;      // distinct colours. A painted desktop measures thousands;
-                            // one colour is black. Nothing needs to be close.
+  //
+  // WHAT COUNTS AS PAINTED: a background that is not dark, or things on a dark one
+  // that lie further apart than a pointer is large. Not the number of colours: an
+  // empty GNOME 50 desktop on plain blue has so few that at 1804x1112 the card
+  // stayed over it for good.
+  var VEIL_NEW = 180000;    // ms. The front door waits this long for a desktop to
+                            // start (TimeoutStartSec=); an older one is no new one.
+  var VEIL_UNKNOWN = 30000; // ms a card may stay when the desktop's age is not known
+  var VEIL_LIT = 64;        // a background channel above this is lit. Black and the
+                            // dark grey of a shell that is starting are below it.
+  var VEIL_CONTRAST = 32;   // less than this from the background is coding noise
+  var VEIL_SPREAD = 128;    // pixels of the picture; a large pointer is under 100
   // HOW LONG NOTHING AT ALL HAPPENS, and it is the owner's request in one number:
   // *"it makes the product feel slow, if it comes up, stays for 1 or 2 seconds and
   // then disappears ... the solution is to simply suppress the interstitial for a
@@ -1416,8 +1463,9 @@ __ACT__
     if (note) { try { console.log('[hdw4s gate] ' + note); } catch(e){} }
   }
 
-  // Count distinct colours in what the client has drawn. THREE outcomes, and keeping
-  // them apart is the whole correctness of this thing:
+  // How far apart the things in the picture lie, in its own pixels; all of it when
+  // the background is lit. THREE outcomes, and keeping them apart is the whole
+  // correctness of this thing:
   //
   //   a number   what is on the screen
   //   'waiting'  the client has not created its surface yet -- NOT a failure, and the
@@ -1459,7 +1507,9 @@ __ACT__
     for (var i = 0; i < named.length; i++) {
       var el = document.getElementById(named[i]);
       if (el) any = true;
-      if (shown(el)) return el;
+      // The <video> lies empty over the canvas until the desktop next changes, and a
+      // quiet one is seen through it: 10 s on a reload, measured 2026-12-16.
+      if (shown(el) && (el.tagName !== 'VIDEO' || el.videoWidth)) return el;
     }
     if (any) return null;
     var all = document.querySelectorAll('video, canvas');
@@ -1468,23 +1518,35 @@ __ACT__
         return all[j];
     return null;
   }
-  function paintedColours(){
+  function pictureSpread(){
     try {
       var src = shownSurface();
       if (!src) return 'waiting';
       var w = src.videoWidth || src.width, h = src.videoHeight || src.height;
       if (!w || !h) return 'waiting';
-      var c = document.createElement('canvas');
-      c.width = 24; c.height = 24;
+      // Fine enough to meet the top bar's text and icons on a 4K picture.
+      var W = 320, H = 180, c = document.createElement('canvas');
+      c.width = W; c.height = H;
       var g = c.getContext('2d', {willReadFrequently: true});
       if (!g) return null;
-      g.drawImage(src, 0, 0, 24, 24);
-      var d = g.getImageData(0, 0, 24, 24).data, seen = {}, n = 0;
-      for (var i = 0; i < d.length; i += 4) {
-        var k = d[i] + ',' + d[i+1] + ',' + d[i+2];
-        if (!seen[k]) { seen[k] = 1; n++; }
+      g.drawImage(src, 0, 0, W, H);
+      var d = g.getImageData(0, 0, W, H).data, seen = {}, most = 0, bg = 0, i, k;
+      for (i = 0; i < d.length; i += 4) {      // the background: the commonest colour
+        k = d[i] * 65536 + d[i+1] * 256 + d[i+2];
+        seen[k] = (seen[k] || 0) + 1;
+        if (seen[k] > most) { most = seen[k]; bg = k; }
       }
-      return n;
+      var R = bg >> 16, G = bg >> 8 & 255, B = bg & 255;
+      if (Math.max(R, G, B) > VEIL_LIT) return Math.max(w, h);
+      var x0 = W, x1 = -1, y0 = H, y1 = -1;
+      for (i = 0; i < d.length; i += 4) {
+        if (Math.max(Math.abs(d[i] - R), Math.abs(d[i+1] - G),
+                     Math.abs(d[i+2] - B)) <= VEIL_CONTRAST) continue;
+        var x = i / 4 % W, y = Math.floor(i / 4 / W);
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return x1 < 0 ? 0 : Math.round(Math.max((x1 - x0 + 1) * w / W, (y1 - y0 + 1) * h / H));
     } catch(e) { return null; }
   }
 
@@ -1555,17 +1617,25 @@ __ACT__
         armCard(); return;
       }
       if (pausedFrom) { t0 += Date.now() - pausedFrom; pausedFrom = 0; }
-      var n = paintedColours();
+      // Before the picture is asked. t0, not now: a new desktop that stays black
+      // must still reach the words below.
+      if (desktopBorn !== null && t0 - desktopBorn >= VEIL_NEW) {
+        stop('this desktop started long ago; no starting card'); return;
+      }
+      var n = pictureSpread();
       if (n === 'waiting') { /* no surface yet: the patience below still bounds us */ }
       else if (n === null) { stop('cannot sample the picture; revealing'); return; }
-      else if (n >= VEIL_FLOOR) {
+      else if (n >= VEIL_SPREAD) {
         // WHAT THIS BOX ACTUALLY COSTS, written down at the one moment anybody
         // knows it. Recorded only on a real paint: a reveal for any other reason
         // is not a time-to-paint, and storing one would teach the card a number
         // about a failure.
         recordPaint(Date.now() - t0);
-        stop('desktop painted (' + n + ' colours)');
+        stop('desktop painted (across ' + n + ' pixels)');
         return;
+      }
+      if (desktopBorn === null && Date.now() - t0 >= VEIL_UNKNOWN) {
+        stop('cannot tell whether this desktop is new; revealing'); return;
       }
       // Reached only with a reading that says "not painted yet", taken just now.
       if (cardDue && veilEl.hidden) {
@@ -2425,7 +2495,7 @@ if "var late = Date.now() - tickAt > 550; tickAt = Date.now();" not in _body \
 # removal. What is available mechanically is to refuse to build a page that has lost
 # one, at the moment somebody removes it.
 #
-# WHAT IT CANNOT SEE: whether paintedColours() reads the element the client actually
+# WHAT IT CANNOT SEE: whether pictureSpread() reads the element the client actually
 # draws into on this build of Selkies. It checks that the three exits are present, not
 # that the measurement is right -- and if the measurement is wrong, exit 1 is what
 # carries it, which is why "returns null" is checked rather than assumed.
@@ -2437,7 +2507,8 @@ if _veil is None:
                      "locked behind a sentence")
 _veil = _veil.group(1)
 for _needle, _why in (
-        ("=== null", "the veil no longer reveals when it CANNOT SAMPLE the picture. "
+        # With the bracket: "desktopBorn === null" is another question.
+        ("(n === null)", "the veil no longer reveals when it CANNOT SAMPLE the picture. "
                      "A veil that cannot measure must not hold a visitor behind "
                      "itself; 'could not look' is not 'still black'"),
         # THE NEEDLE CHANGED AND SO DID WHAT IT DEFENDS, 2026-09-26, and the second
@@ -2468,25 +2539,25 @@ for _needle, _why in (
     if _needle not in _veil:
         raise SystemExit("hdw4s-gate-index: %s -- refusing to build" % _why)
 # AND THE THIRD OUTCOME MUST STILL EXIST WHERE IT IS PRODUCED. Checked against
-# paintedColours() itself rather than against the poller, because the first version of
+# pictureSpread() itself rather than against the poller, because the first version of
 # this guard looked for the word in the POLLER -- where it also appears -- and passed
 # against a red arm that had removed it from the function that produces it. A guard
 # pointed at the wrong subject reports health forever; it was caught only because the
 # red arm was run.
-_pc = re.search(r"function paintedColours\(\)\{(.*?)\n  \}", html, re.S)
+_pc = re.search(r"function pictureSpread\(\)\{(.*?)\n  \}", html, re.S)
 if _pc is None:
-    raise SystemExit("hdw4s-gate-index: paintedColours() could not be found in the page "
+    raise SystemExit("hdw4s-gate-index: pictureSpread() could not be found in the page "
                      "about to be written -- refusing to build, because the guard below "
                      "would otherwise pass by not looking")
 if "shownSurface()" not in _pc.group(1):
     raise SystemExit(
-        "hdw4s-gate-index: paintedColours() no longer samples the surface that is SHOWN. "
+        "hdw4s-gate-index: pictureSpread() no longer samples the surface that is SHOWN. "
         "The client hides its canvas once its <video> has a frame and a resize then "
         "blanks it, so sampling the first canvas in the document holds the starting "
         "card over a desktop that is streaming (2026-09-30) -- refusing to build")
 if "'waiting'" not in _pc.group(1):
     raise SystemExit(
-        "hdw4s-gate-index: paintedColours() no longer separates 'the client has not "
+        "hdw4s-gate-index: pictureSpread() no longer separates 'the client has not "
         "made its surface yet' from 'a surface exists and cannot be read'. Collapsing "
         "those into one null makes the veil's fail-open fire on the FIRST tick of every "
         "start, because the client creates its canvas a moment after the module loads. "
@@ -2494,7 +2565,7 @@ if "'waiting'" not in _pc.group(1):
         "screen anyway, five runs out of five, while every assertion passed -- refusing "
         "to build")
 
-if _veil.index("visibilityState") > _veil.index("paintedColours()"):
+if _veil.index("visibilityState") > _veil.index("pictureSpread()"):
     raise SystemExit("hdw4s-gate-index: the starting veil samples the picture before "
                      "asking whether anyone is looking at it. The question has to come "
                      "first or the reading is already about a stopped stream -- "

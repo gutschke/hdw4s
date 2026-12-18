@@ -34,6 +34,21 @@ root="${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}/${inst}"
   exit 1
 }
 
+# ONLY A DESKTOP THAT IS NOT THERE YET GETS A NEW IDENTITY. Every start job for the
+# session pulls this unit in again, and a visit asks for one whatever the state is. A
+# tab that knocked while a desktop was starting replaced the identity that start had
+# published, and the start refused itself for serving one that was not its own; a
+# running desktop got a new one under the tabs that were using it. (Seen 2026-12-17.)
+# A real start finds the session stopped: systemd orders the stop of the old one
+# before this. Anything unexpected, no answer included, publishes as before.
+for unit in "hdw4s@${inst}.service" "hdw4s-ephemeral@${inst}.service"; do
+  case "$(${HDW4S_SYSTEMCTL:-systemctl} show -P SubState "${unit}" 2>/dev/null || :)" in
+    condition|start-pre|start|start-post|running|reload*)
+      echo "hdw4s-incarnation: ${unit} has its identity already"
+      exit 0;;
+  esac
+done
+
 # Written beside the live file and renamed over it. Opening the served file for write
 # truncates it first, and a page that fetches during that window reads an empty body --
 # which the gate cannot distinguish from "no answer", so it would show a card to
@@ -63,7 +78,7 @@ served="$(cat "${root}/hdw4s-incarnation" 2>/dev/null || :)"
 # /run and not the session's XDG_RUNTIME_DIR: that one lives inside the session's own
 # namespace and is wiped with it, which is the opposite of what a record of "what did
 # the previous start publish" is for.
-state='/run/hdw4s/incarnation'
+state="${HDW4S_INCARNATION_DIR:-/run/hdw4s/incarnation}"
 install -d -m0700 "${state}"
 [ -e "${state}/${inst}" ] && mv -f "${state}/${inst}" "${state}/${inst}.prev"
 printf '%s\n' "${value}" > "${state}/${inst}"

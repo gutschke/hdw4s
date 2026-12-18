@@ -61,6 +61,13 @@ echo -n 'Stopping sessions...'
 mapfile -t units < <(systemctl list-units --plain --no-legend --all \
                        'hdw4s-start@*.path' 'hdw4s-teardown@*.path' | awk '{print $1}')
 [ "${#units[@]}" -eq 0 ] || systemctl stop "${units[@]}" >/dev/null 2>&1 || :
+# The relays before the desktops, or a tab that reconnects starts one again: the
+# sockets, which hold the public ports open until they are stopped, then what they
+# started.
+for p in 'hdw4s-proxy@*.socket' 'hdw4s-proxy@*.service' 'hdw4s-visit@*'; do
+  mapfile -t units < <(systemctl list-units --plain --no-legend --all "${p}" | awk '{print $1}')
+  [ "${#units[@]}" -eq 0 ] || systemctl disable --now "${units[@]}" >/dev/null 2>&1 || :
+done
 mapfile -t units < <(systemctl list-units --plain --no-legend --all \
                        'hdw4s@*' 'hdw4s-ephemeral@*' | awk '{print $1}')
 [ "${#units[@]}" -eq 0 ] || systemctl disable --now "${units[@]}" >/dev/null 2>&1 || :
@@ -94,11 +101,6 @@ systemctl stop hdw4s-demux.service >/dev/null 2>&1 || :
 for u in $(find /etc/systemd/system /run/systemd/system -path '*.wants/hdw4s-shared-*@*' \
              -printf '%f\n' 2>/dev/null | sort -u) \
          $(systemctl list-units --plain --no-legend --all 'hdw4s-shared-*@*' 2>/dev/null |
-           awk '{print $1}'); do
-  systemctl disable --now "${u}" >/dev/null 2>&1 || :
-done
-# The relay sockets, which hold the public ports open until they are stopped.
-for u in $(systemctl list-units --plain --no-legend 'hdw4s-proxy@*' 2>/dev/null |
            awk '{print $1}'); do
   systemctl disable --now "${u}" >/dev/null 2>&1 || :
 done

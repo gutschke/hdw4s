@@ -1,6 +1,18 @@
 #!/bin/sh
 set -e
 
+# Desktops that are enabled already: from an older release, or put back by prerm just
+# now, also where the upgrade or removal was then given up. Before systemd reads the
+# units again.
+case "$1" in configure|abort-upgrade|abort-remove|abort-deconfigure)
+  if [ -z "${DPKG_ROOT:-}" ] && [ -x /usr/lib/hdw4s/hdw4s-relay-dropin ]; then
+    /usr/lib/hdw4s/hdw4s-relay-dropin upgrade || :
+    if [ "$1" != 'configure' ] && [ -d /run/systemd/system ]; then
+      systemctl daemon-reload || :
+    fi
+  fi ;;
+esac
+
 if [ "$1" = 'configure' ]; then
   # The relay's system group, before anything below (or debhelper's own start of
   # the slot minter) hands the stream root to it. Idempotent.

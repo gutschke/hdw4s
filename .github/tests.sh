@@ -753,17 +753,27 @@ echo '== a named desktop'"'"'s web root is built when it is enabled, before its 
     || bad 'a web root that cannot be built fails the enable' "rc ${rc}"
   has   'and says the first start would fail' "${out}" 'its first start'
   hasnt 'and the door is not opened'          "$(cat "${CALLS}")" 'enable --now hdw4s-proxy@alice.socket'
+  # A check that runs would start the desktop again behind "disable".
+  for verb in cmd_disable retire_slot; do
+    : > "${CALLS}"; ( "${verb}" alice ) >/dev/null 2>&1
+    is "${verb} ends door, check and desktop, in this order" \
+       "$(command grep -oE 'hdw4s(-proxy|-visit)?@alice\.(socket|service)' "${CALLS}" | awk '!seen[$0]++' | head -4 | tr '\n' ' ')" \
+       'hdw4s-proxy@alice.socket hdw4s-proxy@alice.service hdw4s-visit@alice.service hdw4s@alice.service '
+  done
+  ( cmd_enable alice ) >/dev/null 2>&1
   # A pool seat's web root is the minter's, built at boot with --directory.
   : > "${CALLS}"; rm -f "${SLOTS}"
   ( enable_slot ephemeral _hdw4s_0 ) >/dev/null 2>&1
   hasnt 'a pool seat is not provisioned here' "$(cat "${CALLS}")" 'webroot provision'
-  # THE RELAY'S HOLD ON ITS SESSION. A named desktop's is BindsTo=: reached at
-  # its own hostname, coming back on connect is its design, and Requires= would
-  # not end a relay whose session exits on its own. A pool seat's is Requisite=,
+  # THE RELAY'S HOLD ON ITS SESSION. A named desktop is reached at its own hostname
+  # and comes back on connect, through the check that starts it; the relay requires
+  # only that check, and ends with the desktop, however that ends. A pool seat's is Requisite=,
   # which starts nothing, so a connection can never start a desktop for nobody.
   dep() { command grep -E '^(Requires|BindsTo|Requisite)=' \
             "${DROPIN}/hdw4s-proxy@$1.service.d/30-session.conf" 2>/dev/null; }
-  is 'a named desktop'"'"'s relay binds to its session' "$(dep alice)" 'BindsTo=hdw4s@alice.service'
+  is 'a named desktop'"'"'s relay asks the check, not the desktop' "$(dep alice)" 'Requires=hdw4s-visit@alice.service'
+  is 'and enable writes what an upgrade writes' \
+     "$(cat "${DROPIN}/hdw4s-proxy@alice.service.d/30-session.conf")" "$("${ROOT}/hdw4s-relay-dropin" print alice)"
   is 'a pool seat'"'"'s relay requires a running one and starts none' \
      "$(dep _hdw4s_0)" 'Requisite=hdw4s-ephemeral@_hdw4s_0.service'
 )
@@ -7361,7 +7371,7 @@ echo '== the starting veil keeps every way out it claims to have =='
   redv() { python3 "$1" "${d}/in.html" "${d}/redout.html" >/dev/null 2>"${d}/rederr"; }
 
   # 1. The cannot-sample exit removed. This is the dangerous one: it looks like dead
-  #    code, because on a working build paintedColours() always returns a number.
+  #    code, because on a working build pictureSpread() always returns a number.
   rm -f "${d}/redout.html"
   sed "s|if (n === null) { stop('cannot sample the picture; revealing'); return; }|// tidied away|" \
     "${ROOT}/hdw4s-gate-index" > "${d}/redv1"
@@ -7425,6 +7435,45 @@ echo '== the starting veil keeps every way out it claims to have =='
     && bad "a veil the guard cannot find is refused" 'it was accepted' \
     || has "a veil the guard cannot find is refused" "$(cat "${d}/rederr")" \
        'could not be found'
+)
+
+echo '== the starting veil covers a new desktop only, however plain its picture =='
+# An empty GNOME 50 desktop on plain blue has so few colours that the veil took it for
+# black and stayed over it; and it asked the picture also of a desktop in use.
+(
+  d="$(mktemp -d)"; trap 'rm -rf "${d}"' EXIT
+  if ! command -v node >/dev/null; then
+    for t in 'new and running desktops' 'RED ARM: age' 'RED ARM: no age' 'RED ARM: plain' \
+             'RED ARM: video'; do
+      bad "the veil tests can run (${t})" 'node is needed for .github/veil-test.js'
+    done
+    exit 0
+  fi
+  printf '%s\n' '<html><body><script type="module" src="/x.js"></script></body></html>' \
+    > "${d}/in.html"
+  # The generator reads its neighbours, so a changed copy stands beside links to them.
+  ln -s "${ROOT}"/hdw4s-*.js "${ROOT}/hdw4s-run-session" "${d}/"
+  veil() {  # the page built by a generator changed with sed
+    sed "$1" "${ROOT}/hdw4s-gate-index" > "${d}/gate"
+    python3 "${d}/gate" "${d}/in.html" "${d}/out.html" >/dev/null 2>"${d}/err" ||
+      { cat "${d}/err"; return 1; }
+    node "${ROOT}/.github/veil-test.js" "${d}/out.html" 2>&1
+  }
+  out="$(veil '')" && rc=0 || rc=$?
+  is 'a new desktop gets the card while it is black, a running one never' \
+    "${rc} $(grep -v '^ok ' <<<"${out}" || :)" '0 '
+  has 'RED ARM: a veil that does not ask how old the desktop is' \
+    "$(veil 's/t0 - desktopBorn >= VEIL_NEW/false/' || :)" \
+    'FAIL a running desktop that is all black never gets it 1804x1112'
+  has 'RED ARM: a veil that stays when it cannot tell the age' \
+    "$(veil 's/Date.now() - t0 >= VEIL_UNKNOWN/false/' || :)" \
+    'FAIL with the file missing, a card stays 30 s at most'
+  has 'RED ARM: a veil that wants more than a plain desktop has' \
+    "$(veil 's/VEIL_SPREAD = 128;/VEIL_SPREAD = 9999;/' || :)" \
+    'FAIL a new, empty desktop gets no card 1804x1112'
+  has 'RED ARM: a veil that asks the client'"'"'s <video> before it has a picture' \
+    "$(veil "s/ && (el.tagName !== 'VIDEO' || el.videoWidth)//" || :)" \
+    'FAIL nor does a quiet one under a video still empty'
 )
 
 echo '== a page whose own session is gone leaves for the ended page =='
@@ -7578,7 +7627,7 @@ JS
     "same=true logged=[hdw4s gate] the previous load of this tab never opened its stream socket [{\"probe\":400},{${facts}}] stored="
 
   # RED ARM: the page without the probe hook keeps nothing for the next load.
-  sed 's|streamNeverOpened(r ? r.status : 0);|void r;|' "${ROOT}/hdw4s-gate-index" > "${d}/red"
+  sed 's|if (!loggedOut(r)) streamNeverOpened(r ? r.status : 0);|void r;|' "${ROOT}/hdw4s-gate-index" > "${d}/red"
   if cmp -s "${ROOT}/hdw4s-gate-index" "${d}/red"; then
     bad 'the red arm mutates the page' 'the sed matched nothing'
   else
@@ -8450,6 +8499,31 @@ echo '== a running session that publishes no identity is a failure, not a quiet 
   has 'and saying the doors are open'           "${out}" '2 with a listening door'
 )
 
+echo '== a visit does not change the identity of a desktop that is there =='
+( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
+  export HDW4S_WEBROOT_DIR="${SB}/web" HDW4S_INCARNATION_DIR="${SB}/rec" HDW4S_SYSTEMCTL="${SB}/systemctl"
+  mkdir -p "${SB}/web/alice"
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/bin/sh' '[ "$4" = "${STUB_UNIT}" ] && echo "${STUB_SUB}" || echo dead' > "${SB}/systemctl"
+  chmod +x "${SB}/systemctl"; export STUB_UNIT='hdw4s@alice.service' STUB_SUB='dead'
+  token() { "${ROOT}/hdw4s-incarnation" alice >/dev/null 2>&1; cat "${SB}/web/alice/hdw4s-incarnation"; }
+  one="$(token)"; two="$(token)"
+  [ -n "${one}" ] && [ "${one}" != "${two}" ] && ok 'each start of a stopped desktop gets its own' \
+    || bad 'each start of a stopped desktop gets its own' "${one} ${two}"
+  for STUB_SUB in start-pre start start-post running; do
+    is "a desktop in ${STUB_SUB} keeps the one it has" "$(token)" "${two}"
+  done
+  is 'and so does the record its start is checked against' "$(cat "${SB}/rec/alice")" "${two}"
+  STUB_UNIT='hdw4s-ephemeral@alice.service'
+  is "a visitor's desktop keeps it too" "$(token)" "${two}"
+  for STUB_SUB in failed auto-restart stop-post ''; do
+    new="$(token)"
+    [ "${new}" != "${two}" ] && ok "one that is ${STUB_SUB:-not to be asked about} gets a new one" \
+      || bad "one that is ${STUB_SUB:-not to be asked about} gets a new one"
+    two="${new}"
+  done
+)
+
 echo '== a pool that cannot hand out a desktop is not a healthy pool =='
 # MEASURED, on a development container, 2026-09-24, BEFORE this arm existed:
 # with every slot door stopped, a visitor got no answer at all three slots and
@@ -9050,7 +9124,12 @@ echo '== a logout ends a desktop cleanly, of either kind, and anything else is s
   # counted every one of those, and two logouts latched the owner out of his own
   # desktop. A logout now ends it, and the next visit starts it.
   is 'a named desktop logged out of ends with success, and is not restarted' \
-     "$(ended '' 'exit 0')" '0'
+     "$(ended '' 'exit 0')" '80'
+  is 'and 80 is what the unit takes for a success and the ledger for a logout' \
+     "$(sed -n 's/^SuccessExitStatus=//p' "${ROOT}/hdw4s@.service") $(sed -n 's/^LOGOUT=//p' "${ROOT}/hdw4s-ledger")" '80 80'
+  is 'a stop that GNOME 46 leaves with 0 is not a logout' \
+     "$(HDW4S_SESSION_TYPE=desktop bash -c "set -eu; ${fn}
+        stopping=1; true & session_pid=\$!; gnome_exited" >/dev/null 2>&1; echo "$?")" '0'
   is 'a named desktop whose GNOME failed still fails'   "$(ended '' 'exit 1')" '1'
   # shellcheck disable=SC2016 # expanded by the stand-in's own shell, on purpose
   is 'a named desktop whose GNOME was killed still fails' \
@@ -9126,9 +9205,9 @@ echo '== a crash of a GNOME 50 desktop is not a logout =='
   is 'GNOME 50: a crash is a failure, whatever the leader says' "$(ends wayland crash 'exit 0')" '1'
   is 'and a leader that stays does not keep a desktop without a shell' \
      "$(ends wayland crash 'exec sleep 30')" '1'
-  is 'a logout is a success'                     "$(ends wayland '' 'exit 0')" '0'
+  is 'a logout is reported as one'               "$(ends wayland '' 'exit 0')" '80'
   is 'a leader that fails is still a failure'    "$(ends wayland '' 'exit 3')" '1'
-  is 'GNOME 46: the mark means nothing'          "$(ends x11 crash 'exit 0')" '0'
+  is 'GNOME 46: the mark means nothing'          "$(ends x11 crash 'exit 0')" '80'
 
   # The wiring: the lines that write the desktop's own units, run as they stand.
   # shellcheck disable=SC2016 # a pattern: the variables are the script's text
@@ -9724,13 +9803,19 @@ echo '== the unit wires the ledger as measured: writer after, check in the main 
   is 'and may write the host ledger directory' \
      "$(grep -cx 'ReadWritePaths=-/run/hdw4s/ledger' "${f}")" '1'
   # MEASURED: a refusing ExecStartPre= is restarted for ever.
-  is 'the check is not an ExecStartPre=' "$(grep -c '^ExecStartPre=.*hdw4s-ledger' "${f}")" '0'
+  # The line that clears the note of a logout is one, and cannot refuse: "-".
+  is 'the check is not an ExecStartPre=' \
+     "$(grep '^ExecStartPre=.*hdw4s-ledger' "${f}" | grep -cvxF 'ExecStartPre=-!/usr/lib/hdw4s/hdw4s-ledger clear %i')" '0'
   # 0711, not 0755: a record is opened by name, and the set of desktops that
   # have one is nobody's to list.
   is 'tmpfiles makes the ledger directory root'"'"'s, enterable and unlistable' \
      "$(grep -cx 'd /run/hdw4s/ledger 0711 root root -' "${ROOT}/hdw4s-tmpfiles.conf")" '1'
   is 'the refusal unit is told which desktop it is refusing' \
      "$(grep -cx 'ExecStart=/usr/lib/hdw4s/hdw4s-refuse %i' "${ROOT}/hdw4s-refuse@.service")" '1'
+  # A limit here latches the front door of a desktop that keeps failing: the queue is
+  # not emptied, and the socket reaches its own limit and stays failed.
+  is 'and it has no start limit' \
+     "$(sed -n '/^\[Unit\]/,/^\[Service\]/p' "${ROOT}/hdw4s-refuse@.service" | grep -cx 'StartLimitIntervalSec=0')" '1'
   # NAMED ONLY (threat review L-d), with its red arm: a planted line is seen.
   e="${ROOT}/hdw4s-ephemeral@.service"
   is 'the ephemeral unit carries no ledger writer or check' "$(grep -c 'hdw4s-ledger' "${e}")" '0'
@@ -9832,7 +9917,7 @@ echo '== stopping a GNOME 50 desktop does not wait 90 s for a user manager that 
   is 'and a check killed by a stop is not a failed run' \
      "$(grep -cx 'SuccessExitStatus=SIGTERM' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '1'
   is 'the units GNOME 46 uses do not' \
-     "$(cat "${ROOT}/hdw4s@.service" "${ROOT}/hdw4s-ephemeral@.service" | grep -cE 'end-desktop|^SuccessExitStatus=')" '0'
+     "$(cat "${ROOT}/hdw4s@.service" "${ROOT}/hdw4s-ephemeral@.service" | grep -cE 'end-desktop|^SuccessExitStatus=.*SIG')" '0'
 )
 
 echo '== a latched desktop gets a page that says so; anything else, the ordinary one =='
@@ -9888,6 +9973,311 @@ PY
   # A name carrying markup is refused by the ledger, so it never reaches the page
   # at all -- and the page still answers.
   is 'a name carrying markup gives the ordinary page' "$(page '<b>x')" "${transient}"
+)
+
+echo '== after a logout a tab that reconnects starts nothing, and a visit does =='
+# THE DEFECT, for as long as named desktops could be logged out of: the client in an
+# open tab reconnects by itself, any connection starts the desktop, and the person
+# who had just logged out was looking at a fresh desktop.
+#
+# Real: hdw4s-refuse, run as systemd runs it with connections queued on its socket;
+# hdw4s-ledger; the page's own code, in node. Stood in for: systemctl, by a script
+# that prints a state, and the client. Nothing here shows that systemd starts nothing
+# when the check fails: that was tried on real units (2026-12-16, systemd 259).
+( set +e
+  T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  mkdir "${T}/l" "${T}/bin"; mark="${T}/l/alice+ended"
+  export HDW4S_LEDGER_DIR="${T}/l" HDW4S_SYSTEMCTL="${T}/bin/systemctl" HDW4S_STREAM_ROOT="${T}/streams"
+  led="${ROOT}/hdw4s-ledger"
+  printf '%s\n' '#!/bin/bash' "echo x >> '${T}/asked'" \
+    "[ \"\$(wc -l < '${T}/asked')\" -gt 3 ] || { cat '${T}/state'; exit; }" \
+    "[ ! -e '${T}/then' ] || '${led}' clear alice; echo inactive" > "${HDW4S_SYSTEMCTL}"
+  chmod 755 "${HDW4S_SYSTEMCTL}"
+  record() { SERVICE_RESULT="$1" EXIT_CODE="$2" EXIT_STATUS="$3" "${led}" record alice 2>/dev/null
+             "${led}" ended alice && echo ended || echo no; }
+  is 'a logout is noted'                  "$(record success exited 80)" 'ended'
+  is 'and is no failed run'               "$("${led}" state alice | cut -d' ' -f1,2)" 'clear 0'
+  is 'it says nothing of another desktop' "$("${led}" ended bob && echo ended || echo no)" 'no'
+  is 'a stop after it is not a logout'    "$(record success exited 0)" 'no'
+  record success exited 80 >/dev/null
+  is 'nor is a crash'                     "$(record exit-code exited 1)" 'no'
+  is 'nor is a failure that says 80'      "$(record exit-code exited 80)" 'no'
+  rm -f "${T}/l/alice"
+
+  # door <visit|refuse> <request>...: "<exit status> <answer>..." with every request
+  # queued before the program starts. An answer is its status, then "tab" if it
+  # carries the header that the page looks for, and which page it is.
+  door() {
+    echo "${state:-inactive}" > "${T}/state"; : > "${T}/asked"
+    # As the unit does it: first the root step, whose failure does not count.
+    [ "$1" != visit ] || "${led}" settle alice 2> "${T}/settled" || :
+    timeout 60 python3 - "${ROOT}/hdw4s-refuse" "$@" <<'PY'
+import os, socket, subprocess, sys, tempfile, time
+tool, mode, asks = sys.argv[1], sys.argv[2], sys.argv[3:]
+nav = "Accept: text/html,*/*\r\n"; https = "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: "
+KINDS = {
+  "page": ("GET / ", nav + https + "navigate\r\n"), "http": ("GET / ", nav),
+  "button": ("GET /?hdw4s_start=1 ", nav + https + "navigate\r\n"),
+  "link": ("GET /?hdw4s_start=1 ", nav + "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n"),
+  "about": ("GET /?hdw4s_ended=1 ", nav + https + "navigate\r\n"),
+  "prefetch": ("GET / ", nav + "Sec-Purpose: prefetch;prerender\r\n" + https + "navigate\r\n"),
+  "socket": ("GET /api/websockets ", "Connection: Upgrade\r\nUpgrade: websocket\r\n"),
+  "probe": ("GET /api/websockets ", "Accept: */*\r\n" + https + "cors\r\n"),
+  "head": ("HEAD / ", "Accept: */*\r\n" + https + "cors\r\n"),
+  "script": ("GET / ", "Accept: */*\r\n"), "asset": ("GET /assets/x.js ", nav),
+  "post": ("POST / ", nav + https + "navigate\r\n"), "gone": None, "silent": None, "noise": ("\x16\x03 ", ""),
+}
+path = os.path.join(tempfile.mkdtemp(), "s")
+srv = socket.socket(socket.AF_UNIX); srv.bind(path); srv.listen(32)
+clients = []
+for a in asks:
+    c = socket.socket(socket.AF_UNIX); c.connect(path); clients.append(c)
+    if KINDS[a]: c.sendall("{}HTTP/1.1\r\nHost: x\r\n{}\r\n".format(*KINDS[a]).encode("latin-1"))
+    elif a == "gone": c.shutdown(socket.SHUT_WR)
+began = time.monotonic()
+p = subprocess.Popen([tool] + (["--visit"] if mode == "visit" else []) + ["alice"], stdout=subprocess.DEVNULL,
+                     preexec_fn=lambda: os.dup2(srv.fileno(), 3), env=dict(os.environ, LISTEN_FDS="1"), pass_fds=(3,))
+out = [str(p.wait(50))]; srv.close()
+if "QUICK" in os.environ: out.append("quick" if time.monotonic() - began < 1.5 else "slow")
+for a, c in zip(asks, clients):
+    data = b""
+    try:
+        while True:
+            b = c.recv(65536)
+            if not b: break
+            data += b
+    except OSError: pass
+    head, _, body = data.decode().partition("\r\n\r\n")
+    if not head: out.append("%s=none" % a); continue
+    kind = [w for w, m in (("ended", "This desktop has ended"), ("starting", "is starting"), ("later", "1000"),
+                           ("connect", "expect-reload"), ("fault", "could not be started")) if m in body]
+    out.append("%s=%s%s" % (a, head.split()[1], "".join("," + w for w in (["tab"] if "Hdw4s-Ended:" in head else []) + kind)))
+print(*out)
+PY
+  }
+  is 'with no logout before it the door is not read' "$(door visit socket)" '0 socket=none'
+  : > "${mark}"
+  is 'a tab that reconnects is told, and nothing is started' \
+     "$(door visit socket probe)" '79 socket=410,tab,ended probe=410,tab,ended'
+  is 'so are a script, a prefetch, a file and a HEAD request' \
+     "$(door visit script prefetch asset post head)" \
+     '79 script=410,tab,ended prefetch=410,tab,ended asset=410,tab,ended post=410,tab,ended head=410,tab'
+  is 'the page about the end starts nothing'     "$(door visit about)" '79 about=410,tab,ended'
+  is 'opening the page starts the desktop'       "$(door visit page)" '0 page=200,starting'
+  is 'also where the browser does not say so, over http' "$(door visit http)" '0 http=200,starting'
+  is 'a tab beside the visitor is still told'    "$(door visit socket page probe)" \
+     '0 socket=410,tab,ended page=200,starting probe=410,tab,ended'
+  # A PERSON GETS THEIR DESKTOP BEFORE ANYTHING ELSE (the review of 2026-12-16): one
+  # client at a time, two seconds each, kept a visitor behind twelve silent ones out.
+  is 'silent clients do not stand in front of a visitor' \
+     "$(QUICK=1 door visit silent silent silent silent silent silent page | cut -d' ' -f1,2,9)" '0 quick page=200,starting'
+  is 'a client that never says what it wants is a doubt, and a doubt starts it' \
+     "$(door visit socket silent)" '0 socket=410,tab,ended silent=200,starting'
+  is 'so is one that does not speak HTTP'        "$(door visit noise)" '0 noise=200,starting'
+  is 'one that hung up is nobody'                "$(door visit gone probe)" '79 gone=none probe=410,tab,ended'
+  # THE MACHINE WHERE THE BUS REFUSES A DYNAMIC USER (2026-12-16): the question failed
+  # without a word, nothing waited for the old desktop, and the tab had a fresh one.
+  # Here not even root gets an answer, and the note comes 200 ms after the tab.
+  mkdir -p "${T}/streams/alice/s"; printf '%s\n' '#!/bin/sh' 'echo "Transport endpoint is not connected" >&2; exit 1' > "${T}/bin/deaf"
+  chmod 755 "${T}/bin/deaf"; rm -f "${mark}"
+  is 'where systemd cannot be asked, a logout noted 200 ms later still counts' \
+     "$( (sleep 0.2; : > "${mark}") & HDW4S_SYSTEMCTL="${T}/bin/deaf" door visit socket)" '79 socket=410,tab,ended'
+  is 'and the journal says so, once, and why' \
+     "$(grep -c 'cannot ask systemd whether alice has stopped (Transport endpoint is not connected)' "${T}/settled"; wc -l < "${T}/settled")" $'1\n1'
+  is 'a visitor gets the desktop then too' "$(HDW4S_SYSTEMCTL="${T}/bin/deaf" door visit page)" '0 page=200,starting'
+  rm -f "${mark}"; began="${EPOCHREALTIME/./}"
+  is 'and where there was no logout, after three seconds at most' \
+     "$(HDW4S_SYSTEMCTL="${T}/bin/deaf" door visit page) $(( (${EPOCHREALTIME/./} - began) / 1000000 < 6 ))" '0 page=none 1'
+  rmdir "${T}/streams/alice/s"; began="${EPOCHREALTIME/./}"; HDW4S_SYSTEMCTL="${T}/bin/deaf" "${led}" settle alice 2>/dev/null
+  is 'a desktop that is gone is not waited for' "$(( (${EPOCHREALTIME/./} - began) < 1500000 ))" '1'
+  for st in active activating inactive failed; do echo "${st}" > "${T}/state"; : > "${T}/asked"; "${led}" settle alice; wc -l < "${T}/asked"; done > "${T}/once"
+  is 'nor one that is not stopping'              "$(sort -u "${T}/once")" '1'
+  : > "${mark}"
+  is 'a note that cannot be looked for starts the desktop, and the journal says so' \
+     "$(HDW4S_LEDGER_DIR="${T}/none" "${ROOT}/hdw4s-refuse" --visit alice; echo "$?")" \
+     "hdw4s-refuse: cannot tell whether 'alice' was logged out of (status 2: cannot look into ${T}/none)"$'\n0'
+  is 'what reads the network asks nothing of the bus' "$(grep -v '^ *#\|^<\|^systemctl reset' "${ROOT}/hdw4s-refuse" | grep -c 'systemctl\|busctl')" '0'
+  cat > "${T}/fault.py" <<'PY'
+import importlib.machinery, importlib.util, os, sys
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader("r", sys.argv[1])
+r = importlib.util.module_from_spec(importlib.util.spec_from_loader("r", l)); l.exec_module(r)
+def boom(*a): raise RuntimeError("x")
+r.receive = boom; os.environ["LISTEN_FDS"] = "1"; os.dup2(0, 3)
+sys.argv = ["r", "--visit", "alice"]; sys.exit(r.main())
+PY
+  # The mark is there when the check begins, and gone when it looks again.
+  mkdir "${T}/race"; printf '%s\n' '#!/bin/bash' "rm \"${T}/race/once\" 2>/dev/null" > "${T}/race/hdw4s-ledger"
+  chmod 755 "${T}/race/hdw4s-ledger"; : > "${T}/race/once"
+  is 'a desktop that was started meanwhile has not ended, and a tab is not told so' \
+     "$(HDW4S_LIBDIR="${T}/race" door visit socket)" '0 socket=none'
+  is 'a fault in the check starts it'            "$(echo inactive > "${T}/state"; : > "${T}/asked"
+     python3 "${T}/fault.py" "${ROOT}/hdw4s-refuse" >/dev/null 2>&1 < /dev/null; echo "$?")" '0'
+  is 'the button starts it and connects'         "$(door visit button)" '0 button=200,starting,connect'
+  is 'a link from elsewhere only starts it'      "$(door visit link)" '0 link=200,starting'
+  is 'with nobody at the door it starts: an administrator asked' "$(door visit)" '0'
+  is 'a tab that comes while the door is closing is told too' \
+     "$(door refuse socket)" '0 socket=410,tab,ended'
+  is 'and a visitor is asked to wait'            "$(door refuse page)" '0 page=200,starting,later'
+  is 'and is not kept waiting by the tabs beside them' \
+     "$(QUICK=1 door refuse socket page probe silent | cut -d' ' -f1-4)" \
+     '0 quick socket=410,tab,ended page=200,starting,later'
+  is 'the check waits until the old desktop has stopped' \
+     "$(state=deactivating door visit socket; wc -l < "${T}/asked")" $'79 socket=410,tab,ended\n4'
+  : > "${T}/then"
+  is 'and reads how it ended only then'          "$(state=deactivating door visit socket)" '0 socket=none'
+  is 'after a logout that was cleared, the ordinary refusal' "$(door refuse page)" '0 page=503,fault'
+
+  # The wiring: the relay starts the check, and the check starts the desktop.
+  v="${ROOT}/hdw4s-visit@.service" s="${ROOT}/hdw4s@.service"
+  is 'no start of the desktop meets the check or opens the door' "$(grep -v '^#' "${s}" | grep -c 'hdw4s-visit@\|hdw4s-proxy@')" '0'
+  is 'a start of the desktop clears the logout' \
+     "$(grep -cxF 'ExecStartPre=-!/usr/lib/hdw4s/hdw4s-ledger clear %i' "${s}")" '1'
+  # A failing desktop's restart takes the relay's start back, and that is no failure:
+  # without its own line here nothing empties the queue, and the socket latches.
+  is 'the refusal answers for the check, and not only for the relay' \
+     "$(for u in visit proxy; do sed -n '/^\[Unit\]/,/^\[Service\]/p' "${ROOT}/hdw4s-${u}@.service" |
+          grep -cx 'OnFailure=hdw4s-refuse@%i.service'; done | tr '\n' ' ')" '1 1 '
+  is 'the check has the door, waits as root first, and no failure of either counts' \
+     "$(grep -E '^(Sockets|ExecStart)=' "${v}" | head -3)" \
+'Sockets=hdw4s-proxy@%i.socket
+ExecStart=-+/usr/bin/timeout -k 5 110 /usr/lib/hdw4s/hdw4s-ledger settle %i
+ExecStart=-/usr/bin/timeout -k 5 30 /usr/lib/hdw4s/hdw4s-refuse --visit %i'
+  # The line that decides, run as systemd hands it to sh, with what systemd would say.
+  line="$(sed -n "s/^ExecStart=+\/bin\/sh -c '\(.*\)'$/\1/p" "${v}" | sed 's/\$\$/$/g; s/%i/alice/g')"
+  mkdir "${T}/sd"
+  # shellcheck disable=SC2016  # for the script, not for us
+  printf '%s\n' '#!/bin/bash' 'case "$1" in show) echo "$SAYS" ;; *) echo "$*" ;; esac' > "${T}/sd/systemctl"
+  chmod 755 "${T}/sd/systemctl"
+  decides() { SAYS="{ path=/usr/bin/timeout ; argv[]=/usr/bin/timeout x ; code=$1 ; status=$2 }
+{ path=/bin/sh ; argv[]=/bin/sh -c ${line} ; code=(null) ; status=0/0 }" PATH="${T}/sd:${PATH}" sh -c "${line}"; echo "$?"; }
+  is 'only a clear no keeps the desktop off' "$(decides exited 79)" '79'
+  for st in 'exited 0' 'exited 1' 'exited 124' 'exited 137' 'exited 203' 'exited 226' 'killed 9/KILL' '(null) 0/0'; do
+    # shellcheck disable=SC2086  # two words
+    is "a check that ended with ${st} starts it" "$(decides ${st} | tr '\n' ' ')" 'start hdw4s@alice.service 0 '
+  done
+  is 'that status is the one the check has for it' "$(sed -n 's/^NO_VISIT = //p' "${ROOT}/hdw4s-refuse")" '79'
+
+  # The relay does not wait for a desktop that is gone, and does for one that starts.
+  mkdir -p "${T}/st/alice/s"
+  waits() { HDW4S_STREAM_ROOT="${T}/st" timeout "$1" "${ROOT}/hdw4s-wait" alice 2>/dev/null; echo "$?"; }
+  is 'the relay waits for a desktop that is there' "$(waits 3)" '124'
+  ( sleep 1; rmdir "${T}/st/alice/s" ) &
+  is 'and gives up when it goes away'        "$(waits 8)" '1'
+  is 'or is gone already'                    "$(waits 3)" '1'
+
+  # THE DESKTOPS THAT ARE ENABLED ALREADY.
+  dd="${T}/units"; tool="${ROOT}/hdw4s-relay-dropin"; export HDW4S_DROPIN_DIR="${dd}"
+  oldform() { printf '%s\n' '# Written by "hdw4s enable": the session unit behind this relay.' '[Unit]' "$2=$1" "After=$1"; }
+  f() { echo "${dd}/hdw4s-proxy@$1.service.d/30-session.conf"; }
+  for u in alice old draft edited link odd seat; do mkdir -p "${dd}/hdw4s-proxy@${u}.service.d"; done
+  oldform hdw4s@alice.service BindsTo > "$(f alice)"; oldform hdw4s@old.service Requires > "$(f old)"
+  { oldform hdw4s@edited.service BindsTo; echo 'Wants=mine.service'; } > "$(f edited)"
+  oldform hdw4s@link.service BindsTo > "${T}/elsewhere"; ln -s "${T}/elsewhere" "$(f link)"
+  oldform hdw4s-ephemeral@seat.service Requisite > "$(f seat)"
+  "${tool}" print draft | grep -v '^PartOf=' > "$(f draft)"
+  printf '%s\n' '[Unit]' 'BindsTo=hdw4s@odd.service mine.service' > "$(f odd)"
+  before="$(cat "$(f odd)" "$(f link)" "$(f seat)")"
+  said="$("${tool}" upgrade 2>&1)"; rc=$?
+  is 'an upgrade rewrites every form that enable wrote' \
+     "${rc} $(for u in alice old draft; do [ "$(cat "$(f "${u}")")" = "$("${tool}" print "${u}")" ] && echo "${u}"; done | tr '\n' ' ')" '0 alice old draft '
+  is 'and leaves what it cannot take apart, a link and a pool seat alone' "$(cat "$(f odd)" "$(f link)" "$(f seat)")" "${before}"
+  is 'what an administrator added to one stays in it' "$(cat "$(f edited)")" "$("${tool}" print edited; echo 'Wants=mine.service')"
+  is 'the relay ends with the desktop, whatever else that was stopped with' \
+     "$("${tool}" print alice | grep -cx '\(StopPropagatedFrom\|PartOf\)=hdw4s@alice.service')" '2'
+  is 'it names the two it left, and no other' "$(grep -o 'hdw4s-proxy@[a-z]*' <<<"${said}" | tr '\n' ' ')" 'hdw4s-proxy@link hdw4s-proxy@odd '
+  is 'nothing else is left behind, and a second run changes nothing' \
+     "$(cat "${dd}"/*/* | cksum; "${tool}" upgrade >/dev/null 2>&1; cat "${dd}"/*/* | cksum; find "${dd}" -type f | wc -l)" \
+     "$(cat "${dd}"/*/* | cksum; cat "${dd}"/*/* | cksum; echo 6)"
+  # Whole or not at all: a write that fails leaves the old file, which works.
+  oldform hdw4s@alice.service BindsTo > "$(f alice)"
+  mkdir "${T}/nomv"; printf '%s\n' '#!/bin/sh' 'exit 1' > "${T}/nomv/mv"; chmod 755 "${T}/nomv/mv"
+  sed "s|^export PATH='|&${T}/nomv:|" "${tool}" > "${T}/failing"
+  is 'a write that fails leaves the old file whole' \
+     "$(bash -e "${T}/failing" upgrade >/dev/null 2>&1; echo "$?"; cat "$(f alice)"; find "${dd}/hdw4s-proxy@alice.service.d" -type f | wc -l)" \
+     "$(echo 1; oldform hdw4s@alice.service BindsTo; echo 1)"
+  # A downgrade.
+  "${tool}" upgrade >/dev/null 2>&1
+  said='# was hdw4s-visit@edited.service, not hdw4s-ephemeral@'; sed -i "1i ${said}" "$(f edited)"
+  printf '%s\n' '[Unit]' 'Requires=hdw4s-visit@odd.service mine.service' > "$(f odd)"
+  "${tool}" downgrade >/dev/null 2>&1
+  is 'a downgrade restores the old file'     "$(cat "$(f alice)")" "$(oldform hdw4s@alice.service BindsTo)"
+  is 'an addition of the administrator stays' "$(cat "$(f edited)")" "$(echo "${said}"; oldform hdw4s@edited.service BindsTo; echo 'Wants=mine.service')"
+  is 'one that cannot be taken apart is kept beside the old form' \
+     "$(cat "$(f odd)"; grep -c mine "$(f odd).edited")" "$(oldform hdw4s@odd.service BindsTo; echo 1)"
+  "${tool}" upgrade >/dev/null 2>&1
+  is 'and the next package brings the edited one forward again' "$(cat "$(f edited)")" "$(echo "${said}"; "${tool}" print edited; echo 'Wants=mine.service')"
+  "${tool}" downgrade >/dev/null 2>&1
+  is 'and nothing names the unit that the older package lacks' \
+     "$(cat "${dd}"/*/*.conf | grep -v '^#' | grep -c 'hdw4s-visit@\|StopPropagatedFrom')" '0'
+
+  # When the package does it. The block of each script, with stand-ins around it.
+  mkdir "${T}/pkg"
+  # shellcheck disable=SC2016  # for the script, not for us
+  printf '%s\n' '#!/bin/sh' 'echo "$1"' > "${T}/pkg/hdw4s-relay-dropin"
+  printf '%s\n' '#!/bin/sh' 'echo "$*" >&2' > "${T}/pkg/systemctl"; chmod 755 "${T}"/pkg/*
+  block() { sed -n "$2" "${ROOT}/debian/$1" | sed "s|/usr/lib/hdw4s/|${T}/pkg/|g"; }
+  # shellcheck disable=SC2016  # for the script, not for us
+  pre()  { block prerm '/^case "$1" in upgrade/,/^esac/p' > "${T}/pre";  PATH="${T}/pkg:${PATH}" sh -e "${T}/pre" "$@" 2>"${T}/sysd"; }
+  # shellcheck disable=SC2016  # for the script, not for us
+  post() { block postinst '/^case "$1" in configure/,/^esac/p' > "${T}/post"; PATH="${T}/pkg:${PATH}" sh -e "${T}/post" "$@" 2>/dev/null; }
+  # THE VERSION DOES NOT TELL: a release and a branch without the check had the same one.
+  is 'every upgrade undoes it first, whatever version comes, and a removal' \
+     "$({ pre upgrade 2.7.1; pre upgrade; pre upgrade 99; pre remove; pre failed-upgrade; } | tr '\n' ' ')" 'downgrade downgrade downgrade downgrade '
+  is 'and only reloads systemd'              "$(pre upgrade 2.7.1 >/dev/null; sort -u "${T}/sysd")" 'daemon-reload'
+  is 'the new package does it again, also after a downgrade that was given up' \
+     "$(post configure 2.7.1; post abort-upgrade 2.7.1; post abort-remove; post triggered)" $'upgrade\nupgrade\nupgrade'
+  unset HDW4S_DROPIN_DIR
+  # uninstall.sh: the doors first, or a tab starts a desktop that was just stopped.
+  # shellcheck disable=SC2016  # for the script, not for us
+  printf '%s\n' '#!/bin/bash' 'if [ "$1" != list-units ]; then echo "${@: -1}" >> "${ORDER}"; exit; fi' \
+    'for u in hdw4s-proxy@a.service hdw4s-proxy@a.socket hdw4s-visit@a.service hdw4s@a.service; do' \
+    '  for p in "$@"; do [[ ${u} = ${p} ]] && echo "${u} loaded"; done; done' > "${T}/sd/systemctl"
+  sed -n "/^echo -n 'Stopping sessions/,/^# Everything install.sh turned on/p" "${ROOT}/uninstall.sh" > "${T}/un"
+  ORDER="${T}/order" PATH="${T}/sd:${PATH}" bash "${T}/un" >/dev/null 2>&1
+  is 'uninstall.sh stops door, relay and check before the desktop' "$(tr '\n' ' ' < "${T}/order")" \
+     'hdw4s-proxy@a.socket hdw4s-proxy@a.service hdw4s-visit@a.service hdw4s@a.service '
+
+  # The page: what it does with the answer to the client's probe.
+  printf '%s' '<html><body><script type="module" src="./x.js"></script></body></html>' > "${T}/in.html"
+  "${ROOT}/hdw4s-gate-index" "${T}/in.html" "${T}/out.html" >/dev/null 2>&1
+  key="$(sed -n "s/^  var KEY = '\([^']*\)'.*/\1/p" "${T}/out.html")"
+  is 'the button writes the key that the page reads' \
+     "$(grep -cF "setItem('${key:-none}' + location.pathname + ':expect-reload', '1')" "${ROOT}/hdw4s-refuse")" '1'
+  cat > "${T}/probe.js" <<'JS'
+const h = require('fs').readFileSync(process.argv[2], 'utf8');
+const cut = (a, b) => { const i = h.indexOf(a), j = h.indexOf(b, i);
+                        if (i < 0 || j < 0) throw new Error('not found: ' + a); return h.slice(i, j); };
+const code = cut('  var endedGoing = false;', '  // The desktop\'s published identity') +
+             cut('  var switchPosted = 0;', '  // THE STREAM SOCKET NEVER OPENED');
+async function ask(url, status, header, init) {
+  let went = null;
+  const answer = {status, ok: status < 300, headers: {get: n => n === 'Hdw4s-Ended' ? header : null}};
+  const location = {href: 'https://d/', pathname: '/', replace(u) { went = u; }};
+  const window = {fetch: () => Promise.resolve(answer)};
+  const later = [];
+  new Function('window', 'location', 'console', 'SWITCH_UPSTREAM', 'streamNeverOpened', 'setTimeout', code)
+    (window, location, {log() {}}, true, () => {}, (f, ms) => later.push([f, ms]));
+  const asked = window.fetch(url, init).then(r => r === answer ? 'heard' : 'other');
+  let got = await Promise.race([asked, new Promise(r => setTimeout(() => r('silent'), 50))]);
+  if (got === 'silent' && later.length) { later[0][0](); got = await asked + ' after ' + later[0][1] + ' ms'; }
+  return (went || 'stays') + ' ' + got;
+}
+(async () => { for (const [u, s, e] of [['/api/websockets', 410, 'logout'], ['/api/webrtc/signaling/', 410, 'logout'],
+  ['/api/websockets', 410, null], ['/api/websockets', 409, null], ['/api/websockets', 200, null], ['/other', 410, 'logout']])
+  console.log(u, s, e, await ask(u, s, e)); })();
+JS
+  if command -v node >/dev/null; then
+    is 'the page leaves at the door'"'"'s 410, and at no other answer' "$(node "${T}/probe.js" "${T}/out.html" 2>&1)" \
+'/api/websockets 410 logout /?hdw4s_ended=1 heard
+/api/webrtc/signaling/ 410 logout /?hdw4s_ended=1 heard after 10000 ms
+/api/websockets 410 null stays heard
+/api/websockets 409 null stays heard
+/api/websockets 200 null stays heard
+/other 410 logout stays heard'
+  else
+    skip 'the page leaves at the door'"'"'s 410, and at no other answer' 'node is not installed'
+  fi
 )
 
 echo '== hdw4s check sees a named desktop that will not start =='
@@ -10788,7 +11178,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2166  # update when tests are added; a wrong number is the point
+EXPECTED=2259  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

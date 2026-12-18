@@ -231,6 +231,10 @@ EnvironmentFile=-/etc/hdw4s/%i.conf
 # answer to a missing web root is one warning and the stock ungated client --
 # healthy in every check this product has, with the gate silently absent.
 ExecStartPre=+/usr/lib/hdw4s/hdw4s-webroot provision %i
+# Being started, whoever asked for it, so no longer a desktop that was logged out of.
+# "-!" as for "record" below. If this fails, an open tab is sent away for longer
+# than it should be; a visitor never is.
+ExecStartPre=-!/usr/lib/hdw4s/hdw4s-ledger clear %i
 # AND THEN CHECKED, which this unit did not do and the ephemeral one always has.
 #
 # It asserts three things about the tree provision just built: that it carries the
@@ -388,8 +392,10 @@ RestrictSUIDSGID=yes
 # was never chosen for it.
 LimitNOFILE=65536
 
-# A failure is restarted; a logout is not one (hdw4s-run-session exits 0 for it),
-# so a desktop its owner logged out of stays down until the next visit starts it.
+# A failure is restarted; a logout is not one, so a desktop its owner logged out of
+# stays down until the next visit starts it. 80 is how hdw4s-run-session says that
+# it was a logout; hdw4s-ledger reads it below, and tests.sh compares the three.
+SuccessExitStatus=80
 Restart=on-failure
 RestartSec=5
 # 75 is the session refusing to start because hdw4s-ledger says this desktop

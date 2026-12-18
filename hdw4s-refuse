@@ -4,7 +4,8 @@
 Started by OnFailure= on hdw4s-proxy@%i.service, with Sockets= naming that
 instance's socket, so systemd passes the SAME listening socket the relay would
 have used -- Accept=no, so it arrives as fd 3 and this process does its own
-accept().
+accept(). "hdw4s-refuse --visit" is the same for a desktop that was logged out
+of, before the relay fails; see AFTER A LOGOUT below.
 
 Why it exists at all. When a relay fails to start, the connection that woke it
 is still sitting in the accept queue, so systemd starts the relay again
@@ -143,7 +144,239 @@ def page_for(instance):
               % (instance, type(e).__name__))
         return None
 
+
+# AFTER A LOGOUT, A TAB THAT RECONNECTS IS NOT A VISIT. Any connection to this door
+# starts a named desktop, and the client in an open tab reconnects by itself, so
+# logging out used to hand the person a fresh desktop at once. So a connection
+# starts hdw4s-visit@, which runs "hdw4s-refuse --visit" with the door's socket and
+# then starts the desktop. While hdw4s-ledger says that the last run ended in a
+# logout, this reads what is queued there. ("hdw4s-ledger settle" has waited until
+# that is known.) A browser opening the page is a visit, and
+# the desktop starts. Everything else -- a websocket, the client's probes, a script, a
+# prefetch -- is answered 410. If nothing else came, hdw4s-visit@ fails, the relay
+# fails with it, and the ordinary refusal below drains what still comes.
+#
+# The page recognises the 410 by its header, which no other 410 carries, and goes to
+# the page below at once, before the client gives up and reloads: a reload cannot be
+# told from a visit.
+#
+# The answers say nothing about the person, because this door is in front of the
+# desktop's own password.
+ENDED_HEADER = b"Hdw4s-Ended: logout\r\n"
+# A PERSON GETS THEIR DESKTOP BEFORE ANYTHING ELSE. Only "everybody who came asked for
+# something that is not the page" is a no, and it has a status of its own. A client
+# that has not asked yet, a fault in here, a timeout: each of these starts it.
+NO_VISIT = 79
+HEAD_TIMEOUT = 2.0      # for a client to send its request; all are read at once
+VISIT_GRACE = 2.0       # quiet for this long: the tabs have their answer
+VISIT_LIMIT = 10.0      # a monitor that keeps knocking does not hold the door longer
+TAIL_GRACE = 0.3        # the same two for the refusal that follows: the sooner it
+TAIL_LIMIT = 2.0        # ends, the sooner the next visitor is heard
+
+CARD = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>%s</title>
+<style>
+  :root { color-scheme: light dark }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center;
+         justify-content: center; font: 16px/1.5 system-ui, sans-serif }
+  main { max-width: 30rem; padding: 2rem }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem }
+  p { margin: 0 0 .75rem; opacity: .8 }
+  button { padding: .65rem 1.15rem; font: inherit; border: 0; border-radius: 8px;
+           background: #772953; color: #fff; cursor: pointer }
+</style></head>
+<body><main>
+%s
+</main></body></html>
+"""
+# A form and not a link, as everywhere else: links are fetched by previews.
+ENDED = CARD % ("Desktop ended", """<h1>This desktop has ended</h1>
+<p>It was logged out of. Programs that were open in it are closed; saved files are
+kept. It stays off until somebody starts it again.</p>
+<form method="get" action="./"><input type="hidden" name="hdw4s_start" value="1">
+<button>Start a fresh desktop</button></form>""")
+# The page that a visit gets while the desktop starts behind it: the next request
+# waits at the door until the relay answers.
+STARTING = CARD % ("Desktop starting", """<h1>Your desktop is starting</h1>
+<p>This usually takes a few seconds.</p>
+<noscript><meta http-equiv="refresh" content="3"></noscript>
+<script>%s</script>""")
+RELOAD = STARTING % "location.reload();"
+RELOAD_LATER = STARTING % "setTimeout(function(){ location.reload(); }, 1000);"
+# The button above was the click that the arrival card asks for, and this desktop is
+# only starting, so there is nobody to take it from. The key is EXPECT in
+# hdw4s-gate-index, spent on the next load.
+CONNECT = STARTING % """
+try { sessionStorage.setItem('hdw4s_booted_' + location.pathname + ':expect-reload', '1'); } catch (e) {}
+location.replace(location.pathname);"""
+
+
+def logged_out(instance):
+    """Did the last run end in a logout, with nothing started since? False where
+    that cannot be read: a visitor must never be kept from a desktop by a fault."""
+    try:
+        tool = os.path.join(os.environ.get("HDW4S_LIBDIR", "/usr/lib/hdw4s"),
+                            "hdw4s-ledger")
+        if not instance:
+            return False
+        asked = subprocess.run([tool, "ended", instance], capture_output=True, text=True, timeout=5)
+        if asked.returncode not in (0, 1):
+            print("hdw4s-refuse: cannot tell whether %r was logged out of (status %d: %s)"
+                  % (instance, asked.returncode, " ".join(asked.stderr.split())))
+        return asked.returncode == 0
+    except Exception as e:  # noqa: BLE001 -- as in page_for
+        print("hdw4s-refuse: cannot ask whether %r was logged out of (%s)"
+              % (instance, type(e).__name__))
+        return False
+
+
+def parse(data):
+    """(method, path, query, headers) of the request that DATA begins, or None."""
+    try:
+        lines = data.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+        method, target, _ = lines[0].split(" ")
+        headers = {k.strip().lower(): v.strip().lower()
+                   for k, _, v in (line.partition(":") for line in lines[1:])}
+    except ValueError:
+        return None
+    path, _, query = target.partition("?")
+    return method, path, query.split("&"), headers
+
+
+def is_visit(request):
+    """Is somebody opening the page? Browsers say so in Sec-Fetch-Mode, but only
+    over https, and older ones never; there a page is what asks for HTML."""
+    method, path, query, headers = request
+    if method != "GET" or not path.endswith(("/", "/index.html")) or "upgrade" in headers:
+        return False
+    if any(q.startswith("hdw4s_ended") for q in query):     # the page about the end
+        return False
+    if "prefetch" in headers.get("sec-purpose", "") + headers.get("purpose", ""):
+        return False
+    mode = headers.get("sec-fetch-mode")
+    return mode == "navigate" if mode else "text/html" in headers.get("accept", "")
+
+
+def reply(conn, request, starting):
+    """Answer REQUEST, which is None for a client that never sent a whole one.
+    STARTING: this process is what lets the desktop start."""
+    if request and not is_visit(request):
+        status, extra, page = b"410 Gone", ENDED_HEADER, ENDED
+    else:
+        status, extra, page = b"200 OK", b"", RELOAD if starting else RELOAD_LATER
+        if starting and request and "hdw4s_start=1" in request[2] and \
+                request[3].get("sec-fetch-site") == "same-origin":
+            page = CONNECT
+    page = page.encode()
+    try:
+        conn.settimeout(0.5)
+        conn.sendall(b"HTTP/1.1 " + status + b"\r\n" + extra +
+                     b"Content-Type: text/html; charset=utf-8\r\n"
+                     b"Content-Length: " + str(len(page)).encode() + b"\r\n"
+                     b"Cache-Control: no-store\r\nConnection: close\r\n\r\n" +
+                     (b"" if request and request[0] == "HEAD" else page))
+    except OSError:
+        pass
+    conn.close()
+
+
+def receive(listener, instance, starting, grace, limit):
+    """Answer who comes, until a visitor was among them, or it has been quiet for
+    GRACE, or LIMIT has passed with nobody left to hear. All are read at once: a
+    client that is silent must not stand in front of a person. STARTING: one that is
+    undecided ends it too, and so does an empty door. A desktop that was started
+    meanwhile has not ended: a tab gets no answer then, and asks again. Returns how
+    many were (visitors, undecided, no visitors)."""
+    listener.setblocking(False)
+    waiting = {}                                # connection: [what it sent, until]
+    visits = doubts = tabs = 0
+    started = quiet_since = time.monotonic()
+    while True:
+        came = False
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:                     # nobody else, for now
+                break
+            conn.setblocking(False)
+            waiting[conn] = [b"", time.monotonic() + HEAD_TIMEOUT]
+            came = True
+        for conn in list(waiting):
+            entry, request = waiting[conn], None
+            try:
+                got = conn.recv(65536)
+                entry[0] += got
+            except BlockingIOError:
+                got = None
+            except OSError:
+                got = b""
+            if b"\r\n\r\n" in entry[0]:
+                request = parse(entry[0])
+            elif got == b"" and not entry[0]:
+                conn.close()                    # gone without a word: nobody waits
+                tabs += 1
+                del waiting[conn]
+                continue
+            elif got != b"" and len(entry[0]) < 65536 and time.monotonic() < entry[1]:
+                continue
+            del waiting[conn]
+            came = True
+            if request and not is_visit(request) and not logged_out(instance):
+                conn.close()
+                doubts += 1
+                continue
+            reply(conn, request, starting)
+            if request is None:
+                doubts += 1
+            elif is_visit(request):
+                visits += 1
+            else:
+                tabs += 1
+        now = time.monotonic()
+        if came:
+            quiet_since = now
+        if visits or starting and (doubts or not (waiting or tabs)):
+            break
+        if not waiting and (now - quiet_since >= grace or now - started >= limit):
+            break
+        time.sleep(0.02)
+    # A visitor is there, so the rest need not be heard out: the page asks again.
+    for conn, (data, _) in waiting.items():
+        reply(conn, parse(data) if b"\r\n\r\n" in data else None, starting)
+    return visits, doubts, tabs
+
+
+def may_start(instance):
+    """Is anybody here for whom the desktop should start?"""
+    if not logged_out(instance):
+        return True
+    if int(os.environ.get("LISTEN_FDS", "0")) < 1:
+        return True
+    visits, doubts, tabs = receive(socket.socket(fileno=3), instance, True,
+                                   VISIT_GRACE, VISIT_LIMIT)
+    why = ("a visit" if visits else "it was started meanwhile" if not logged_out(instance)
+           else "a client that did not say what it wants" if doubts
+           else "nobody is at the door" if not tabs else None)
+    print("hdw4s-refuse: %s was logged out of; %s (%d connection(s) were no visit)"
+          % (instance, "starting it: " + why if why else "not started", tabs))
+    return bool(why)
+
+
+def visit(instance):
+    """0: start the desktop. NO_VISIT: do not; everybody who came was a tab."""
+    try:
+        return 0 if may_start(instance) else NO_VISIT
+    except Exception as e:  # noqa: BLE001 -- a fault here must not cost the desktop
+        print("hdw4s-refuse: starting %s, because who is at its door could not be"
+              " found out (%s: %s)" % (instance, type(e).__name__, e))
+        return 0
+
+
 def main():
+    if sys.argv[1:2] == ["--visit"]:
+        return visit(sys.argv[2])
     if int(os.environ.get("LISTEN_FDS", "0")) < 1:
         # Not a failure: systemd starts this on the failure edge whether or not
         # anything is waiting, and nothing waiting is the good case.
@@ -153,8 +386,13 @@ def main():
     instance = sys.argv[1] if len(sys.argv) > 1 else ""
     latched = page_for(instance)
     answer = response(*latched) if latched else RESPONSE
+    ended = not latched and logged_out(instance)
 
     listener = socket.socket(fileno=3)
+    if ended:
+        print("hdw4s-refuse: answered %d connection(s) after a logout"
+              % sum(receive(listener, instance, False, TAIL_GRACE, TAIL_LIMIT)))
+        return 0
     listener.setblocking(False)
 
     answered = 0

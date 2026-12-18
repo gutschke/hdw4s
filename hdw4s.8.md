@@ -406,9 +406,14 @@ and is supported; see `HDW4S_ISOLATION`.
 
 **Logging out ends the desktop.** Logging out from the desktop's own menu stops
 its session cleanly; nothing starts it again until somebody visits its address,
-and that visit starts a fresh desktop with no login screen. An open browser tab
-that reconnects counts as a visit. A desktop nobody is connected to costs
-nothing, so this is also how to restart one from inside it.
+and that visit starts a fresh desktop with no login screen. A browser tab that was
+left open does not count as a visit: it says that the desktop has ended and offers
+a button that starts a fresh one. Nor does a script or a monitor, which is answered
+with status 410. After a stop by an administrator, an open tab does start the
+desktop again, and so it may after a logout where an administrator rewrote the
+relay's `30-session.conf`: an upgrade that does not recognise its lines leaves it
+as it is and names it. A desktop nobody is connected to costs nothing, so this is
+also how to restart one from inside it.
 
 **On a GNOME 50 desktop the orange button in the top bar logs out.** GNOME shows
 it while the screen is shared, which here is always, and means it to stop the
@@ -1619,7 +1624,8 @@ therefore open every desktop on the machine, so a session refuses to start as on
   * `/run/hdw4s/ledger/<instance>`:
     A named desktop's failed runs inside the last twenty minutes, one line each,
     written by root when a run ends. Three refuse the next start; see
-    **INSTANCES**. Removing it clears the refusal.
+    **INSTANCES**. Removing it clears the refusal. `<instance>+ended` beside it
+    says that the last run ended in a logout.
 
   * `/run/hdw4s/stream/<instance>/s/`:
     Where the session's streaming server listens. Made by

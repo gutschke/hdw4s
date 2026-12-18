@@ -211,7 +211,7 @@ hdw4s enable alice
 .P
 An account wanting desktops on \fIseveral machines\fR at once is a different thing and is supported; see \fBHDW4S_ISOLATION\fR\.
 .P
-\fBLogging out ends the desktop\.\fR Logging out from the desktop's own menu stops its session cleanly; nothing starts it again until somebody visits its address, and that visit starts a fresh desktop with no login screen\. An open browser tab that reconnects counts as a visit\. A desktop nobody is connected to costs nothing, so this is also how to restart one from inside it\.
+\fBLogging out ends the desktop\.\fR Logging out from the desktop's own menu stops its session cleanly; nothing starts it again until somebody visits its address, and that visit starts a fresh desktop with no login screen\. A browser tab that was left open does not count as a visit: it says that the desktop has ended and offers a button that starts a fresh one\. Nor does a script or a monitor, which is answered with status 410\. After a stop by an administrator, an open tab does start the desktop again, and so it may after a logout where an administrator rewrote the relay's \fB30\-session\.conf\fR: an upgrade that does not recognise its lines leaves it as it is and names it\. A desktop nobody is connected to costs nothing, so this is also how to restart one from inside it\.
 .P
 \fBOn a GNOME 50 desktop the orange button in the top bar logs out\.\fR GNOME shows it while the screen is shared, which here is always, and means it to stop the sharing\. Here a click asks first, for as long as it takes\. If a program objects, GNOME asks once more, and that question answers itself after 60 seconds\. GNOME's own stop button returns while something besides the stream shares the screen, and where logging out is locked down\. The button is a GNOME Shell extension, \fBlogout\-button@hdw4s\fR, which belongs to root, uses no network and writes no files\. To keep GNOME's button, name it in GNOME's \fBdisabled\-extensions\fR; a person can also switch it off in the Extensions app\. The system menu always has \fBLog Out\fR, unless GNOME's \fBalways\-show\-log\-out\fR is set to false\. An administrator sets either for everybody in a dconf database of the machine's profile, or with \fBhdw4s template edit\fR for the pool; what a person chooses wins\.
 .P
@@ -698,7 +698,7 @@ Everything hdw4s keeps while the machine is up: each desktop's runtime directory
 What every desktop binds as \fB/shared\fR: made empty at every boot, with the table bound onto it while \fB/shared\fR is on and a store passes\. See \fBTHE SHARED DROP AREA\fR\.
 .TP
 \fB/run/hdw4s/ledger/<instance>\fR
-A named desktop's failed runs inside the last twenty minutes, one line each, written by root when a run ends\. Three refuse the next start; see \fBINSTANCES\fR\. Removing it clears the refusal\.
+A named desktop's failed runs inside the last twenty minutes, one line each, written by root when a run ends\. Three refuse the next start; see \fBINSTANCES\fR\. Removing it clears the refusal\. \fB<instance>+ended\fR beside it says that the last run ended in a logout\.
 .TP
 \fB/run/hdw4s/stream/<instance>/s/\fR
 Where the session's streaming server listens\. Made by \fBhdw4s\-stream@<instance>\.service\fR when the session starts, removed when it stops\.
