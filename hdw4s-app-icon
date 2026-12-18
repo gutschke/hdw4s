@@ -6,6 +6,8 @@ usage: hdw4s-app-icon designs
        hdw4s-app-icon sheet <FILE.png> [<letters>]
        hdw4s-app-icon render <FILE.png> <size> <design> [<colour> [<accent> [<letters>]]]
        hdw4s-app-icon apply <web-root> <packaged-client> <conf>...
+       hdw4s-app-icon current <conf>...
+       hdw4s-app-icon pick <for> <default-name> [<KEY>=<VALUE>...]
 
 A person with several desktops installed as apps on one device tells them apart by the name and
 the icon on the shelf, and until now every desktop had upstream's icon. These settings choose
@@ -599,12 +601,20 @@ def document(design, colour1=None, colour2=None, letters="", purpose="any", size
     if purpose == "any":
         body = ('<defs><clipPath id="hdw4s-tile"><rect width="512" height="512" rx="104"/></clipPath></defs>'
                 '<g clip-path="url(#hdw4s-tile)">' + body + '</g>')
+    elif purpose == "circle":  # what a launcher that crops "maskable" to a circle shows; the picker's only
+        body = ('<defs><clipPath id="hdw4s-tile"><circle cx="256" cy="256" r="256"/></clipPath></defs>'
+                '<g clip-path="url(#hdw4s-tile)">' + body + '</g>')
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 512 512">%s</svg>'
             % (size, size, body))
 
 
 def render(svg_text, path):
     """Rasterise SVG_TEXT (its width/height say the size) into the PNG file PATH."""
+    pixbuf(svg_text).savev(path, "png", [], [])
+
+
+def pixbuf(svg_text):
+    """SVG_TEXT drawn, as a GdkPixbuf: the one place anything is drawn, for the files and the picker."""
     import gi
     gi.require_version("Rsvg", "2.0")
     gi.require_version("GdkPixbuf", "2.0")
@@ -613,10 +623,10 @@ def render(svg_text, path):
         # the python cairo bindings as one more dependency for the same pixels.
         warnings.simplefilter("ignore")
         from gi.repository import Rsvg
-        pixbuf = Rsvg.Handle.new_from_data(svg_text.encode("utf-8")).get_pixbuf()
-    if pixbuf is None:
+        pb = Rsvg.Handle.new_from_data(svg_text.encode("utf-8")).get_pixbuf()
+    if pb is None:
         raise RuntimeError("librsvg drew nothing")
-    pixbuf.savev(path, "png", [], [])
+    return pb
 
 
 # --------------------------------------------------------------------------- the settings
@@ -857,6 +867,228 @@ def sheet(path, letters):
            % (w, h, w, h, "".join(out)), path)
 
 
+# --------------------------------------------------------------------------- the picker
+# "hdw4s icons --pick" (owner, 2026-12-18: the administrator should SEE the choice before making
+# it). A window, run AS THE DESKTOP'S USER on a screen the administrator names as their own
+# ("hdw4s exec -X"), never as root: it can write nothing anywhere. Its only output is the
+# choice, as KEY=VALUE lines on stdout, which root reads back as data, checks with check() and
+# applies after asking on the terminal it was started from. An empty value means "the default".
+def pick(target, default_name, initial):
+    import gi
+    try:
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Gdk", "4.0")
+        from gi.repository import Gdk, GLib, Gtk
+    except (ImportError, ValueError) as e:
+        die("the picker needs GTK 4 (apt package gir1.2-gtk-4.0): %s; "
+            "\"hdw4s icons --sheet\" draws the designs without it" % e, 3)
+
+    st = {"HDW4S_APP_NAME": "", "HDW4S_APP_ICON": "upstream", "HDW4S_APP_COLOR": "",
+          "HDW4S_APP_ACCENT": "", "HDW4S_APP_LETTERS": ""}
+    st.update({k: v for k, v in initial.items() if k in st and v and not check(k, v)})
+    result = {"chosen": False}
+    names = sorted(PALETTE)
+    OWN, OTHER = "the design's own", "other..."
+
+    def texture(svg):  # through PNG bytes: GdkPixbuf textures are deprecated in GTK 4.20
+        _ok, buf = pixbuf(svg).save_to_bufferv("png", [], [])
+        return Gdk.Texture.new_from_bytes(GLib.Bytes.new(buf))
+
+    def picture(size):
+        # An image of a fixed size, drawn at the screen's scale so 16 px is a real 16 px.
+        pic = Gtk.Image(pixel_size=size, halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
+        pic.hdw4s_size = size
+        return pic
+
+    def colours():
+        c1 = colour(st["HDW4S_APP_COLOR"]) if st["HDW4S_APP_COLOR"] else None
+        c2 = colour(st["HDW4S_APP_ACCENT"]) if st["HDW4S_APP_ACCENT"] else None
+        return c1, c2
+
+    def activate(app):
+        win = Gtk.ApplicationWindow(application=app, title="App icon for %s" % target)
+        win.set_default_size(1100, 760)
+        css = Gtk.CssProvider()
+        css.load_from_data(b".hdw4s-light { background: #F4F4F4; padding: 12px; border-radius: 8px; }"
+                           b".hdw4s-dark { background: #1C1C1C; padding: 12px; border-radius: 8px; }"
+                           b".hdw4s-cell { padding: 4px; }", -1)
+        Gtk.StyleContext.add_provider_for_display(win.get_display(), css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + m)(12)
+        win.set_child(outer)
+
+        # The designs, in the chosen colours and letters, so what is compared is what would be shown.
+        grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        scroll.set_child(grid_box)
+        outer.append(scroll)
+        thumbs, buttons, group = {}, {}, [None]
+
+        def add_button(flow, design, label, tip):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            pic = picture(64)
+            box.append(pic)
+            box.append(Gtk.Label(label=label))
+            b = Gtk.ToggleButton()
+            b.set_child(box)
+            b.set_tooltip_text(tip)
+            b.add_css_class("hdw4s-cell")
+            if group[0] is not None:
+                b.set_group(group[0])
+            else:
+                group[0] = b
+            b.connect("toggled", lambda w, d=design: w.get_active() and choose(d))
+            flow.append(b)
+            thumbs[design], buttons[design] = pic, b
+
+        flows = {}
+        for fam, title in (("upstream", "The streaming server's own"),
+                           ("plain", "Plain: one style, a symbol on a colour"),
+                           ("varied", "Varied: scenes and patterns, built to differ")):
+            lab = Gtk.Label(label=title, xalign=0)
+            lab.add_css_class("heading")
+            grid_box.append(lab)
+            flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=12,
+                               homogeneous=True)
+            grid_box.append(flow)
+            flows[fam] = flow
+        add_button(flows["upstream"], "upstream", "upstream", "the icon the streaming server ships")
+        for n, (fam, _fn, _c1, _c2, what) in DESIGNS.items():
+            add_button(flows[fam], n, n, what)
+
+        # The settings, and the chosen icon as a browser shows it.
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        side.set_size_request(380, -1)
+        outer.append(side)
+
+        def row(label, widget):
+            side.append(Gtk.Label(label=label, xalign=0))
+            side.append(widget)
+
+        name = Gtk.Entry(text=st["HDW4S_APP_NAME"], placeholder_text=default_name, max_length=60)
+        row("Name (empty: %s)" % default_name, name)
+        letters = Gtk.Entry(text=st["HDW4S_APP_LETTERS"], placeholder_text="up to three, e.g. Ab")
+        row("Letters drawn into the icon", letters)
+
+        def colour_row(label, key):
+            box = Gtk.Box(spacing=6)
+            dd = Gtk.DropDown.new_from_strings([OWN] + names + [OTHER])
+            btn = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
+            v = st[key]
+            if not v:
+                dd.set_selected(0)
+            elif v.lower() in PALETTE:
+                dd.set_selected(1 + names.index(v.lower()))
+            else:
+                dd.set_selected(len(names) + 1)
+                rgba = Gdk.RGBA()
+                rgba.parse(colour(v))
+                btn.set_rgba(rgba)
+            btn.set_visible(dd.get_selected() == len(names) + 1)
+
+            def changed(*_a):
+                i = dd.get_selected()
+                btn.set_visible(i == len(names) + 1)
+                if i == 0:
+                    st[key] = ""
+                elif i <= len(names):
+                    st[key] = names[i - 1]
+                else:
+                    c = btn.get_rgba()
+                    st[key] = "#%02X%02X%02X" % (round(c.red * 255), round(c.green * 255), round(c.blue * 255))
+                later()
+            dd.connect("notify::selected", changed)
+            btn.connect("notify::rgba", changed)
+            box.append(dd)
+            box.append(btn)
+            row(label, box)
+        colour_row("Colour", "HDW4S_APP_COLOR")
+        colour_row("Second colour (designs that have one)", "HDW4S_APP_ACCENT")
+
+        previews = []
+        for cls, title in (("hdw4s-light", "On a light shelf"), ("hdw4s-dark", "On a dark shelf")):
+            side.append(Gtk.Label(label=title, xalign=0))
+            box = Gtk.Box(spacing=10, valign=Gtk.Align.END)
+            box.add_css_class(cls)
+            for size, purpose in ((16, "any"), (32, "any"), (48, "any"), (96, "any"), (96, "circle")):
+                pic = picture(size)
+                pic.hdw4s_purpose = purpose
+                box.append(pic)
+                previews.append(pic)
+            side.append(box)
+        side.append(Gtk.Label(label="16, 32 and 48 are a tab and a shelf; the circle is how a launcher "
+                                    "that crops to a circle shows it.", xalign=0, wrap=True))
+        why = Gtk.Label(xalign=0, wrap=True)
+        side.append(why)
+        buttons_box = Gtk.Box(spacing=8, halign=Gtk.Align.END, valign=Gtk.Align.END, vexpand=True)
+        cancel = Gtk.Button(label="Cancel")
+        use = Gtk.Button(label="Use these")
+        use.add_css_class("suggested-action")
+        buttons_box.append(cancel)
+        buttons_box.append(use)
+        side.append(buttons_box)
+
+        pending = [0]
+
+        def later(*_a):
+            if not pending[0]:
+                pending[0] = GLib.timeout_add(120, redraw)
+
+        def redraw():
+            pending[0] = 0
+            st["HDW4S_APP_NAME"] = name.get_text().strip()
+            st["HDW4S_APP_LETTERS"] = letters.get_text().strip()
+            problems = ["%s %s" % (k, check(k, v)) for k, v in st.items() if v and check(k, v)]
+            why.set_text("\n".join(problems))
+            use.set_sensitive(not problems)
+            c1, c2 = colours()
+            lt = "" if check("HDW4S_APP_LETTERS", st["HDW4S_APP_LETTERS"] or "A") else st["HDW4S_APP_LETTERS"]
+            k = win.get_scale_factor()
+            for d, pic in thumbs.items():
+                if d != "upstream":
+                    pic.set_from_paintable(texture(document(d, c1, c2, lt, "any", 64 * k)))
+            d = st["HDW4S_APP_ICON"]
+            for pic in previews:
+                if d == "upstream":
+                    pic.clear()
+                else:
+                    pic.set_from_paintable(texture(document(d, c1, c2, lt, pic.hdw4s_purpose,
+                                                            pic.hdw4s_size * k)))
+            if d == "upstream" and not problems:
+                why.set_text("The streaming server's own icon, as today; colours and letters are not used.")
+            return False
+
+        def choose(d):
+            st["HDW4S_APP_ICON"] = d
+            later()
+
+        def done(chosen):
+            result["chosen"] = chosen
+            win.close()
+
+        name.connect("changed", later)
+        letters.connect("changed", later)
+        cancel.connect("clicked", lambda *_a: done(False))
+        use.connect("clicked", lambda *_a: done(True))
+        win.connect("notify::scale-factor", later)
+        buttons[st["HDW4S_APP_ICON"]].set_active(True)
+        redraw()
+        win.present()
+
+    app = Gtk.Application(application_id=None)
+    app.connect("activate", activate)
+    if not Gtk.init_check():
+        die("there is no screen to open the picker on", 3)
+    app.run([])
+    if not result["chosen"]:
+        return 1
+    for k, v in st.items():
+        print("%s=%s" % (k, "" if k == "HDW4S_APP_ICON" and v == "upstream" else v))
+    return 0
+
+
 def main(argv):
     if not argv:
         print(__doc__.split("\n\n")[0].split("\n", 1)[1], file=sys.stderr)
@@ -892,6 +1124,13 @@ def main(argv):
     if cmd == "sheet" and 1 <= len(args) <= 2:
         sheet(args[0], args[1] if len(args) > 1 else "Ab")
         return 0
+    if cmd == "current" and args:
+        for k, v in read_settings(args).items():
+            print("%s=%s" % (k, v))
+        return 0
+    if cmd == "pick" and len(args) >= 2:
+        initial = dict(a.split("=", 1) for a in args[2:] if "=" in a)
+        return pick(args[0], args[1], initial)
     if cmd == "apply" and len(args) >= 2:
         name, design = apply(args[0], args[1], args[2:])
         print("hdw4s-app-icon: %s: \"%s\", icon %s" % (os.path.basename(args[0].rstrip("/")), name, design))

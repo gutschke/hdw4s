@@ -15,6 +15,7 @@ hdw4s(8) -- headless GNOME desktop streamed to a web browser
 `hdw4s` `noauth` <instance><br>
 `hdw4s` `proxy` <instance><br>
 `hdw4s` `icons` [`--sheet` <file> [<letters>]]<br>
+`hdw4s` `icons` `--pick` <instance>|`--pool` [<desktop>]<br>
 `hdw4s` `set` [<instance>] <KEY>=<VALUE>...<br>
 `hdw4s` `unset` [<instance>] <KEY><br>
 `hdw4s` `seed` <instance> [`--only` <path>]...<br>
@@ -190,6 +191,16 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
     List the designs and colours `HDW4S_APP_ICON` and `HDW4S_APP_COLOR` take.
     With `--sheet`, draw every design into a PNG, with <letters> (default `Ab`)
     in it, to choose from.
+
+  * `icons --pick` <instance>|`--pool` [<desktop>]:
+    Choose them in a window: every design in the chosen colours and letters,
+    and the choice at the sizes a tab and a shelf show it, on light and dark.
+    The window opens on <desktop>'s screen, by default the one being
+    configured; it must be the administrator's own, and never a visitor's,
+    because whoever is at that screen sees it. It runs as that desktop's user
+    and writes nothing: its choice comes back to the terminal, which shows
+    what would change and applies it after a yes, as `set` would. Needs GTK 4
+    (`gir1.2-gtk-4.0`).
 
   * `pool size` [<N>]:
     With no number, print how many seats the ephemeral pool has, which of them
@@ -1005,8 +1016,9 @@ There are two families of designs. The plain one is a coloured tile with one
 white or black symbol, alike in style. The varied one is small scenes and bold
 patterns, light and dark, drawn to look unlike each other at a glance. In both,
 letters and shape tell icons apart where colour cannot: at the size of a tab,
-and for an eye that does not see the difference. `hdw4s icons --sheet` draws
-them all.
+and for an eye that does not see the difference. `hdw4s icons --pick` shows
+them in a window and sets the one chosen; `hdw4s icons --sheet` draws them all
+into a file.
 
 A change applies at once and disturbs no running desktop: the session's
 manifest and icons are rewritten, and its page is not. The tab shows the new

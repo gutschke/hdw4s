@@ -50,8 +50,12 @@ _hdw4s() {
       [ "${n}" -eq 1 ] && COMPREPLY=($(compgen -W '--seats' -- "${cur}")) ;;
     icons)
       case "${n}" in
-        1) COMPREPLY=($(compgen -W '--sheet' -- "${cur}")) ;;
-        2) COMPREPLY=($(compgen -f -- "${cur}")) ;;
+        1) COMPREPLY=($(compgen -W '--sheet --pick' -- "${cur}")) ;;
+        2) if [ "${COMP_WORDS[COMP_CWORD-1]}" = '--pick' ]; then
+             COMPREPLY=($(compgen -W "--pool $(_hdw4s_instances 2>/dev/null)" -- "${cur}"))
+           else
+             COMPREPLY=($(compgen -f -- "${cur}"))
+           fi ;;
       esac ;;
     show|disable|release|auth|noauth|proxy|keyring)
       [ "${n}" -eq 1 ] && COMPREPLY=($(compgen -W "$(_hdw4s_instances)" -- "${cur}")) ;;

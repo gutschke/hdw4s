@@ -8604,6 +8604,57 @@ echo '== the installed app takes the name and icon it is given, and gives them b
   [ "${n}" -ge 30 ] && ok "all ${n} designs draw" || bad 'the design list is short' "${n}"
 )
 
+echo '== the icon picker'"'"'s answer is data: checked, shown, and applied only on a yes =='
+# "hdw4s icons --pick" runs its window as a desktop's user and reads the choice back as root.
+# What it reads came from a program root does not control, so only the five app settings pass,
+# each checked; nothing is written without a yes. The window itself is driven on a private X
+# server in the live tier only; here its output is given.
+( set +e; sandbox; . "${SB}/setup.sh"
+  . "${SB}/lib.sh"
+  trap - ERR
+  export HDW4S_WEBROOT_DIR="${SB}/web"; mkdir -p "${HDW4S_WEBROOT_DIR}"
+  me="$(id -un)"; f="${SB}/etc/${me}.conf"
+  pick_out() { printf 'HDW4S_APP_NAME=%s\nHDW4S_APP_ICON=%s\nHDW4S_APP_COLOR=\nHDW4S_APP_ACCENT=\nHDW4S_APP_LETTERS=%s\n' "$@"; }
+  take() {  # $1 the answer typed, $2 the picker's output, then what is set now
+    local a="$1" c="$2"; shift 2
+    ( icons_take_choice "${me}" "${c}" "$@" <<<"${a}" ) 2>&1
+  }
+
+  out="$(take n "$(pick_out '' cat Zo)")"
+  has 'what would change is shown' "${out}" 'HDW4S_APP_ICON=cat'
+  [ ! -e "${f}" ] && ok 'and a no writes nothing' || bad 'and a no writes nothing' "$(cat "${f}")"
+  take y "$(pick_out "Zoë's" cat Zo)" >/dev/null
+  is 'a yes writes the choice' "$(grep -c '^HDW4S_APP_ICON=cat$\|^HDW4S_APP_LETTERS=Zo$' "${f}")" '2'
+  has 'a name with a quote survives the file' "$("${ROOT}/hdw4s-app-icon" current "${f}")" "HDW4S_APP_NAME=Zoë's"
+  has 'the same choice again changes nothing' "$(take y "$(pick_out "Zoë's" cat Zo)" HDW4S_APP_NAME="Zoë's" HDW4S_APP_ICON=cat HDW4S_APP_LETTERS=Zo)" 'nothing changed'
+  take y "$(pick_out "Zoë's" '' Zo)" HDW4S_APP_NAME="Zoë's" HDW4S_APP_ICON=cat HDW4S_APP_LETTERS=Zo >/dev/null
+  is 'choosing upstream'"'"'s icon unsets the design' "$("${ROOT}/hdw4s-app-icon" current "${f}" | grep -c ICON=)" '0'
+
+  # RED ARM for the filter: a setting that is not an app setting, and one that does not check.
+  before="$(cat "${f}")"
+  out="$(take y "$(printf 'HDW4S_APP_ICON=dice\nHDW4S_AUTH=none\n')")"
+  has 'a line that is not an app setting is refused' "${out}" 'not an app setting'
+  is 'and nothing of that answer is written' "$(cat "${f}")" "${before}"
+  out="$(take y "$(pick_out '' nosuch '')")"
+  has 'a design that does not exist is refused' "${out}" 'nothing changed'
+  is 'and nothing is written' "$(cat "${f}")" "${before}"
+  out="$(take y 'HDW4S_APP_ICON')"
+  has 'a line with no value is refused' "${out}" 'without a value'
+
+  # The pool's choice goes to the pool's file.
+  ( icons_take_choice --pool "$(pick_out '' dice Lab)" <<<y ) >/dev/null 2>&1
+  has 'the pool'"'"'s choice lands in its own file' "$(cat "$(pool_conf)" 2>/dev/null)" 'HDW4S_APP_ICON=dice'
+
+  # Only root opens it, and never on a visitor's desktop.
+  out="$( (id() { [ "${1:-}" = -u ] && echo 1000 || command id "$@"; }; icons_pick "${me}") 2>&1)"
+  has 'only root may run the picker' "${out}" 'only root'
+  printf '7000 _hdw4s_1 ephemeral nobody\n' > "${SLOTS}"
+  out="$( (id() { [ "${1:-}" = -u ] && echo 0 || command id "$@"; }; icons_pick --pool _hdw4s_1) 2>&1)"
+  has 'it is never shown on a visitor'"'"'s desktop' "${out}" 'show the picker on one of your own'
+  out="$( (id() { [ "${1:-}" = -u ] && echo 0 || command id "$@"; }; icons_pick --pool) 2>&1)"
+  has 'the pool'"'"'s picker needs a desktop named to show it on' "${out}" 'needs a desktop of yours'
+)
+
 echo '== our own pages carry the session page'"'"'s icon, and ask for nothing =='
 # The owner, 2026-09-27: one icon in the tab strip and the installed app, never two.
 # The session page shows upstream's; these pages had none, so the browser asked for
@@ -11947,7 +11998,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2487  # update when tests are added; a wrong number is the point
+EXPECTED=2502  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

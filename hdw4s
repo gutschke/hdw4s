@@ -209,6 +209,9 @@ Usage: hdw4s <command> [arguments]
   icons [--sheet <file.png> [<letters>]]
                           the designs, colours and letters HDW4S_APP_ICON and
                           its companions take; --sheet draws them all
+  icons --pick <instance>|--pool [<your desktop>]
+                          choose them in a window on a desktop of yours, see
+                          them as a browser will, and apply them after a y/N
   seed <instance> [--only <path>]...
                           copy existing settings into an isolated profile,
                           once; --only limits the copy to the named
@@ -3685,8 +3688,90 @@ cmd_icons() {
     echo 'To see them all: hdw4s icons --sheet icons.png'
     return 0
   fi
+  [ "$1" = '--pick' ] && { shift; icons_pick "$@"; return; }
   "${tool}" sheet "$2" ${3:+"$3"} || die "hdw4s: could not draw $2."
   echo "$2"
+}
+
+# "icons --pick" (owner, 2026-12-18: the administrator should SEE the icon before choosing it).
+# The window is hdw4s-app-icon's, run by "exec -X" AS THE USER of a desktop the administrator
+# names as their own, so nothing on that screen runs as root and nothing there can write a
+# setting: its only output is the choice, on stdout, read back here as data. Never a visitor's
+# desktop, and never one the administrator did not name: a window put on a screen is seen by
+# whoever is at it (CLAUDE.local rule on sessions in use; hdw4s(8), "exec").
+icons_pick() {
+  local who="$1" screen="${2:-}" tool="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon"
+  local label dflt out
+  local -a confs cur
+  [ "$(id -u)" -eq 0 ] || die 'hdw4s: only root may choose a desktop'"'"'s icon'
+  if [ "${who}" = '--pool' ]; then
+    [ -n "${screen}" ] || die 'hdw4s: icons --pick --pool needs a desktop of yours to show the picker on:' \
+      '    hdw4s icons --pick --pool <your desktop>'
+    confs=("${CONF}" "$(pool_conf)"); label='the pool'; dflt='Desktop'
+  else
+    refuse_internal_slot "${who}" set || fail
+    split_instance "${who}" || fail
+    confs=("${CONF}" "$(config_file "${who}")"); label="${who}"; dflt="Desktop: ${who}"
+    screen="${screen:-${who}}"
+  fi
+  ! ephemeral_shaped "$(type_of "${screen}")" ||
+    die "hdw4s: ${screen} is a visitor's desktop or the template's; show the picker on one of your own."
+  mapfile -t cur < <("${tool}" current "${confs[@]}")
+  echo "hdw4s: the picker opens on the screen of ${screen}; choose there. This waits for it." >&2
+  out="$("$0" exec -X "${screen}" -- "${tool}" pick "${label}" "${dflt}" "${cur[@]}")" ||
+    { echo 'hdw4s: nothing was chosen, and nothing changed.' >&2; return 1; }
+  icons_take_choice "${who}" "${out}" "${cur[@]}" </dev/tty
+}
+
+# Apply the picker's CHOICE (KEY=VALUE lines; empty means the default) to WHO, a desktop or
+# --pool, after showing what changes and asking on stdin. The lines come from a program that
+# ran as a desktop's user, so they are data: only the five keys, each value checked here.
+icons_take_choice() {
+  local who="$1" choice="$2" line key value answer tool="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon"
+  shift 2
+  local -A was=()
+  local -a sets=() unsets=()
+  for line in "$@"; do was["${line%%=*}"]="${line#*=}"; done
+  while IFS= read -r line; do
+    [ -n "${line}" ] || continue
+    key="${line%%=*}"; value="${line#*=}"
+    case "${key}" in
+      HDW4S_APP_NAME|HDW4S_APP_ICON|HDW4S_APP_COLOR|HDW4S_APP_ACCENT|HDW4S_APP_LETTERS) ;;
+      *) die "hdw4s: the picker answered something that is not an app setting; nothing changed." ;;
+    esac
+    [ "${line}" != "${key}" ] || die "hdw4s: the picker answered '${key}' without a value; nothing changed."
+    [ "${value}" != "${was[${key}]:-}" ] || continue
+    if [ -z "${value}" ]; then
+      unsets+=("${key}")
+    else
+      "${tool}" check "${key}" "${value}" || die 'hdw4s: nothing changed.'
+      sets+=("${key}=${value}")
+    fi
+  done <<<"${choice}"
+  if [ "${#sets[@]}" -eq 0 ] && [ "${#unsets[@]}" -eq 0 ]; then
+    echo 'hdw4s: that is what is set already; nothing changed.'
+    return 0
+  fi
+  echo "For ${who/#--pool/the pool}:"
+  for line in "${sets[@]}"; do printf '  %s\n' "${line}"; done
+  for key in "${unsets[@]}"; do printf '  %s back to its default\n' "${key}"; done
+  read -r -p 'Apply? [y/N] ' answer || answer=''
+  case "${answer}" in
+    y|Y|yes) ;;
+    *) echo 'hdw4s: nothing changed.'; return 1 ;;
+  esac
+  if [ "${who}" = '--pool' ]; then
+    [ "${#sets[@]}" -eq 0 ] || ( pool_set "${sets[@]}" ) || return 1
+    for key in "${unsets[@]}"; do ( pool_unset "${key}" ) || return 1; done
+  else
+    [ "${#sets[@]}" -eq 0 ] || ( cmd_set "${who}" "${sets[@]}" ) || return 1
+    for key in "${unsets[@]}"; do ( cmd_unset "${who}" "${key}" ) || return 1; done
+  fi
+  # A default chosen for one desktop cannot undo what the machine-wide file sets for all.
+  for key in "${unsets[@]}"; do
+    ! grep -q "^${key}=" "${CONF}" 2>/dev/null ||
+      echo "  ${key} is still set for every desktop, in ${CONF}."
+  done
 }
 
 cmd_proxy() {
@@ -4895,7 +4980,7 @@ case "${1:-}" in
   transport) shift; [ $# -eq 2 ] || usage_error; cmd_transport "$@";;
   proxy)    shift; [ $# -eq 1 ] || usage_error; cmd_proxy "$@";;
   icons)    shift
-            case "$#:${1:-}" in 0:|2:--sheet|3:--sheet) ;; *) usage_error;; esac
+            case "$#:${1:-}" in 0:|2:--sheet|3:--sheet|2:--pick|3:--pick) ;; *) usage_error;; esac
             cmd_icons "$@";;
   set)      shift; cmd_set "$@";;
   unset)    shift; cmd_unset "$@";;
