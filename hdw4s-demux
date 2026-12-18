@@ -4570,9 +4570,9 @@ def load_icon_link(root=None):
     reach arrival(). A data: URL makes no request at all.
 
     THE POOL'S, from a seat's tree: each desktop may have an icon of its own
-    (HDW4S_APP_ICON), and these are the pool's pages. The seats come first,
-    in the slot table's order; any other tree only where no seat has one to
-    copy, as before seats could differ.
+    (HDW4S_APP_ICON), and these are the pool's pages. Only the seats, where
+    the slot table names any; any tree only where it names none or cannot be
+    read, as before desktops could differ.
 
     Nothing to copy -- no slot built yet, a page with no icon link, a file too
     big to inline -- leaves the pages as they were, with no link, which is
@@ -4581,13 +4581,15 @@ def load_icon_link(root=None):
 
 
 def _icon_trees(base):
-    """The trees to copy the icon from, the pool's seats first."""
+    """The trees to copy the icon from: the pool's seats, or any where the
+    table names no seat. Never a named desktop beside a seat, whose own icon
+    the pool's pages would then show while that seat is being rebuilt."""
     try:
         names = sorted(os.listdir(base))
     except OSError:
         return []
     seats = ephemeral_slots() or []
-    return [n for n in seats if n in names] + [n for n in names if n not in seats]
+    return [n for n in seats if n in names] if seats else names
 
 
 def _stamp(path):
@@ -4656,6 +4658,11 @@ def icon_link():
             len(key) == 2 or (_stamp(key[2]) == key[3] and _stamp(key[4]) == key[5])):
         return ICON_CACHE["link"]
     link, key = _icon_link(base)
+    # KEEP THE LAST GOOD ONE when nothing can be copied now: a change of the
+    # pool's icon rebuilds the seats one after another, and a seat being rebuilt
+    # may have no tree for a moment. Not across a change of WEBROOT_DIR.
+    if not link and key and ICON_CACHE.get("link") and ICON_CACHE["key"][0] == base:
+        link = ICON_CACHE["link"]
     ICON_CACHE["link"], ICON_CACHE["key"] = link, key
     return link
 

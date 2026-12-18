@@ -8720,6 +8720,8 @@ with open(tmp, "w") as f:
     f.write("the-pools-new-icon")
 os.rename(tmp, icon)
 print("after\t%s" % m.page("x", "y").decode())
+os.rename(os.path.dirname(icon), os.path.dirname(icon) + ".rebuilding")
+print("rebuilding\t%s" % m.page("x", "y").decode())
 PY
 )"
   has 'the pool'"'"'s pages show the pool'"'"'s icon, not a named desktop'"'"'s' \
@@ -8727,6 +8729,8 @@ PY
   has 'and its new icon once it changes, with no restart' \
     "$(sed -n 's/^after\t//p' <<<"${got}")" "base64,$(b64 the-pools-new-icon)\""
   hasnt 'never the named desktop'"'"'s' "${got}" "$(b64 alices-own-icon)"
+  has 'while its only seat is being rebuilt, the last good icon stays' \
+    "$(sed -n 's/^rebuilding\t//p' <<<"${got}")" "base64,$(b64 the-pools-new-icon)\""
 )
 
 echo '== BOTH session kinds publish an identity, or the gate refuses forever =='
@@ -12031,7 +12035,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2505  # update when tests are added; a wrong number is the point
+EXPECTED=2506  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
