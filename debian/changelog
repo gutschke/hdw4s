@@ -4,7 +4,7 @@ hdw4s (2.8.0) unstable; urgency=medium
     from one package. GNOME 50 runs on Wayland, each desktop under its own
     systemd user manager.
   * On GNOME 49 and newer the updater installs a temporary Selkies,
-    2.3.1+hdw4s2, from the author's fork, checked against recorded digests,
+    2.3.1+hdw4s3, from the author's fork, checked against recorded digests,
     until Selkies releases the support GNOME 50 needs. GNOME 46 keeps the
     official 2.3.0. SELKIES_VERSION still wins; HDW4S_STOPGAP_URL names a
     mirror.

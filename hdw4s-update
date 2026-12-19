@@ -104,13 +104,14 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 # machine that runs it then moves to the release by itself.
 # The hashes are of the bytes built 2026-12-19 by upstream's release recipe from
 # upstream main 2ad0c330 (after 2.3.1) with the changes GNOME 50 still needs from the
-# fork: the capture of a headless Mutter through its own session (upstream issue 792)
-# and the clipboard over that session. Taken before they were published: the release
-# on the fork has to carry exactly these files.
-STOPGAP='2.3.1+hdw4s2'
-STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s2}"
-STOPGAP_SHA256_DEB='1bffa49eff88c7a8e803a1c3d9a8391a2b879852bafecef1843dbc6ba8349f97'
-STOPGAP_SHA256_SDIST='342a4f4186228d088fbe676b19e5c995b66e5da5bfcb218aa76d4b9199be4c3b'
+# fork: the capture of a headless Mutter through its own session (upstream issue 792),
+# the clipboard over that session, and composed text through the desktop's IBus,
+# never pasted. Taken before they were published: the release on the fork has to
+# carry exactly these files.
+STOPGAP='2.3.1+hdw4s3'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s3}"
+STOPGAP_SHA256_DEB='59dba105959dff14d03f392e46bf5d5f07137daa43e9b0f3d69c14ed1233bcab'
+STOPGAP_SHA256_SDIST='34b861e01713424179e7cbfe2fe0e3ad9f50edddea7f0253129a15800bffe419'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
