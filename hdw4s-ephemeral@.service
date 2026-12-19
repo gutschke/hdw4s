@@ -153,6 +153,11 @@ InaccessiblePaths=%t/userdb
 # applies to the namespace rather than to a uid, so the one command that has to
 # read that record was locked out by it too.
 InaccessiblePaths=/etc/hdw4s /var/lib/hdw4s %t/hdw4s/proxy
+# The document portal's mount helper refuses a seat anyway (gnome50/hdw4s-docmount),
+# but each connection holds one of its 64 places for up to two seconds, and a named
+# desktop's portal waits on one before the desktop's settings, its dark style
+# among them, are answered. A seat does not reach it at all.
+InaccessiblePaths=-%t/hdw4s/docmount.sock
 # PRINTING GOES ONLY THROUGH SELKIES: its queue hands the document to the
 # visitor's own browser (hdw4s-run-session points CUPS_SERVER at it). The
 # machine's CUPS socket is hidden so an application cannot fall back to the

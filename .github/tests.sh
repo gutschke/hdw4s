@@ -10859,10 +10859,25 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
      "$(cat "${T}/u/xdg-desktop-portal.service.d/hdw4s.conf" | paste -sd' ')" \
      '[Service] Environment=XDG_DESKTOP_PORTAL_DIR=/L/gnome50/portals ExecStartPre=/L/hdw4s-session --bus-guarded'
   # The document portal (gnome50/hdw4s-docmount): told where its mount is, and
-  # sent to our fusermount3; where the machine has no FUSE, masked, and said once.
-  is 'the document portal mounts at /run/user/UID/doc, through fusermount3' \
-     "$(act portal=1 >/dev/null; cat "${T}/u/xdg-document-portal.service.d/hdw4s.conf" | paste -sd' ')" \
-     "[Service] Environment=XDG_RUNTIME_DIR=/run/user/$(id -u) FUSE_KERN_DEVICE=/dev/null"
+  # sent to our fusermount3, found on its PATH; where the machine has no FUSE,
+  # said once, and NOT masked.
+  is 'the document portal mounts at /run/user/UID/doc, through the fusermount3 on its PATH' \
+     "$(act portal=1 >/dev/null; sed -n '1,3p' "${T}/u/xdg-document-portal.service.d/hdw4s.conf" | paste -sd' ')" \
+     "[Service] Environment=XDG_RUNTIME_DIR=/run/user/$(id -u) FUSE_KERN_DEVICE=/dev/null Environment=PATH=/L/gnome50/fuse:${PATH}"
+  # If /usr/bin/fusermount3 is uncovered again (fuse3 upgraded under a running
+  # desktop), the portal says so, and still starts: a document portal that never
+  # starts stops the desktop portal, and dark style with it (Ubuntu 26.04, 2026-12-19).
+  # The guard's own words, run with the path swapped for a file of ours.
+  is 'the guard never stops the portal starting ("-")' \
+     "$(grep -c '^ExecStartPre=-/bin/sh ' "${T}/u/xdg-document-portal.service.d/hdw4s.conf")" '1'
+  sed -n 's/^ExecStartPre=-\/bin\/sh -c .\(.*\).$/\1/p' "${T}/u/xdg-document-portal.service.d/hdw4s.conf" \
+    | sed "s|/usr/bin/fusermount3|${T}/fm3|g" > "${T}/fm3-guard"
+  : > "${T}/fm3"; chmod 0644 "${T}/fm3"
+  is 'a covered fusermount3: the portal starts' "$(sh "${T}/fm3-guard" 2>&1; echo "rc=$?")" 'rc=0'
+  chmod 0755 "${T}/fm3"
+  is 'RED ARM: fusermount3 uncovered: the guard fails, and says why' \
+     "$(sh "${T}/fm3-guard" 2>&1 | grep -c 'no longer covered'; sh "${T}/fm3-guard" 2>/dev/null; echo "rc=$?")" '1
+rc=1'
   # Not masked: the desktop portal refuses to start without a document portal unit.
   is 'RED ARM: no FUSE: one line, no drop-in, and the portal NOT masked' \
      "$(act portal=1 HDW4S_DOCMOUNT_PROBE="${T}/probe0" 2>&1 >/dev/null | grep -c 'fuse=1'; [ -e "${T}/u/xdg-document-portal.service.d" ] && echo drop-in || echo none; [ -e "${T}/u/xdg-document-portal.service" ] && echo masked || echo unmasked)" \
@@ -10974,8 +10989,17 @@ PY_DOC
   has 'and the refusal says why' "$(cat "${T}/dm")" 'only the document portal'"'"'s mount'
   is 'the helper and the stand-in are installed with the package' \
      "$(grep -cE '^gnome50/hdw4s-(docmount|fusermount) +usr/lib/hdw4s/gnome50$' "${ROOT}/debian/install")" '2'
-  is 'the desktop gets a /run/user of its own and the stand-in as fusermount3' \
-     "$(grep -cxE 'TemporaryFileSystem=/run/user:mode=0755,nosuid,nodev,noexec|BindReadOnlyPaths=-/usr/lib/hdw4s/gnome50/hdw4s-fusermount:/usr/bin/fusermount3' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '2'
+  is 'the desktop gets a /run/user of its own, and no /usr/bin/fusermount3' \
+     "$(grep -cxE 'TemporaryFileSystem=/run/user:mode=0755,nosuid,nodev,noexec|InaccessiblePaths=-/usr/bin/fusermount3' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '2'
+  # AppArmor names what runs at /usr/bin/fusermount3 by that path (Ubuntu 26.04, 2026-12-18).
+  is 'RED ARM: nothing is bound at /usr/bin/fusermount3' \
+     "$(grep -c ':/usr/bin/fusermount3' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '0'
+  # shellcheck disable=SC2016  # install.sh's own words, ${dst} unexpanded
+  is 'the stand-in is gnome50/fuse/fusermount3, in the package and in install.sh' \
+     "$(grep -cx 'usr/lib/hdw4s/gnome50/hdw4s-fusermount usr/lib/hdw4s/gnome50/fuse/fusermount3' "${ROOT}/debian/links"; grep -c '"${dst}/gnome50/hdw4s-fusermount" "${dst}/gnome50/fuse/fusermount3"' "${ROOT}/install.sh")" '1
+1'
+  is 'a visitor seat does not reach the mount helper' \
+     "$(grep -cx 'InaccessiblePaths=-%t/hdw4s/docmount.sock' "${ROOT}/hdw4s-ephemeral@.service")" '1'
 
   # systemd's own generator, on the directory the manager is given.
   gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
@@ -12430,7 +12454,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2607  # update when tests are added; a wrong number is the point
+EXPECTED=2613  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

@@ -176,7 +176,7 @@ man="${sys}/share/man/man8"
 echo -n 'Installing files...'
 install -d -m0755 "${dst}" "${dst}/wrappers" "${dst}/dconf/locks" \
                   "${dst}/gnome50/gnome-shell/extensions/logout-button@hdw4s" \
-                  "${dst}/gnome50/proc1" "${dst}/gnome50/portals" \
+                  "${dst}/gnome50/proc1" "${dst}/gnome50/portals" "${dst}/gnome50/fuse" \
                   "${dst}/chrome-policies" "${sys}/sbin" "${man}" /etc/hdw4s
 # Re-running the installed copy and accepting the same path makes src and dst
 # the same directory, and cp then refuses -- with the generic "failed
@@ -202,6 +202,9 @@ chmod 0755 "${dst}"/hdw4s "${dst}"/hdw4s-{session,run-session,firewall,netns,upd
 for f in gtk.portal gnome-keyring.portal; do
   ln -sfn "/usr/share/xdg-desktop-portal/portals/${f}" "${dst}/gnome50/portals/${f}"
 done
+# The fusermount3 a named GNOME 50 desktop's document portal finds on PATH
+# (hdw4s-session); the same link debian/links makes.
+ln -sfn "${dst}/gnome50/hdw4s-fusermount" "${dst}/gnome50/fuse/fusermount3"
 # Read, not executed: the systemd units and the rest.
 chmod 0644 "${dst}"/*.service "${dst}"/*.timer "${dst}"/*.slice \
            "${dst}"/*.conf "${dst}"/hdw4s.8* "${dst}"/hdw4s-shared-sweep.8 \

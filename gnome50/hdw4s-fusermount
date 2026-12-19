@@ -1,6 +1,9 @@
 #!/usr/bin/python3 -I
-# fusermount3 as a named GNOME 50 desktop has it: gnome50/hdw4s-gnome50.conf binds
-# this file over /usr/bin/fusermount3 inside the desktop's unit, and nowhere else.
+# fusermount3 as a named GNOME 50 desktop's document portal has it: found on that
+# portal's PATH as gnome50/fuse/fusermount3 (hdw4s-session), while the desktop's
+# /usr/bin/fusermount3 cannot be run (gnome50/hdw4s-gnome50.conf). Never at that
+# path: AppArmor confines whatever runs there with Ubuntu's fusermount3 profile,
+# which lets this map no Python and use no socket (measured on Ubuntu 26.04, 2026-12-18).
 # It is not setuid and mounts nothing itself: it asks gnome50/hdw4s-docmount,
 # root's, which says why, and it does so for one mount only, the document
 # portal's at /run/user/UID/doc.
@@ -8,14 +11,16 @@
 # How it is reached. The document portal is started with FUSE_KERN_DEVICE=/dev/null
 # (hdw4s-session). libfuse opens that instead of /dev/fuse, which the unit does not
 # have, and its own mount(2) then fails with EPERM (no CAP_SYS_ADMIN here); on
-# EPERM, and only then, libfuse runs /usr/bin/fusermount3 and takes the /dev/fuse fd
-# back over the socket in _FUSE_COMMFD (libfuse 3.18 lib/mount.c fuse_kern_mount,
-# fuse_mount_fusermount). That is this program, so the portal needs no change and
-# nothing is loaded into it.
+# EPERM, and only then, libfuse runs fusermount3 and takes the /dev/fuse fd back
+# over the socket in _FUSE_COMMFD (libfuse 3.18 lib/mount.c fuse_kern_mount,
+# fuse_mount_fusermount). It tries /usr/bin/fusermount3 first and, when that cannot
+# be run, the first fusermount3 on PATH (fusermount_posix_spawn): this program. So
+# the portal needs no change and nothing is loaded into it. That fallback is
+# libfuse's own and undocumented; without it the portal fails to mount, which costs
+# file picks and nothing else.
 #
-# Every other use of FUSE in the desktop meets this file too, and is refused with a
-# line that says so. Before it, they failed for want of /dev/fuse; nothing that
-# worked stops working.
+# Nothing else in the desktop has this on its PATH; it fails for want of /dev/fuse,
+# as before, and would be refused here too.
 #
 #   fusermount3 -o OPTS -- /run/user/UID/doc     the portal's mount; OPTS must have
 #                                                auto_unmount (the portal's always do)
@@ -40,7 +45,7 @@ def say(msg):
 
 def ask(verb):
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    conn.settimeout(20)
+    conn.settimeout(3)  # the desktop portal waits on this before it answers settings
     conn.connect(SOCKET)
     conn.sendall(verb)
     return conn

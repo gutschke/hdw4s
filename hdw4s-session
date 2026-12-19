@@ -1170,8 +1170,19 @@ if [ -n "${portal}" ]; then
   # dialog. Its mount is made by root (gnome50/hdw4s-docmount, which says why) at
   # /run/user/UID/doc, where the app's sandbox has it; so the portal alone is told
   # that its runtime directory is there, and it reports that as its mount point.
-  # FUSE_KERN_DEVICE=/dev/null sends libfuse to fusermount3, which in this desktop
-  # is gnome50/hdw4s-fusermount. Where the machine has no FUSE at all, this says so
+  # FUSE_KERN_DEVICE=/dev/null sends libfuse to fusermount3. The desktop's
+  # /usr/bin/fusermount3 is inaccessible (gnome50/hdw4s-gnome50.conf), so libfuse
+  # and the portal find it on PATH instead, and this portal's PATH starts with
+  # gnome50/fuse, where fusermount3 is gnome50/hdw4s-fusermount. Not at
+  # /usr/bin/fusermount3: AppArmor gives whatever runs at that path Ubuntu's
+  # fusermount3 profile, which lets it map no Python and use no socket (Ubuntu 26.04,
+  # 2026-12-18). If that cover went away under a running desktop (an upgrade of
+  # fuse3 replaces the file it covers), the portal says so, and still starts: the
+  # setuid fusermount3 then fails to mount, and the portal exits, which the desktop
+  # portal tolerates. One that never starts it does not: it waits 25 seconds for
+  # the name, fails ("No document portal") and is restarted, again and again, so
+  # nothing gets the person's settings, dark style among them (Ubuntu 26.04, 2026-12-19).
+  # Where the machine has no FUSE at all, this says so
   # once, and the portal fails as it did before (no /dev/fuse): Flatpak apps still
   # run, without file picks. NOT masked: the desktop portal will not start at all
   # when the document portal's unit is masked ("No document portal", measured
@@ -1183,6 +1194,8 @@ if [ -n "${portal}" ]; then
   if [ "${docmount}" = 1 ]; then
     install -d -m0700 "${units}/xdg-document-portal.service.d"
     printf '%s\n' '[Service]' "Environment=XDG_RUNTIME_DIR=/run/user/$(id -u) FUSE_KERN_DEVICE=/dev/null" \
+      "Environment=PATH=${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50/fuse:${PATH}" \
+      "ExecStartPre=-/bin/sh -c 'if [ -x /usr/bin/fusermount3 ]; then echo \"hdw4s: /usr/bin/fusermount3 is no longer covered in this desktop, so the document portal cannot mount: restart the desktop for files picked in Flatpak apps\" >&2; exit 1; fi'" \
       > "${units}/xdg-document-portal.service.d/hdw4s.conf"
   elif [ "${docmount}" != 0 ]; then
     echo 'hdw4s: the document portal cannot mount: its mount helper did not agree (see hdw4s-docmount in the system journal): files picked in Flatpak apps will not reach them' >&2

@@ -266,7 +266,7 @@ def in_child(fn, *args):
 
 def main():
     conn = socket.socket(fileno=0)
-    conn.settimeout(10)
+    conn.settimeout(2)  # the verb comes at once; a silent caller holds a place (64)
     verb = conn.recv(1)
     if verb not in (b"M", b"U", b"D"):
         return 2

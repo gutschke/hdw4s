@@ -2040,8 +2040,12 @@ takes nothing from the caller: the account, the desktop and the namespace are
 read from the calling process, which must be a named desktop's own. Visitors get
 no mount. Only the account itself can read the mount, not root and not other
 accounts. It is detached when the portal ends, and is gone with the desktop.
-Inside a desktop, `fusermount3` is a stand-in that makes this mount and refuses
-every other. On a machine without FUSE (a Proxmox container needs its `fuse=1`
+Inside a desktop, `/usr/bin/fusermount3` cannot be run, and the document portal
+alone finds a stand-in on its `PATH` that makes this mount and refuses every
+other. The stand-in is not at that path because AppArmor confines whatever runs
+there with Ubuntu's `fusermount3` profile. When fuse3 is upgraded under a running
+desktop, its document portal says so, and picked files do not reach Flatpak
+applications again until the desktop restarts. On a machine without FUSE (a Proxmox container needs its `fuse=1`
 feature, and a restart), the desktop's journal says so once at start, and
 Flatpak applications run without receiving picked files. What the person
 allows an application through the portal is kept in the home,

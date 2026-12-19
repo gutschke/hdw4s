@@ -3,3 +3,4 @@ usr/lib/hdw4s/hdw4s-root usr/sbin/hdw4s-root
 usr/share/man/man8/hdw4s.8.gz usr/share/man/man8/hdw4s-root.8.gz
 usr/share/xdg-desktop-portal/portals/gtk.portal usr/lib/hdw4s/gnome50/portals/gtk.portal
 usr/share/xdg-desktop-portal/portals/gnome-keyring.portal usr/lib/hdw4s/gnome50/portals/gnome-keyring.portal
+usr/lib/hdw4s/gnome50/hdw4s-fusermount usr/lib/hdw4s/gnome50/fuse/fusermount3
