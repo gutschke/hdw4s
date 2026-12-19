@@ -102,13 +102,14 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 # test server; the hashes below decide what is installed, wherever it came from.
 # To remove it: raise KNOWN_GOOD; delete this block and every "STOPGAP" below. A
 # machine that runs it then moves to the release by itself.
-# The hashes are of the bytes built 2026-12-17 by upstream's release recipe from the
-# fork's commit 0eff6337 (upstream 3232fa07 with the GNOME 49 changes), taken before
-# they were published: the release on the fork has to carry exactly these files.
-STOPGAP='2.3.0+hdw4s1'
-STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.0%2Bhdw4s1}"
-STOPGAP_SHA256_DEB='b5865ca8b5924c470506ef35ca8296dd7fa71c3ce8daaefd3344aeb0d5f55952'
-STOPGAP_SHA256_SDIST='cbf60c170843341f2873ab88ea40cf21b671212eece8d3260f869b6e58df6189'
+# The hashes are of the bytes built 2026-12-19 by upstream's release recipe from
+# upstream main 2ad0c330 (after 2.3.1) with one change on it, the capture of a
+# headless Mutter through its own session (upstream issue 792), taken before they
+# were published: the release on the fork has to carry exactly these files.
+STOPGAP='2.3.1+hdw4s1'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s1}"
+STOPGAP_SHA256_DEB='e57a919309785f4343e68ed8b1443dd15ce8633cdc8ac892d62b39c6844e1f4c'
+STOPGAP_SHA256_SDIST='53496ceebda2956498de33b9e5aad9e330fc5ae53a1976d800c5f0600b1763f1'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
