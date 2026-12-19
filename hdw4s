@@ -1247,10 +1247,15 @@ check_gnome() {
       '  and its desktops are given the settings of GNOME 49 and newer. Run' \
       '  "systemctl daemon-reload" and check again.' >&2
   fi
-  # Asked of the server itself, so it holds for whichever release learns it.
+  # Asked of the server itself, so it holds for whichever release learns it. The
+  # fork's first builds carry the switch PIXELFLUX_MUTTER_DIRECT; upstream's own
+  # capture (issue 792) has no switch, only the line it logs, which the fork's builds
+  # carry too. Mutter's D-Bus names are no sign: upstream main has them and shows
+  # a black screen.
   f="${HDW4S_SELKIES:-/opt/selkies/bin/selkies}"
   if [ "${need}" = 'yes' ] && [ -n "${wanted}" ] && [ -r "${f}" ] &&
-     ! grep -q PIXELFLUX_MUTTER_DIRECT "${f}"; then
+     ! grep -q -F -e PIXELFLUX_MUTTER_DIRECT \
+       -e "one display grows on a virtual monitor through Mutter's own ScreenCast" "${f}"; then
     GNOME_BAD=$(( GNOME_BAD + 1 ))
     printf '%s\n' \
       "hdw4s: the Selkies installed here cannot show a GNOME ${version} desktop. Run" \

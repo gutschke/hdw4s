@@ -4654,6 +4654,10 @@ echo '== hdw4s check names a GNOME that cannot start here =='
   has 'a Selkies that cannot drive this GNOME is named' "$(chk)" 'cannot show a GNOME 50.1 desktop'
   echo 'reads PIXELFLUX_MUTTER_DIRECT' > "${HDW4S_SELKIES}"
   is  'one that can is not' "$(chk)" 'bad=0'
+  echo "[HostCapture] host has no monitor; one display grows on a virtual monitor through Mutter's own ScreenCast and RemoteDesktop API." > "${HDW4S_SELKIES}"
+  is  'nor one with upstream capture, which has no switch' "$(chk)" 'bad=0'
+  echo 'org.gnome.Mutter.ScreenCast RecordVirtual' > "${HDW4S_SELKIES}"
+  has "RED ARM: Mutter's names alone, as in upstream main, are not enough" "$(chk)" 'cannot show a GNOME 50.1 desktop'
   echo 'a server for X11' > "${HDW4S_SELKIES}"; STUB_GNOME=46.0; STUB_DELEGATE=no
   is  'nor is either one on GNOME 46' "$(chk)" 'bad=0'; rm "${HDW4S_SELKIES}"
   STUB_GNOME=46.0; STUB_DELEGATE=yes
