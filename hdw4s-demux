@@ -1684,6 +1684,9 @@ STATE_INVENTORY = {
     # The last good copy of the pool's manifest and icons. Losing it costs a
     # 404 for one while no seat has a tree, which is what there was before.
     "POOL_FILES": "cache",
+    # Which paths are the pool's files, and what each is served as. Constants.
+    "POOL_FILE_RE": "not state",
+    "POOL_FILE_KIND": "not state",
     # Rebound once, by main(), from the pool the box is configured with. An
     # authority: it is the Max-Age a browser is handed, so a wrong value locks
     # somebody out of a running desktop. Pinned on purpose -- and pinned is
