@@ -6678,14 +6678,18 @@ def registers_a_service_worker(headers):
 def forward_request(instance, method, rest, query, headers, rf, wf, sock,
                     extra=(), navigation=False,
                     version=b"HTTP/1.1", body=("none", None),
-                    refusal_ends=False, who=""):
+                    refusal_ends=False, who="", on_answer=None):
     """One upstream connection for ONE request. Never one per downstream
     connection -- that is the pooling defect this component exists to avoid.
 
     Returns whether the downstream connection can carry another request, or
     STARTING when a page navigation was answered with starting_page() because
     the desktop had not answered it in time -- which is NOT the desktop
-    answering, and the caller must not treat it as one."""
+    answering, and the caller must not treat it as one.
+
+    ON_ANSWER is called once the desktop's head is in and judged, BEFORE any of
+    it is relayed: what the caller records about the desktop that answered must
+    be true before the browser can act on the answer. See serve()."""
     path = socket_path(instance)
     up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     up.settimeout(UPSTREAM_TIMEOUT)
@@ -6882,6 +6886,8 @@ def forward_request(instance, method, rest, query, headers, rf, wf, sock,
         dechunk = True
     else:
         dechunk = framing[0] == "chunked"
+    if on_answer is not None:
+        on_answer()
     wf.write(response_head(instance, status, fields, framing, extra, upgrade))
     if prefix:
         wf.write(prefix)
@@ -7294,6 +7300,41 @@ def serve(sock, own, expected_b64):
                     continue
 
             unread = False
+
+            def attach_the_answer(rec=rec, sid=sid):
+                # A DESKTOP IS NOW THERE, so there is at last a start to attach
+                # to. This is the earliest moment such a thing exists: before it,
+                # the slot's published token belongs to whoever held it last --
+                # it survives a reap, measured -- and the session about to start
+                # will replace it. Recording here rather than at mint is the
+                # difference between a check that refuses a stranger and one
+                # that refuses everybody, which is what the first version did to
+                # every test at once.
+                #
+                # AND NO LATER: called by forward_request() between the
+                # desktop's head and the first byte of it relayed. This used to
+                # run after the whole answer had reached the browser, and on a
+                # loaded server (load 30 to 98 on 48 cores, 2026-12-18) the
+                # browser acted first: a desktop that replaced this one in that
+                # window was recorded as this letting's and proxied to (200
+                # where the gate answers 410), the slot's hold was still held
+                # when the next visitor arrived (503), and a slot reaped in it
+                # was still a pending letting's, waited on. Held open on
+                # purpose by test_a_desktop_replaced_while_it_answers_is_not_
+                # attached.
+                #
+                # ASKED OF THE AUTHORITY, not inferred from what forward_request()
+                # returns. One stat settles that a desktop is there.
+                if occupancy_readable() and slot_occupied(rec["instance"]) and \
+                        own.attach(sid, slot_incarnation(rec["instance"])):
+                    # The desktop has answered, so the authority now speaks for
+                    # this slot and is more current than we are. Our reservation
+                    # has nothing left to say and holding it would only delay
+                    # the slot's return when the session stops. ONLY FOR A
+                    # LETTING attach() accepted: releasing on a refused one
+                    # deleted the hold of whoever the slot had been let to since.
+                    release_slot(rec["instance"])
+
             served = forward_request(rec["instance"], method, rest, query,
                                      headers, rf, wf, sock,
                                      refresh_headers(own, identity,
@@ -7304,7 +7345,8 @@ def serve(sock, own, expected_b64):
                                      who="session %s, visitor %s, %s" % (
                                          sid[:8], visitor_tag(identity),
                                          "live" if rec.get("live")
-                                         else "first request"))
+                                         else "first request"),
+                                     on_answer=attach_the_answer)
             if served is REFUSED:
                 # THE DESKTOP THIS LETTING HAD IS NOT RUNNING, on systemd's own
                 # word: its relay's Requisite= was refused. Gated exactly as a
@@ -7328,30 +7370,6 @@ def serve(sock, own, expected_b64):
                 # The reload our page makes, once the desktop has answered, is
                 # what attaches.
                 continue
-            # A DESKTOP IS NOW THERE, so there is at last a start to attach to.
-            # This is the earliest moment such a thing exists: before it, the
-            # slot's published token belongs to whoever held it last -- it
-            # survives a reap, measured -- and the session about to start will
-            # replace it. Recording here rather than at mint is the difference
-            # between a check that refuses a stranger and one that refuses
-            # everybody, which is what the first version did to every test at
-            # once.
-            #
-            # ASKED OF THE AUTHORITY, not inferred from the return value above.
-            # forward_request() answers False for "this downstream connection
-            # cannot carry another request" AND for the 502 it writes when the
-            # session could not be reached, and those must not attach alike --
-            # treating a 502 as an attachment would pin a record to a desktop
-            # that never existed. One stat settles it and cannot be confused.
-            if occupancy_readable() and slot_occupied(rec["instance"]) and \
-                    own.attach(sid, slot_incarnation(rec["instance"])):
-                # The desktop has answered, so the authority now speaks for
-                # this slot and is more current than we are. Our reservation
-                # has nothing left to say and holding it would only delay the
-                # slot's return when the session stops. ONLY FOR A LETTING
-                # attach() accepted: releasing on a refused one deleted the
-                # hold of whoever the slot had been let to since.
-                release_slot(rec["instance"])
             if not served:
                 return
     finally:

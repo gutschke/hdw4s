@@ -4572,6 +4572,37 @@ def test_a_desktop_replaced_while_it_answers_is_not_attached(rig):
         "it answered: %d" % st)
 
 
+RECORDED_AFTER_THE_RELAY = """
+
+# Appended by the red arm: the order as it was. The desktop that answered is
+# recorded once the whole answer has been relayed, not before.
+_shipped_forward_request = forward_request
+
+
+def forward_request(*a, on_answer=None, **kw):
+    served = _shipped_forward_request(*a, **kw)
+    if on_answer is not None and served is not REFUSED and served is not STARTING:
+        on_answer()
+    return served
+"""
+
+
+def red_the_answer_is_recorded_after_it_is_relayed():
+    path = scratch_demux("-afterrelay.py", RECORDED_AFTER_THE_RELAY)
+    rig = Rig(nslots=1, gate=None, demux=path)
+    try:
+        try:
+            test_a_desktop_replaced_while_it_answers_is_not_attached(rig)
+        except AssertionError as e:
+            if "replaced theirs while it answered" not in str(e):
+                raise RuntimeError(
+                    "the red arm went red for the wrong reason: %s" % e)
+            raise
+    finally:
+        rig.stop()
+        _remove_scratch_demuxes()
+
+
 def test_a_slot_this_router_did_not_let_is_not_reclaimed(rig):
     """THE REFUSAL. A returning tab whose letting we no longer hold.
 
@@ -7100,6 +7131,7 @@ def main():
                red_a_logout_still_consumes_the_slot,
                red_reclaim_on_mismatch_alone,
                red_lettings_that_ended_unseen_disarm_the_reclaim,
+               red_the_answer_is_recorded_after_it_is_relayed,
                red_a_connection_starts_a_desktop_again,
                red_the_grace_edge_lets_the_slot_twice,
                red_the_first_request_is_refused,
