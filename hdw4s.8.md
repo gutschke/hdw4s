@@ -1024,11 +1024,13 @@ and for an eye that does not see the difference. `hdw4s icons --pick` shows
 them in a window and sets the one chosen; `hdw4s icons --sheet` draws them all
 into a file.
 
-The name reaches a browser through the reverse proxy: the streaming server
-answers `/manifest.json` itself and names every desktop "Desktop" there, so the
-block `hdw4s proxy` prints answers it with the manifest hdw4s writes, and the
-pool's router answers the pool's. Without that `location` the tab and an
-installed app read "Desktop", never the streaming server's own name.
+The streaming server answers `/manifest.json` itself and names every desktop
+"Desktop" there, so a named desktop's name reaches a browser through the reverse
+proxy: the block `hdw4s proxy` prints answers it with the manifest hdw4s writes.
+Without that `location` the tab and an installed app read "Desktop", never the
+streaming server's own name. The pool needs no proxy step: its router answers
+the pool's manifest and icons itself, from the pool's settings, and a change
+applies at once.
 
 A change applies at once and disturbs no running desktop: the session's
 manifest and icons are rewritten, and its page is not. A proxy on another
