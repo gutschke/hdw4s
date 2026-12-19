@@ -1681,6 +1681,9 @@ STATE_INVENTORY = {
     # The pool's icon as last read, with the stamps it was read under. Losing
     # it costs one read of a page and an icon file.
     "ICON_CACHE": "cache",
+    # The last good copy of the pool's manifest and icons. Losing it costs a
+    # 404 for one while no seat has a tree, which is what there was before.
+    "POOL_FILES": "cache",
     # Rebound once, by main(), from the pool the box is configured with. An
     # authority: it is the Max-Age a browser is handed, so a wrong value locks
     # somebody out of a running desktop. Pinned on purpose -- and pinned is
@@ -4667,6 +4670,69 @@ def icon_link():
     return link
 
 
+# THE POOL'S INSTALLED APP, ANSWERED HERE AND NEVER BY A SEAT (owner,
+# 2026-12-18). Selkies answers manifest.json itself and puts its --ui-title,
+# which hdw4s-run-session pins to "Desktop", over the name hdw4s-webroot wrote,
+# so every pool app installed from a seat was called "Desktop". The owner ruled
+# out patching Selkies and kept the title; the pool's requests pass through
+# this router, so it answers them from the tree icon_link() copies from -- one
+# seat's manifest and one seat's icon, never two. /manifest.json is answered
+# for the front page too, which has no seat; so are the icons it names, there.
+# Each is read again on every request (an atomic replace by hdw4s-app-icon
+# leaves a whole file or the old one) and the last good copy kept while the
+# seats are being rebuilt.
+POOL_FILE_RE = re.compile(
+    rb"^/(manifest\.json|icon[A-Za-z0-9_-]*\.png|app-icon-[A-Za-z0-9_-]+\.png)$")
+POOL_FILE_KIND = {".json": "application/manifest+json", ".png": "image/png"}
+POOL_FILE_MAX = 1 << 20
+# The last good copy of each of those files. A CACHE, bounded by the files the
+# seats have held: only a name that was read from a tree is kept.
+POOL_FILES = {}
+
+
+def pool_file(sid, rest):
+    """(bytes, content type) for one of the pool's own identity files, or
+    None to leave the request to what answered it before. Under a session
+    address only manifest.json: the seat serves its icons itself."""
+    m = POOL_FILE_RE.match(rest)
+    if not m:
+        return None
+    name = m.group(1).decode("ascii")
+    if sid is not None and name != "manifest.json":
+        return None
+    icon_link()
+    key = ICON_CACHE.get("key") or ()
+    data = None
+    if len(key) > 2:
+        try:
+            with open(os.path.join(os.path.dirname(key[2]), name), "rb") as f:
+                data = f.read(POOL_FILE_MAX + 1)
+        except OSError:
+            data = None
+        if data is not None and not 0 < len(data) <= POOL_FILE_MAX:
+            data = None
+    if data is None:
+        data = POOL_FILES.get(name)
+        if data is None:
+            return None
+    else:
+        POOL_FILES[name] = data
+    return data, POOL_FILE_KIND[os.path.splitext(name)[1]]
+
+
+def respond_file(wf, method, data, kind):
+    """200 with DATA as KIND, no cookie, and its body only for a GET."""
+    out = [b"HTTP/1.1 200 OK\r\n", b"Content-Length: %d\r\n" % len(data),
+           b"Content-Type: %s\r\n" % kind.encode(), b"Cache-Control: no-cache\r\n"]
+    for k, v in FRAME_HEADERS:
+        out.append(b"%s: %s\r\n" % (k.encode(), v.encode()))
+    out.append(b"\r\n")
+    wf.write(b"".join(out))
+    if method != b"HEAD":
+        wf.write(data)
+    wf.flush()
+
+
 def card(title, inner, tail="", head=""):
     """A page: TITLE as its heading, INNER (markup) under it, on the card.
     TAIL goes after the card (a script, for the pages that have one); HEAD
@@ -6867,6 +6933,12 @@ def serve(sock, own, expected_b64):
                     "Not available",
                     "This address cannot be installed as a background "
                     "worker."))
+                continue
+            # BEFORE any identity too, for the same reason: the pool's app is
+            # the same whoever asks, and asking for it starts nothing.
+            own_file = pool_file(sid, rest) if method in (b"GET", b"HEAD") else None
+            if own_file is not None:
+                respond_file(wf, method, *own_file)
                 continue
             identity = identity_of(headers)
             new_identity = False
