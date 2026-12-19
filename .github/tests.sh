@@ -4578,7 +4578,7 @@ echo '== a named desktop gets a composed dconf profile unless it may lock =='
   [ -n "${blk}" ] && ok 'the block is found in hdw4s-session' || bad 'the block is found in hdw4s-session' 'sed found nothing'
   mkdir -p "${T}/run"
   printf '# machine comment\nuser-db:user\nsystem-db:local\n' > "${T}/machine"
-  run() { env -i PATH="${PATH}" XDG_RUNTIME_DIR="${T}/run" "$@" bash -c "${blk}"'
+  run() { env -i PATH="${PATH}" XDG_RUNTIME_DIR="${T}/run" dconf_out="${T}/run" dconf_in="${T}/run" "$@" bash -c "${blk}"'
           printf "%s" "${DCONF_PROFILE:-unset}"'; }
   rm -f "${T}/run/hdw4s-dconf-profile"
   out="$(run DCONF_PROFILE="${T}/machine")"
@@ -10198,7 +10198,7 @@ echo "== GNOME 50's orange button asks, then logs out =="
     rm -rf "${T}/rt"; mkdir -p "${T}/rt/units/org.gnome.Shell@.service.d"
     # shellcheck disable=SC2016 # for the inner shell
     env -i PATH="${PATH}" HOME="${T}/home" HDW4S_LIBDIR="${ROOT}" XDG_DATA_DIRS="${T}/a:${T}/b" \
-      rt="${T}/rt" units="${T}/rt/units" "$@" bash -c "set -euo pipefail; ${fn}"'
+      rt="${T}/rt" units="${T}/rt/units" dconf_out="${T}/rt" dconf_in="${T}/rt" "$@" bash -c "set -euo pipefail; ${fn}"'
       logout_button || echo "no button"; logout_in_menu || echo "no menu"
       printf "%s\n" "${XDG_DATA_DIRS}" "${DCONF_PROFILE}"' 2>&1
   }
@@ -10521,7 +10521,7 @@ echo '== every runtime file is under /run/hdw4s, and nothing names the old place
   for u in hdw4s@.service hdw4s-ephemeral@.service; do
     is "${u} puts its runtime directory under session/" \
        "$(grep -E '^(RuntimeDirectory|Environment=XDG_RUNTIME_DIR)=' "${ROOT}/${u}" | tr '\n' ' ')" \
-       'Environment=XDG_RUNTIME_DIR=%t/hdw4s/session/%i RuntimeDirectory=hdw4s/session/%i '
+       'Environment=XDG_RUNTIME_DIR=%t/hdw4s/session/%i RuntimeDirectory=hdw4s/session/%i RuntimeDirectory=hdw4s/dconf/%i '
   done
   is 'the router keeps its records under /run/hdw4s' \
      "$(grep -E '^RuntimeDirectory=' "${ROOT}/hdw4s-demux.service")" 'RuntimeDirectory=hdw4s/demux'
@@ -10989,8 +10989,8 @@ PY_DOC
   has 'and the refusal says why' "$(cat "${T}/dm")" 'only the document portal'"'"'s mount'
   is 'the helper and the stand-in are installed with the package' \
      "$(grep -cE '^gnome50/hdw4s-(docmount|fusermount) +usr/lib/hdw4s/gnome50$' "${ROOT}/debian/install")" '2'
-  is 'the desktop gets a /run/user of its own, and no /usr/bin/fusermount3' \
-     "$(grep -cxE 'TemporaryFileSystem=/run/user:mode=0755,nosuid,nodev,noexec|InaccessiblePaths=-/usr/bin/fusermount3' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '2'
+  is 'the desktop has no /usr/bin/fusermount3' \
+     "$(grep -cx 'InaccessiblePaths=-/usr/bin/fusermount3' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '1'
   # AppArmor names what runs at /usr/bin/fusermount3 by that path (Ubuntu 26.04, 2026-12-18).
   is 'RED ARM: nothing is bound at /usr/bin/fusermount3' \
      "$(grep -c ':/usr/bin/fusermount3' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '0'
@@ -11000,6 +11000,12 @@ PY_DOC
 1'
   is 'a visitor seat does not reach the mount helper' \
      "$(grep -cx 'InaccessiblePaths=-%t/hdw4s/docmount.sock' "${ROOT}/hdw4s-ephemeral@.service")" '1'
+  for u in hdw4s@.service hdw4s-ephemeral@.service; do
+    is "${u} gives every desktop, GNOME 46 too, a /run/user of its own" \
+       "$(grep -cxF 'TemporaryFileSystem=/run/user:mode=0755,nosuid,nodev,noexec' "${ROOT}/${u}")" '1'
+  done
+  is 'and the GNOME 50 drop-in does not name it a second time' \
+     "$(grep -c '^TemporaryFileSystem=/run/user' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '0'
 
   # systemd's own generator, on the directory the manager is given.
   gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
@@ -11026,6 +11032,106 @@ PY_DOC
     is 'with it the person'"'"'s program starts and the hidden one does not' "$(units)" 'app-mine@autostart.service app-shared@autostart.service '
     is 'and nothing else of the profile is seen there' "$(cd "${T}/rt/hdw4s-manager-config" && printf '%s ' *)" 'autostart gnome-initial-setup gnome-initial-setup-done '
   else for n in 1 2 3; do skip "the autostart units, ${n} of 3" 'no systemd-xdg-autostart-generator here'; done; fi
+)
+
+echo '== confined programs find the runtime directory at /run/user/UID, and nothing outside it moves =='
+# Papers and evince, AppArmor-confined on Ubuntu, could not open a window in any desktop (measured
+# 2026-12-18): their profiles allow the bus and Wayland only under /run/user/<digits>/.
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  dd="${T}/etc"; rd="${T}/run"; export HDW4S_DROPIN_DIR="${dd}" HDW4S_RUN_DROPIN_DIR="${rd}"
+  mkdir -p "${T}/bin"
+  # shellcheck disable=SC2016  # for the stand-in, not for us
+  printf '%s\n' '#!/bin/sh' '[ "$1" = passwd ] || exit 2' \
+    'case "$3" in alice) echo "alice:x:1001:1001::/home/alice:/bin/bash" ;; carol) echo "carol:x:1003:1003::/h:/bin/sh" ;; *) exit 2 ;; esac' \
+    > "${T}/bin/getent"; chmod 755 "${T}/bin/getent"
+  sed "s|^export PATH='|&${T}/bin:|" "${ROOT}/hdw4s-runtime-dropin" > "${T}/tool"; rtool=(bash "${T}/tool")
+  conf() { echo "$1/$2.d/30-runtime.conf"; }
+
+  "${rtool[@]}" write hdw4s@alice.service 1001
+  is 'the drop-in binds the runtime directory at /run/user/UID, and does nothing else' \
+     "$(grep -v '^#' "$(conf "${dd}" hdw4s@alice.service)")" $'[Service]\nBindPaths=%t/hdw4s/session/%i:/run/user/1001'
+  for u in hdw4s@.service hdw4s-ephemeral@.service; do
+    is "what it binds is ${u}'s own runtime directory, which outside the desktop stays where it was" \
+       "$(sed -n 's/^Environment=XDG_RUNTIME_DIR=//p; s/^RuntimeDirectory=\(hdw4s\/session\/\)/%t\/\1/p' "${ROOT}/${u}" | sort -u)" \
+       "$(sed -n 's/^BindPaths=\(.*\):.*/\1/p' "$(conf "${dd}" hdw4s@alice.service)")"
+  done
+  is 'RED ARM: something that is not a uid is refused, and nothing is written' \
+     "$("${rtool[@]}" write hdw4s@bob.service '0/../x' 2>/dev/null; echo "$?"; find "${dd}" -path '*bob*' | wc -l)" $'1\n0'
+
+  # Desktops enabled by an older release get it from the package, from the account in User=.
+  for u in alice carol ghost; do
+    mkdir -p "${dd}/hdw4s@${u}.service.d"; printf '%s\n' '[Service]' "User=${u}" > "${dd}/hdw4s@${u}.service.d/50-user.conf"
+  done
+  rm -f "$(conf "${dd}" hdw4s@alice.service)"
+  said="$("${rtool[@]}" upgrade 2>&1)"; rc=$?
+  is 'an upgrade writes it for every named desktop whose account is there' \
+     "$(sed -n 's/^BindPaths=.*:\/run\/user\///p' "$(conf "${dd}" hdw4s@alice.service)" "$(conf "${dd}" hdw4s@carol.service)" | tr '\n' ' ')" '1001 1003 '
+  is 'RED ARM: an account that is gone gets none, and is named, and the run says it failed' \
+     "${rc} $([ -e "$(conf "${dd}" hdw4s@ghost.service)" ] && echo written) $(grep -o 'hdw4s@ghost' <<<"${said}")" '1  hdw4s@ghost'
+  is 'a second run changes nothing' \
+     "$(cat "${dd}"/*/30-runtime.conf | cksum; "${rtool[@]}" upgrade >/dev/null 2>&1; cat "${dd}"/*/30-runtime.conf | cksum)" \
+     "$(cat "${dd}"/*/30-runtime.conf | cksum; cat "${dd}"/*/30-runtime.conf | cksum)"
+  # A downgrade takes away what it wrote, in both places, and nothing else.
+  HDW4S_DROPIN_DIR="${rd}" "${rtool[@]}" write hdw4s-ephemeral@_hdw4s_0.service 60999
+  mkdir -p "${dd}/hdw4s@mine.service.d"; printf '%s\n' '# mine' '[Service]' > "$(conf "${dd}" hdw4s@mine.service)"
+  "${rtool[@]}" downgrade
+  is 'a downgrade removes every one it wrote and keeps an administrator'"'"'s file of that name' \
+     "$(find "${dd}" "${rd}" -name 30-runtime.conf | sed "s|${T}/||")" 'etc/hdw4s@mine.service.d/30-runtime.conf'
+
+  # The session moves XDG_RUNTIME_DIR there only when it is the same directory.
+  block="$(sed -n '/^# THE RUNTIME DIRECTORY, BY THE PATH PROGRAMS EXPECT/,/^fi$/p' "${ROOT}/hdw4s-session")"
+  # shellcheck disable=SC2016  # literal text in hdw4s-session
+  has 'the session'"'"'s block is found' "${block}" 'XDG_RUNTIME_DIR="${rt_user}"'
+  mkdir -p "${T}/session/alice" "${T}/ru"
+  runs() { XDG_RUNTIME_DIR="${T}/session/alice" instance=alice HDW4S_SESSION_TYPE="$1" \
+             bash -c "${block//\/run\/user\//${T}/ru/}"$'\necho "${XDG_RUNTIME_DIR}"' 2>&1 | sed "s|${T}/||g"; }
+  is 'RED ARM: without the bind it keeps the old path and says how to repair it' \
+     "$(runs desktop)" "hdw4s-session: ru/$(id -u) is not this desktop's runtime directory, so programs confined by AppArmor (Papers, evince) cannot open a window here. \"hdw4s enable alice\" writes the drop-in that puts it there."$'\nsession/alice'
+  has 'and for a pool seat names the minter' "$(runs ephemeral)" 'hdw4s-ephemeral-slots writes'
+  ln -s "${T}/session/alice" "${T}/ru/$(id -u)"
+  is 'with it, every program is told /run/user/UID' "$(runs desktop)" "ru/$(id -u)"
+  rm -f "${T}/ru/$(id -u)"; ln -s "${T}/session" "${T}/ru/$(id -u)"
+  is 'RED ARM: a different directory there is not taken for it' "$(runs desktop | tail -n 1)" 'session/alice'
+  # shellcheck disable=SC2016  # literal text in hdw4s-session
+  [ "$(grep -c '^: "${XDG_RUNTIME_DIR:?must be set by the unit}"$' "${ROOT}/hdw4s-session")" = 1 ] &&
+    is 'and it moves before anything has made a socket in it' \
+       "$(awk '/^: "\$\{XDG_RUNTIME_DIR:\?must be set by the unit\}"$/ { a = NR } /^# THE RUNTIME DIRECTORY, BY THE PATH/ { b = NR }
+               /XDG_RUNTIME_DIR\}\// && a && !c { c = NR } END { print (a < b && b < c) }' "${ROOT}/hdw4s-session")" '1'
+
+  # The composed dconf profile, where confined programs may read it (/etc/dconf/** only).
+  blk="$(sed -n '/^# WHERE A COMPOSED DCONF PROFILE IS WRITTEN/,/^fi$/p' "${ROOT}/hdw4s-session")"
+  has 'the dconf block is found' "${blk}" "dconf_in='/etc/dconf/hdw4s'"
+  mkdir -p "${T}/dc"
+  dc() { env XDG_RUNTIME_DIR="${T}/session/alice" "$@" bash -c "${blk//\/etc\/dconf\/hdw4s/${T}/etc-dconf-hdw4s}"$'\necho "${dconf_out} ${dconf_in}"' 2>&1 | sed "s|${T}/||g"; }
+  is 'RED ARM: without the bind, the runtime directory as before, and it says so' "$(dc HDW4S_DCONF_DIR="${T}/dc" | tail -n 1)" 'session/alice session/alice'
+  has 'and names who cannot read it' "$(dc HDW4S_DCONF_DIR="${T}/dc")" 'cannot read its dconf profile'
+  ln -s "${T}/dc" "${T}/etc-dconf-hdw4s"
+  is 'with it, written in the unit'"'"'s own directory and given by the path under /etc/dconf' \
+     "$(dc HDW4S_DCONF_DIR="${T}/dc")" 'dc etc-dconf-hdw4s'
+  for u in hdw4s@.service hdw4s-ephemeral@.service; do
+    is "${u}: its own directory, bound read-only at /etc/dconf/hdw4s and named to the session" \
+       "$(grep -cxE 'RuntimeDirectory=hdw4s/dconf/%i|Environment=HDW4S_DCONF_DIR=%t/hdw4s/dconf/%i|BindReadOnlyPaths=%t/hdw4s/dconf/%i:/etc/dconf/hdw4s' "${ROOT}/${u}")" '3'
+    is "${u}: never the runtime directory itself under a path confined programs may read" \
+       "$(grep -c '^BindReadOnlyPaths=%t/hdw4s/session' "${ROOT}/${u}")" '0'
+    is "${u}: the bus may ask AppArmor, through that one file and no other" \
+       "$(grep -E '^(ReadWritePaths=.*/sys|ProtectKernelTunables=)' "${ROOT}/${u}" | tr '\n' ' ')" \
+       'ProtectKernelTunables=yes ReadWritePaths=-/sys/kernel/security/apparmor/.access '
+  done
+  is 'the mount point is made by the package and both installers, and removed by both removers' \
+     "$(grep -l '/etc/dconf/hdw4s' "${ROOT}/debian/postinst" "${ROOT}/install.sh" "${ROOT}/debian/postrm" "${ROOT}/uninstall.sh" | wc -l)" '4'
+
+  # Who writes it, and when.
+  is  'RED ARM: a drop-in that cannot be written does not stop enable, and says what it costs' \
+      "$(sed -n '/^enable_slot() {/,/^}/p' "${ROOT}/hdw4s" | grep -A3 'hdw4s-runtime-dropin" \\$' > "${T}/en"
+         grep -c '^ *die' "${T}/en"; grep -c 'confined by AppArmor' "${T}/en")" '0
+1'
+  has 'enable writes it for a named desktop' "$(sed -n '/^enable_slot() {/,/^}/p' "${ROOT}/hdw4s")" 'hdw4s-runtime-dropin"'
+  is 'the minter writes it for every seat, the authoring one too, outside the branch that tells them apart' \
+     "$(awk '/hdw4s-runtime-dropin/ { print depth } /^  if \[ "\$\{name\}" != "\$\{TEMPLATE_NAME\}" \]; then$/ { depth = 1 } /^  fi$/ && depth { depth = 0 }' "${ROOT}/hdw4s-ephemeral-slots")" '0'
+  is 'the package converts enabled desktops, and takes it away again before another release' \
+     "$(grep -c 'hdw4s-runtime-dropin"\? upgrade' "${ROOT}/debian/postinst" "${ROOT}/install.sh" | cut -d: -f2 | tr '\n' ' ')$(grep -c 'hdw4s-runtime-dropin downgrade' "${ROOT}/debian/prerm")" '1 1 1'
+  is 'and installs the tool' "$(grep -cE '^hdw4s-runtime-dropin +usr/lib/hdw4s$' "${ROOT}/debian/install")" '1'
+  is 'nothing inside the desktop builds the old path by hand' "$(grep -c '"/run/hdw4s/session/' "${ROOT}/hdw4s-run-session")" '0'
 )
 
 echo '== stopping a GNOME 50 desktop does not wait 90 s for a user manager that is stuck =='
@@ -12454,7 +12560,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2613  # update when tests are added; a wrong number is the point
+EXPECTED=2647  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

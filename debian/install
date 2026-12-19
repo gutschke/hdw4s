@@ -31,6 +31,7 @@ hdw4s-background         usr/lib/hdw4s
 hdw4s-update             usr/lib/hdw4s
 hdw4s-wait             usr/lib/hdw4s
 hdw4s-relay-dropin       usr/lib/hdw4s
+hdw4s-runtime-dropin     usr/lib/hdw4s
 hdw4s-stage-wait         usr/lib/hdw4s
 # hdw4s-duration, the idle window's grammar, is shipped by hdw4s-shared-sweep
 # (debian/hdw4s-shared-sweep.install says why); this package depends on it.

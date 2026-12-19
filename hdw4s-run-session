@@ -870,7 +870,7 @@ if [ "${HDW4S_DEBUG_DESKTOP}" = 'on' ]; then
   # this project keeps being bitten by -- an empty file reads as "nothing was
   # sent", which is the opposite of "nobody was listening" -- so the absence is
   # written INTO the file it would have written.
-  debug_dir="/run/hdw4s/session/${instance}"
+  debug_dir="${XDG_RUNTIME_DIR}"
   if [ -d "${debug_dir}" ]; then
     if command -v dbus-monitor >/dev/null 2>&1; then
       {

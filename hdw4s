@@ -1845,7 +1845,7 @@ cmd_enable() {
 #              of "it is not in the pool", and it is a property of the table
 #              rather than of a filename.
 enable_slot() {
-  local type="$1" inst="$2" idx prof fresh='no' had
+  local type="$1" inst="$2" idx prof fresh='no' had uid
   # An ephemeral slot is not an account anybody named: it is minted by
   # hdw4s-ephemeral-slots, and the checks below are about a human's account.
   if [ "${type}" = 'desktop' ]; then
@@ -1932,6 +1932,16 @@ enable_slot() {
     '[Service]' \
     "User=${user}" \
     > "$(dropin_of "${inst}")/50-user.conf"
+
+  # And where its programs find the runtime directory: /run/user/<uid> inside the
+  # desktop, which Ubuntu's AppArmor profiles require (hdw4s-runtime-dropin says
+  # why). The uid is read now for the same reason the home is, below.
+  uid="$(getent passwd -- "${user}" | cut -d: -f3)"
+  [ -n "${uid}" ] || die "hdw4s: ${user} has no uid"
+  HDW4S_DROPIN_DIR="${DROPIN}" "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-runtime-dropin" \
+    write "$(unit_of "${inst}")" "${uid}" ||
+    echo "hdw4s: could not write the runtime directory's drop-in for ${inst}; programs" \
+         'confined by AppArmor (Papers) will not open a window there until it is written.' >&2
 
   # ProtectSystem=strict makes the filesystem read-only apart from what is named
   # (and /run, which it leaves writable), and a desktop has to be able to write

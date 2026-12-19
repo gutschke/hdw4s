@@ -237,6 +237,7 @@ rm -rf /etc/dconf/db/hdw4s-ephemeral.d /etc/dconf/db/hdw4s-ephemeral \
        /etc/hdw4s/chrome-author-policy.json /etc/polkit-1/rules.d/60-hdw4s-slots.rules
 rmdir --ignore-fail-on-non-empty /etc/opt/chrome/policies/managed \
       /etc/opt/chrome/policies 2>/dev/null || :
+rmdir /etc/dconf/hdw4s 2>/dev/null || :
 if command -v dconf >/dev/null 2>&1; then dconf update 2>/dev/null || :; fi
 
 systemctl daemon-reload

@@ -184,8 +184,11 @@ EnvironmentFile=-/etc/hdw4s/%i.conf
 
 # The same reasoning as the base unit: not /run/user/<uid>, which belongs to
 # logind and which this unit has no PAM session to claim. A directory of its own
-# costs nothing, and RuntimeDirectory= below makes systemd its owner.
+# costs nothing, and RuntimeDirectory= below makes systemd its owner. Inside, it
+# is also /run/user/<uid>, as in the base unit: the slot's minter writes the bind,
+# and the /run/user it lands in is this unit's own.
 Environment=XDG_RUNTIME_DIR=%t/hdw4s/session/%i
+TemporaryFileSystem=/run/user:mode=0755,nosuid,nodev,noexec
 # The application wrappers go ahead of the real binaries; they are what redirects
 # programs that ignore the XDG variables.
 Environment=PATH=/usr/lib/hdw4s/wrappers:/usr/local/bin:/usr/bin:/bin
@@ -230,6 +233,18 @@ BindReadOnlyPaths=/etc/hdw4s/chrome-policies:/etc/opt/chrome/policies/managed
 # since hdw4s-session creates the profile unconditionally.
 RuntimeDirectory=hdw4s/session/%i
 RuntimeDirectoryMode=0700
+# THE DESKTOP'S DCONF PROFILE, where confined programs may read it. hdw4s-session
+# composes it at every start (the administrator's profile with our databases
+# beneath it) and writes it here; inside the desktop it is /etc/dconf/hdw4s/,
+# read-only. Ubuntu's AppArmor profiles let Papers and its kind read dconf
+# configuration only under /etc/dconf/; given one they cannot read, dconf falls
+# back to a configuration in which every key is read-only, and Papers aborts on
+# its first setting (measured 2026-12-18). Its own directory, never the runtime
+# directory itself: that holds the cookies and sockets, which no confined program
+# should be able to read through a path its profile allows. Gone with the unit.
+RuntimeDirectory=hdw4s/dconf/%i
+Environment=HDW4S_DCONF_DIR=%t/hdw4s/dconf/%i
+BindReadOnlyPaths=%t/hdw4s/dconf/%i:/etc/dconf/hdw4s
 
 # The profile is deliberately NOT under XDG_RUNTIME_DIR, though it was and the
 # two were the same directory. They are split because they want opposite things.
@@ -398,6 +413,14 @@ ProtectHostname=yes
 ProtectKernelLogs=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
+# BUT THE ONE FILE THE SESSION BUS ASKS APPARMOR THROUGH. The bus enforces each
+# confined program's D-Bus rules by writing a query to .access and reading the
+# answer; on a read-only /sys every query fails and the bus refuses even the
+# first message of Papers, evince and notify-send (measured 2026-12-18). It is a
+# query interface: it cannot load or change policy, and it is mode 0666 outside
+# the desktop already. "-": a machine without AppArmor has no such file, and its
+# bus does not mediate. Not ProtectKernelTunables=no, and never mediation off.
+ReadWritePaths=-/sys/kernel/security/apparmor/.access
 ProtectProc=invisible
 ProtectSystem=strict
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
