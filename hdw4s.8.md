@@ -1784,7 +1784,26 @@ therefore open every desktop on the machine, so a session refuses to start as on
     An isolated session's profile.
 
   * `/run/hdw4s/session/<instance>/`:
-    Runtime directory: X authority cookie, X server log, current display.
+    Runtime directory: X authority cookie, X server log, current display, and
+    the desktop's sockets. Inside the desktop the same directory is
+    `/run/user/<uid>`, in a `/run/user` of the desktop's own, and that is the
+    path its programs are given: Ubuntu's AppArmor profiles let confined
+    programs such as Papers reach the desktop only there. The host's
+    `/run/user/<uid>` is not touched.
+
+  * `/etc/systemd/system/hdw4s@<instance>.service.d/30-runtime.conf`:
+    Binds the runtime directory at `/run/user/<uid>`. Written by `hdw4s enable`
+    and when the package is installed or upgraded, removed when it is
+    downgraded or removed; a pool seat's is written at every boot, under
+    `/run/systemd/system`. If the account's uid changes, run `hdw4s enable`
+    again; until then the desktop logs that confined programs cannot open a
+    window.
+
+  * `/run/hdw4s/dconf/<instance>/`:
+    The desktop's composed dconf profile: the machine's own, with hdw4s's
+    databases beneath it. Inside the desktop it is `/etc/dconf/hdw4s/`,
+    read-only, where confined programs may read it. `/etc/dconf/hdw4s` is
+    empty outside the desktops.
 
   * `/run/hdw4s/proxy/<instance>.sock`:
     The filesystem socket a session is reached through, where
@@ -1946,6 +1965,16 @@ carried the desktop's video, keystrokes and clipboard.
 An account gets one desktop per machine. The same account having desktops on
 *different* machines, against one home directory, is a supported case and is
 what `HDW4S_ISOLATION=profile` exists for.
+
+Programs that Ubuntu confines with AppArmor -- Papers, evince, notify-send --
+run, but their profiles let them read and keep settings and caches only under
+the home's `.config` and `.cache`. With `HDW4S_ISOLATION=profile` those are in
+the profile instead, so such a program sees the settings of the machine and of
+hdw4s, never the person's own, and keeps no cache between runs. They get no
+camera either: the library that brings it is outside what their profiles may load. hdw4s
+changes no AppArmor policy to hide either. The session bus asks AppArmor what
+each of them may do, as on any Ubuntu desktop, through the one file in
+`/sys/kernel/security/apparmor` that answers such questions.
 
 `sendmail` does not work inside a session; SMTP to `localhost` does. The two
 differ because the local `sendmail` command does not talk to the mail system

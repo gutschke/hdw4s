@@ -758,7 +758,13 @@ What only GNOME 50 desktops use: the settings of their units, the log out button
 An isolated session's profile\.
 .TP
 \fB/run/hdw4s/session/<instance>/\fR
-Runtime directory: X authority cookie, X server log, current display\.
+Runtime directory: X authority cookie, X server log, current display, and the desktop's sockets\. Inside the desktop the same directory is \fB/run/user/<uid>\fR, in a \fB/run/user\fR of the desktop's own, and that is the path its programs are given: Ubuntu's AppArmor profiles let confined programs such as Papers reach the desktop only there\. The host's \fB/run/user/<uid>\fR is not touched\.
+.TP
+\fB/etc/systemd/system/hdw4s@<instance>\.service\.d/30\-runtime\.conf\fR
+Binds the runtime directory at \fB/run/user/<uid>\fR\. Written by \fBhdw4s enable\fR and when the package is installed or upgraded, removed when it is downgraded or removed; a pool seat's is written at every boot, under \fB/run/systemd/system\fR\. If the account's uid changes, run \fBhdw4s enable\fR again; until then the desktop logs that confined programs cannot open a window\.
+.TP
+\fB/run/hdw4s/dconf/<instance>/\fR
+The desktop's composed dconf profile: the machine's own, with hdw4s's databases beneath it\. Inside the desktop it is \fB/etc/dconf/hdw4s/\fR, read\-only, where confined programs may read it\. \fB/etc/dconf/hdw4s\fR is empty outside the desktops\.
 .TP
 \fB/run/hdw4s/proxy/<instance>\.sock\fR
 The filesystem socket a session is reached through, where \fBhdw4s transport\fR has been told to use one\.
@@ -816,6 +822,8 @@ A viewer joined to a shared session can switch its transport, restarting the str
 Under 1\.6 this was not true, and the reasons it mattered are worth keeping: the server appended its own default STUN server unless one was named exactly, so a setting could only ever add a second and never replace the first, and every session told a third party the machine's address and when it started\. TURN was disabled outright because the server otherwise used a relay belonging to a third party with a shared secret published in its own source, which would have carried the desktop's video, keystrokes and clipboard\.
 .P
 An account gets one desktop per machine\. The same account having desktops on \fIdifferent\fR machines, against one home directory, is a supported case and is what \fBHDW4S_ISOLATION=profile\fR exists for\.
+.P
+Programs that Ubuntu confines with AppArmor \-\- Papers, evince, notify\-send \-\- run, but their profiles let them read and keep settings and caches only under the home's \fB\.config\fR and \fB\.cache\fR\. With \fBHDW4S_ISOLATION=profile\fR those are in the profile instead, so such a program sees the settings of the machine and of hdw4s, never the person's own, and keeps no cache between runs\. They get no camera either: the library that brings it is outside what their profiles may load\. hdw4s changes no AppArmor policy to hide either\. The session bus asks AppArmor what each of them may do, as on any Ubuntu desktop, through the one file in \fB/sys/kernel/security/apparmor\fR that answers such questions\.
 .P
 \fBsendmail\fR does not work inside a session; SMTP to \fBlocalhost\fR does\. The two differ because the local \fBsendmail\fR command does not talk to the mail system over the network \-\- it writes into the queue directory through \fBpostdrop\fR \-\- and \fBProtectSystem=strict\fR makes that directory read\-only\. It fails with \fBRead\-only file system\fR and the message is lost, leaving only a warning in the journal\.
 .P

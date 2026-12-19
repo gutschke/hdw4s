@@ -1,0 +1,84 @@
+#!/bin/bash -e
+export LC_ALL='C'
+export PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+set -o nounset -o pipefail
+# Where a desktop's programs find its runtime directory: at /run/user/UID, the path
+# they and their AppArmor profiles expect, while the directory itself stays
+# /run/hdw4s/session/<instance>, systemd's and the router's.
+#
+#   hdw4s-runtime-dropin write <unit> <uid>  "hdw4s enable", the pool's minter
+#   hdw4s-runtime-dropin upgrade             postinst, install.sh: every named desktop
+#   hdw4s-runtime-dropin downgrade           prerm: remove what this wrote, because the
+#                                            package to come may lack the private
+#                                            /run/user the bind lands in
+#
+# WHY. Ubuntu's confined programs (Papers, evince, notify-send, ...) may reach the
+# session bus, Wayland, Xwayland's cookie and dconf only under /run/user/<digits>/
+# (abstractions wayland, dbus-session-strict, X, dconf), and only as the files' owner.
+# A desktop whose XDG_RUNTIME_DIR is /run/hdw4s/session/<instance> loses them all:
+# "Failed to open display" (measured 2026-12-18). AppArmor checks a socket's
+# connect on the path its SERVER bound, so the bind alone is not enough: hdw4s-session
+# also moves XDG_RUNTIME_DIR there, before anything starts.
+#
+# WHY A BIND, AND WHY THERE. The bind lands in the unit's own /run/user (an empty tmpfs,
+# TemporaryFileSystem= in both units), never in logind's: that one belongs to the
+# person's other logins, and stopping a desktop must not touch it. Not a symlink:
+# AppArmor resolves those first. Not RuntimeDirectory=user/UID: systemd would own and
+# delete the host's. Outside the desktop nothing changes: the router, "hdw4s list" and
+# the tests keep reading /run/hdw4s/session/<instance>.
+#
+# WHY A DROP-IN. systemd has no specifier for the uid of User=, and a mount made by an
+# ExecStartPre= does not reach ExecStart= (each gets its own namespace; measured
+# 2026-12-18). So the uid is written down where it is known: by "hdw4s enable",
+# by the pool's minter at every boot, and here for desktops enabled by an older release.
+# If the account's uid later changes, the bind names a path the desktop's uid does not
+# use; hdw4s-session then says so and keeps the old runtime directory. Run "hdw4s enable"
+# again to rewrite it.
+DROPIN="${HDW4S_DROPIN_DIR:-/etc/systemd/system}"  # the minter passes its own
+NAME='30-runtime.conf'
+HEADER='# Written by hdw4s (hdw4s-runtime-dropin): the runtime directory, where programs look.'
+
+text() { # <uid>
+  printf '%s\n' "${HEADER}" '[Service]' "BindPaths=%t/hdw4s/session/%i:/run/user/$1"
+}
+
+write() { # <unit> <uid>
+  local dir="${DROPIN}/$1.d" tmp
+  case "$2" in ''|*[!0-9]*) echo "hdw4s: '$2' is not a uid" >&2; return 1 ;; esac
+  [ "$(cat "${dir}/${NAME}" 2>/dev/null || :)" != "$(text "$2")" ] || return 0
+  install -d -m0755 "${dir}" &&
+    tmp="$(mktemp "${dir}/${NAME}.XXXXXX")" &&
+    text "$2" > "${tmp}" && chmod 0644 "${tmp}" && mv -fT "${tmp}" "${dir}/${NAME}" && return
+  [ -z "${tmp:-}" ] || rm -f "${tmp}"
+  echo "hdw4s: could not write ${dir}/${NAME}" >&2
+  return 1
+}
+
+case "${1:-}:$#" in
+  write:3) write "$2" "$3" ;;
+  upgrade:1)
+    # Named desktops only: the pool's minter writes its seats' at every boot, and the
+    # postinst runs it too. The account is the one "hdw4s enable" put in User=.
+    rc=0
+    for file in "${DROPIN}"/hdw4s@*.service.d/50-user.conf; do
+      [ -f "${file}" ] || continue
+      unit="${file%.d/50-user.conf}"; unit="${unit##*/}"
+      user="$(sed -n 's/^User=//p' "${file}" | tail -n 1)"
+      uid="$(getent passwd -- "${user}" | cut -d: -f3)" || uid=''
+      if [ -z "${uid}" ]; then
+        echo "hdw4s: ${unit}: no account '${user}'; its runtime directory stays where" \
+             'Ubuntu'"'"'s confined programs cannot reach it.' >&2
+        rc=1; continue
+      fi
+      write "${unit}" "${uid}" || rc=1
+    done
+    exit "${rc}" ;;
+  downgrade:1)
+    for dir in "${DROPIN}" "${HDW4S_RUN_DROPIN_DIR:-/run/systemd/system}"; do
+      for file in "${dir}"/hdw4s{,-ephemeral}@*.service.d/"${NAME}"; do
+        [ -f "${file}" ] && [ "$(head -n 1 "${file}")" = "${HEADER}" ] || continue
+        rm -f "${file}"
+      done
+    done ;;
+  *) echo 'usage: hdw4s-runtime-dropin write <unit> <uid> | upgrade | downgrade' >&2; exit 2 ;;
+esac

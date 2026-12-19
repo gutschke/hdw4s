@@ -24,12 +24,14 @@
 # namespace of the unit's main process: not a Flatpak sandbox, not an "unshare".
 #
 # WHAT IT MAKES, and where. Only /run/user/UID/doc, in the desktop's namespace,
-# where gnome50/hdw4s-gnome50.conf puts a /run/user of the unit's own (an empty
-# tmpfs, root's): the host's /run/user/UID belongs to logind, which removes it at
+# where both desktop units put a /run/user of their own (an empty tmpfs, root's;
+# the desktop's runtime directory is bound in at UID, see hdw4s-runtime-dropin):
+# the host's /run/user/UID belongs to logind, which removes it at
 # the last logout, and a login of the same person may already have its own
 # document portal mounted there (CT 101, measured). So the helper refuses unless
 # /run/user there is a tmpfs mounted on /run/user, root's, and not the host's.
-# It makes UID (0700, the user's; the portal makes doc in it itself), opens each
+# It makes UID where it is not there already (0700, the user's; the portal makes
+# doc in it itself), opens each
 # without following a symbolic link, refuses a doc that is not the user's or
 # already a mount, and
 # mounts on the directory it opened (through /proc/self/fd, as fusermount3 does,

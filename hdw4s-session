@@ -217,6 +217,39 @@ refuse_if_latched
 
 : "${XDG_RUNTIME_DIR:?must be set by the unit}"
 
+# THE RUNTIME DIRECTORY, BY THE PATH PROGRAMS EXPECT. The unit binds it at
+# /run/user/UID in its own /run/user (hdw4s-runtime-dropin), and everything the
+# desktop starts is told that path, before anything has made a socket in it:
+# Ubuntu's AppArmor profiles allow the bus, Wayland and Xwayland's cookie only
+# there, and check a socket on the path its server bound. Only when it is the very
+# same directory (-ef: device and inode); otherwise the old path stays, which
+# works for everything but those programs, and the journal says how to repair it.
+rt_user="/run/user/$(id -u)"
+if [ "${XDG_RUNTIME_DIR}" -ef "${rt_user}" ]; then
+  export XDG_RUNTIME_DIR="${rt_user}"
+else
+  if [ "${HDW4S_SESSION_TYPE}" = 'ephemeral' ]; then
+    fix='/usr/lib/hdw4s/hdw4s-ephemeral-slots writes'
+  else
+    fix="\"hdw4s enable ${instance}\" writes"
+  fi
+  echo "hdw4s-session: ${rt_user} is not this desktop's runtime directory, so programs" \
+       "confined by AppArmor (Papers, evince) cannot open a window here. ${fix} the" \
+       'drop-in that puts it there.' >&2
+fi
+
+# WHERE A COMPOSED DCONF PROFILE IS WRITTEN, and the path programs are given for
+# it: the unit's own directory, which it binds at /etc/dconf/hdw4s, the one place
+# Ubuntu's AppArmor profiles let confined programs read dconf configuration. Where
+# that bind is missing (a unit from before it), the runtime directory, as before.
+dconf_out="${XDG_RUNTIME_DIR}" dconf_in="${XDG_RUNTIME_DIR}"
+if [ -n "${HDW4S_DCONF_DIR:-}" ] && [ /etc/dconf/hdw4s -ef "${HDW4S_DCONF_DIR}" ]; then
+  dconf_out="${HDW4S_DCONF_DIR}" dconf_in='/etc/dconf/hdw4s'
+else
+  echo 'hdw4s-session: /etc/dconf/hdw4s is not this desktop'"'"'s own; programs confined' \
+       'by AppArmor (Papers) cannot read its dconf profile.' >&2
+fi
+
 CONF='/etc/hdw4s/hdw4s.conf'
 # shellcheck source=/dev/null
 if [ -r "${CONF}" ]; then
@@ -1007,12 +1040,12 @@ if [ "${HDW4S_SESSION_TYPE:-}" != 'ephemeral' ] &&
     /*) base="${DCONF_PROFILE}" ;;                  # a path is used as given
     *)  base="/etc/dconf/profile/${DCONF_PROFILE:-user}" ;;
   esac
-  composed="${XDG_RUNTIME_DIR}/hdw4s-dconf-profile"
   {
     if [ -r "${base}" ]; then grep -v '^[[:space:]]*\(#\|$\)' "${base}"
     else echo 'user-db:user'; fi
     echo 'system-db:hdw4s-named'
-  } > "${composed}" && export DCONF_PROFILE="${composed}" ||
+  } > "${dconf_out}/hdw4s-dconf-profile" &&
+    export DCONF_PROFILE="${dconf_in}/hdw4s-dconf-profile" ||
     echo 'hdw4s-session: could not compose the dconf profile; this desktop' \
          'can lock its screen.' >&2
 fi
@@ -1249,7 +1282,7 @@ PY
 # GNOME leaves Log Out out of its menu for a machine's only user. Ours is a default
 # beneath every other layer: the administrator's and the person's own win.
 logout_in_menu() {
-  local base own="${rt}/hdw4s-dconf-gnome50"
+  local base own='hdw4s-dconf-gnome50'
   case "${DCONF_PROFILE:-user}" in
     /*) base="${DCONF_PROFILE}" ;;
     *)  base="/etc/dconf/profile/${DCONF_PROFILE:-user}" ;;
@@ -1258,7 +1291,7 @@ logout_in_menu() {
     if [ -r "${base}" ]; then grep -v '^[[:space:]]*\(#\|$\)' "${base}"
     else echo 'user-db:user'; fi
     echo 'system-db:hdw4s-gnome50'
-  } > "${own}" && export DCONF_PROFILE="${own}"
+  } > "${dconf_out}/${own}" && export DCONF_PROFILE="${dconf_in}/${own}"
 }
 logout_button ||
   echo "hdw4s: GNOME's orange button stays a stop button; its extension could not be set up" >&2

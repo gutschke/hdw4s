@@ -8,6 +8,7 @@ set -e
 case "$1" in upgrade|remove|deconfigure)
   if [ -z "${DPKG_ROOT:-}" ] && [ -x /usr/lib/hdw4s/hdw4s-relay-dropin ]; then
     /usr/lib/hdw4s/hdw4s-relay-dropin downgrade || :
+    [ ! -x /usr/lib/hdw4s/hdw4s-runtime-dropin ] || /usr/lib/hdw4s/hdw4s-runtime-dropin downgrade || :
     [ ! -d /run/systemd/system ] || systemctl daemon-reload || :
   fi ;;
 esac

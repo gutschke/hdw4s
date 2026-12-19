@@ -206,7 +206,20 @@ Environment=LIBGL_ALWAYS_SOFTWARE=1
 # whatever XDG_RUNTIME_DIR names, so pointing it at /run/user/<uid> would have
 # stopping the desktop delete the runtime directory out from under an ssh login
 # by the same account. A directory of its own costs nothing and cannot do that.
+#
+# INSIDE THE DESKTOP IT IS ALSO /run/user/<uid>, and programs are told that path
+# (hdw4s-session). Ubuntu's AppArmor-confined programs -- Papers, evince,
+# notify-send -- may reach the bus, Wayland and Xwayland's cookie only there, and
+# with this path alone they could not open a window (measured 2026-12-18). The bind
+# is in a drop-in, because the unit cannot name the uid: hdw4s-runtime-dropin says
+# why. It lands in a /run/user of the desktop's own, below, never in logind's.
 Environment=XDG_RUNTIME_DIR=%t/hdw4s/session/%i
+# A /run/user of the desktop's own: empty, root's, gone with the unit. Only the
+# desktop's runtime directory is bound into it (above), and the document portal
+# mounts there (gnome50/hdw4s-docmount). The host's /run/user/<uid> is logind's:
+# removed at the last logout, and another login of the same person may have its
+# own portal mounted there (measured, 2026-12-18).
+TemporaryFileSystem=/run/user:mode=0755,nosuid,nodev,noexec
 # Put the application wrappers ahead of the real binaries. They are what
 # redirects programs that ignore the XDG variables, Firefox above all.
 Environment=PATH=/usr/lib/hdw4s/wrappers:/usr/local/bin:/usr/bin:/bin
@@ -337,6 +350,14 @@ ProtectHostname=yes
 ProtectKernelLogs=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
+# BUT THE ONE FILE THE SESSION BUS ASKS APPARMOR THROUGH. The bus enforces each
+# confined program's D-Bus rules by writing a query to .access and reading the
+# answer; on a read-only /sys every query fails and the bus refuses even the
+# first message of Papers, evince and notify-send (measured 2026-12-18). It is a
+# query interface: it cannot load or change policy, and it is mode 0666 outside
+# the desktop already. "-": a machine without AppArmor has no such file, and its
+# bus does not mediate. Not ProtectKernelTunables=no, and never mediation off.
+ReadWritePaths=-/sys/kernel/security/apparmor/.access
 # Stops one session from seeing another session's processes, which matters on a
 # machine that hosts desktops for several people.
 ProtectProc=invisible
@@ -415,6 +436,18 @@ RestartSec=5
 RestartPreventExitStatus=75
 RuntimeDirectory=hdw4s/session/%i
 RuntimeDirectoryMode=0700
+# THE DESKTOP'S DCONF PROFILE, where confined programs may read it. hdw4s-session
+# composes it at every start (the administrator's profile with our databases
+# beneath it) and writes it here; inside the desktop it is /etc/dconf/hdw4s/,
+# read-only. Ubuntu's AppArmor profiles let Papers and its kind read dconf
+# configuration only under /etc/dconf/; given one they cannot read, dconf falls
+# back to a configuration in which every key is read-only, and Papers aborts on
+# its first setting (measured 2026-12-18). Its own directory, never the runtime
+# directory itself: that holds the cookies and sockets, which no confined program
+# should be able to read through a path its profile allows. Gone with the unit.
+RuntimeDirectory=hdw4s/dconf/%i
+Environment=HDW4S_DCONF_DIR=%t/hdw4s/dconf/%i
+BindReadOnlyPaths=%t/hdw4s/dconf/%i:/etc/dconf/hdw4s
 Slice=hdw4s-%i.slice
 StateDirectory=hdw4s/%i
 StateDirectoryMode=0700

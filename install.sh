@@ -25,7 +25,7 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          hdw4s-ephemeral-slots hdw4s-webroot hdw4s-app-icon hdw4s-gate-index hdw4s-names.js
          hdw4s-title.js
          hdw4s-refuse hdw4s-refuse@.service hdw4s-visit@.service hdw4s-ledger
-         hdw4s-relay-dropin
+         hdw4s-relay-dropin hdw4s-runtime-dropin
          hdw4s-teardown hdw4s-teardown@.service hdw4s-teardown@.path
          hdw4s-slot-scrub@.service hdw4s-slot-webroot@.service
          hdw4s-start hdw4s-start@.service hdw4s-start@.path hdw4s-start-failed@.service
@@ -217,7 +217,7 @@ chmod 0644 "${dst}"/*.service "${dst}"/*.timer "${dst}"/*.slice \
 # in place would be the kind of difference nobody looks for.
 install -d -m0755 /etc/dconf/profile /etc/dconf/db/hdw4s-ephemeral.d/locks \
                   /etc/dconf/db/hdw4s-template.d /etc/dconf/db/hdw4s-named.d/locks \
-                  /etc/dconf/db/hdw4s-gnome50.d /etc/hdw4s/chrome-policies
+                  /etc/dconf/db/hdw4s-gnome50.d /etc/dconf/hdw4s /etc/hdw4s/chrome-policies
 install -m0644 "${dst}/dconf/profile"         /etc/dconf/profile/hdw4s-ephemeral
 install -m0644 "${dst}/dconf/profile-author"  /etc/dconf/profile/hdw4s-author
 install -m0644 "${dst}/dconf/10-policy"       /etc/dconf/db/hdw4s-ephemeral.d/10-policy
@@ -336,6 +336,7 @@ echo 'Fetching Selkies...'
 }
 
 "${dst}/hdw4s-relay-dropin" upgrade || :
+"${dst}/hdw4s-runtime-dropin" upgrade || :
 systemctl daemon-reload
 systemctl enable --now hdw4s-firewall.service
 systemctl enable --now hdw4s-firewall.timer

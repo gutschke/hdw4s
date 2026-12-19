@@ -1046,6 +1046,13 @@ Environment=DCONF_PROFILE=hdw4s-author
 BindReadOnlyPaths=/etc/hdw4s/chrome-author-policy.json:/etc/opt/chrome/policies/managed/hdw4s-author.json
 EOF
   fi
+  # THE RUNTIME DIRECTORY AT /run/user/<uid> INSIDE, where Ubuntu's AppArmor
+  # profiles let confined programs (Papers, evince) reach the desktop; the tool
+  # says why. Every slot, the authoring one too. Not a die: a seat without it
+  # still works for everything else, and its session says what is missing.
+  HDW4S_DROPIN_DIR="${DROPDIR}" "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-runtime-dropin" \
+    write "hdw4s-ephemeral@${name}.service" "${id}" ||
+    echo "hdw4s: ${name}: could not write its runtime directory's drop-in." >&2
 
   # THE SLOT'S OWN JOURNAL (the unit's LogNamespace=hdw4s-%i), configured here
   # rather than in /etc: these are drop-ins in the documented /run locations for
