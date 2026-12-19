@@ -2920,7 +2920,7 @@ set_hint() {
     echo '  Read only at boot, by hdw4s-ephemeral-slots.service: reboot to use it.'
   [ -z "${atedit}" ] ||
     echo "  Used by the next 'hdw4s template edit'; nothing needs restarting."
-  [ -z "${app}" ] || app_hint
+  [ -z "${app}" ] || app_hint "${inst:-<desktop>}"
   [ -z "${firewall}" ] || echo "  Run 'hdw4s firewall --apply' to use it."
   [ -z "${updater}" ] || echo "  Run '/usr/lib/hdw4s/hdw4s-update' to use it."
   [ -z "${atenable}" ] || echo '  Applies to sessions created after this.'
@@ -3671,9 +3671,15 @@ EOF
 
 # What an installed app's name and icon can be. The settings are described in hdw4s(8),
 # "THE INSTALLED APP"; the designs and the palette belong to hdw4s-app-icon.
+# INST is the desktop, for the reverse proxy's copy of its manifest; none for the pool, whose
+# router answers its manifest itself.
 app_hint() {
   echo '  Applied now: a page opened from here on shows it. An app installed from this'
   echo '  desktop asks before it changes (in Chrome, "Review app update" in its menu).'
+  [ -z "${1:-}" ] || {
+    echo '  The name reaches a browser through the reverse proxy'"'"'s /manifest.json. One on'
+    echo "  another machine holds a copy: paste it again from 'hdw4s proxy $1'."
+  }
 }
 
 cmd_icons() {
@@ -3822,6 +3828,24 @@ cmd_proxy() {
     }
   fi
 
+  # The manifest: the file, for nginx on this machine; a copy of it for nginx on another one,
+  # which has to be printed again after each change (app_hint says so). A copy is escaped by
+  # hdw4s-app-icon, because nginx reads backslashes and "$" in a quoted string itself.
+  local mfile manifest literal
+  mfile="${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}/${inst}/manifest.json"
+  manifest="        alias ${mfile};"
+  if literal="$("${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon" nginx "${mfile}" 2>/dev/null)"; then
+    manifest+="
+        # nginx on ANOTHER machine: this line instead of the alias, a copy of
+        # the file as it is now. Print this block again after each change.
+        # return 200 ${literal};"
+  else
+    manifest+="
+        # nginx on ANOTHER machine needs a copy of that file in place of the
+        # alias line. There is none yet: start ${inst} once, then run
+        # \"hdw4s proxy ${inst}\" again."
+  fi
+
   cat <<EOF
 # nginx configuration for the hdw4s session "${inst}".
 #
@@ -3838,10 +3862,22 @@ server {
 
     # ... your own authentication here: auth_request, OIDC, client certs ...
 
-    # The desktop's name in the browser tab and in an installed app, and its
-    # icon, come from the session itself: "hdw4s set ${inst} HDW4S_APP_NAME=..."
-    # and HDW4S_APP_ICON (see "hdw4s icons"). Blocks printed by hdw4s before
-    # 2.9 answered /manifest.json here; remove that location, or it hides both.
+    # THE DESKTOP'S NAME, in the browser tab and in an installed app. Keep
+    # this. The streaming server answers /manifest.json itself and calls every
+    # desktop "Desktop" there; this hands the browser the manifest hdw4s
+    # writes for ${inst} instead, with the name and icon set by
+    # "hdw4s set ${inst} HDW4S_APP_NAME=..." or "hdw4s icons --pick ${inst}".
+    # Without it the app and the tab read "Desktop". A block printed before
+    # 2.9 answered with a fixed copy here: replace that location with this.
+    #
+    # With nginx on the machine that runs hdw4s, it reads the file itself on
+    # every request, so a later change needs no edit and no reload here.
+    location = /manifest.json {
+${manifest}
+        types { }
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache" always;
+    }
 
     location / {
 ${upstream}

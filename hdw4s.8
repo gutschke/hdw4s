@@ -105,7 +105,7 @@ Refused for an ephemeral slot, where a credential excludes nobody: the socket is
 \fBproxy\fR \fIinstance\fR
 Print an nginx configuration for this session, matching whichever transport and authentication it is set up for\. Refused for a seat of the ephemeral pool and for the template\-authoring slot, which are reached through the pool's one hostname: \fBpool proxy\fR prints that\.
 .IP
-The block does not answer \fB/manifest\.json\fR: the session serves it, with the name and icon of \fBTHE INSTALLED APP\fR\. Blocks printed before 2\.9 did, with a fixed name and upstream's icon; delete that \fBlocation\fR from them, or it hides both\.
+The block answers \fB/manifest\.json\fR with the manifest hdw4s writes for the desktop, which carries the name and icon of \fBTHE INSTALLED APP\fR\. Keep that \fBlocation\fR: without it the tab and an installed app are named "Desktop"\. Where nginx runs on the same machine it reads the file on every request, so a later change needs no edit\. A proxy on another machine takes the commented \fBreturn\fR line instead, a copy that is printed again after each change\. Blocks printed before 2\.9 answer with a fixed copy; replace that \fBlocation\fR with the new one\.
 .TP
 \fBicons\fR [\fB\-\-sheet\fR \fIfile\fR [\fIletters\fR]]
 List the designs and colours \fBHDW4S_APP_ICON\fR and \fBHDW4S_APP_COLOR\fR take\. With \fB\-\-sheet\fR, draw every design into a PNG, with \fIletters\fR (default \fBAb\fR) in it, to choose from\.
@@ -459,7 +459,9 @@ hdw4s pool set HDW4S_APP_ICON=hazard HDW4S_APP_LETTERS=Lab
 .P
 There are two families of designs\. The plain one is a coloured tile with one white or black symbol, alike in style\. The varied one is small scenes and bold patterns, light and dark, drawn to look unlike each other at a glance\. In both, letters and shape tell icons apart where colour cannot: at the size of a tab, and for an eye that does not see the difference\. \fBhdw4s icons \-\-pick\fR shows them in a window and sets the one chosen; \fBhdw4s icons \-\-sheet\fR draws them all into a file\.
 .P
-A change applies at once and disturbs no running desktop: the session's manifest and icons are rewritten, and its page is not\. The tab shows the new icon when the page is next loaded\. An app already installed is the browser's to update, and Chrome asks first: the change waits under "Review app update" in the app's menu\. The browser looks for a change whenever it loads the desktop's page\. The icon is drawn by root with librsvg from the settings alone; nothing a person uploads is drawn\.
+The name reaches a browser through the reverse proxy: the streaming server answers \fB/manifest\.json\fR itself and names every desktop "Desktop" there, so the block \fBhdw4s proxy\fR prints answers it with the manifest hdw4s writes, and the pool's router answers the pool's\. Without that \fBlocation\fR the tab and an installed app read "Desktop", never the streaming server's own name\.
+.P
+A change applies at once and disturbs no running desktop: the session's manifest and icons are rewritten, and its page is not\. A proxy on another machine holds a copy of the manifest, which \fBhdw4s proxy\fR prints again\. The tab shows the new icon when the page is next loaded\. An app already installed is the browser's to update, and Chrome asks first: the change waits under "Review app update" in the app's menu\. The browser looks for a change whenever it loads the desktop's page\. The icon is drawn by root with librsvg from the settings alone; nothing a person uploads is drawn\.
 .SH "DISPLAY AND PORT ALLOCATION"
 A session's TCP port comes from a slot recorded in \fB/etc/hdw4s/instances\fR\. The slot is assigned when the session is first enabled and never moves, so a reverse proxy and a firewall can both be configured against it and stay valid when accounts are added or removed\.
 .P

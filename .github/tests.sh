@@ -8655,6 +8655,98 @@ echo '== the icon picker'"'"'s answer is data: checked, shown, and applied only 
   has 'the pool'"'"'s picker needs a desktop named to show it on' "${out}" 'needs a desktop of yours'
 )
 
+echo '== the reverse proxy hands a browser the manifest hdw4s writes, name intact =='
+# Selkies 2.3 answers /manifest.json itself and puts its ui_title, which hdw4s pins to
+# "Desktop", over the name in it, so the name and icon an administrator sets reach a
+# browser only through the proxy's location (owner, 2026-12-18: no patch to Selkies).
+# A fixed copy of that location hid the defect in 2.8; reading the file on disk proves
+# nothing about what is served. So the block "hdw4s proxy" prints is run, in a real
+# nginx, unprivileged on a loopback port, both ways it can be used: the alias (nginx on
+# this machine) and the pasted copy (nginx elsewhere), and what comes back is compared
+# with the file. Skipped, saying so, where nginx is not installed; CI installs it.
+( set +e; sandbox; . "${SB}/setup.sh"
+  me="$(id -un)"
+  printf '%s\n' "0 ${me}" > "${SLOTS}"
+  export HDW4S_WEBROOT_DIR="${SB}/web"
+  mkdir -p "${SB}/web/${me}"
+  # The hard name: a quote of each kind, a "$" that nginx would expand, a backslash and
+  # letters outside ASCII.
+  write() { python3 -c 'import json,os,sys; p=sys.argv[1]; open(p+".t","w").write(json.dumps({"name":sys.argv[2],"short_name":"z","icons":[{"src":"icon-512.png","sizes":"512x512"}]})); os.replace(p+".t",p)' "${SB}/web/${me}/manifest.json" "$1"; }
+  hard='Zoë'"'"'s "$host" \n desk ☕'
+  write "${hard}"
+  out="$( ( cmd_proxy "${me}" ) 2>&1 )"; rc=$?
+  is 'the proxy block is printed' "${rc}" '0'
+  has 'it answers /manifest.json' "${out}" 'location = /manifest.json {'
+  has 'from the file hdw4s writes, when nginx is on this machine' "${out}" "alias ${SB}/web/${me}/manifest.json;"
+  has 'and a copy for nginx on another one' "${out}" "# return 200 '"
+  out2="$( ( rm -f "${SB}/web/${me}/manifest.json"; cmd_proxy "${me}" ) 2>&1 )"
+  has 'with no file yet, it says to start the desktop first' "${out2}" "start ${me} once"
+  write "${hard}"
+
+  NG=(
+    'nginx serves the file through the alias, name and all'
+    'and as a manifest'
+    'a later change shows without a reload'
+    'the pasted copy serves the same name'
+    'RED ARM: a copy that is plain JSON does not'
+  )
+  if ! command -v nginx >/dev/null 2>&1 && [ ! -x /usr/sbin/nginx ]; then
+    for n in "${NG[@]}"; do skip "${n}" 'nginx is not installed here'; done
+  else
+    nginx="$(command -v nginx || echo /usr/sbin/nginx)"
+    block="$(printf '%s\n' "${out}" | sed -n '/location = \/manifest.json {/,/^    }/p')"
+    copy="$(printf '%s\n' "${block}" | sed -n 's/^ *# \(return 200 .*\)$/\1/p')"
+    # The obvious copy: the file, with only its ' escaped so nginx can read it at all.
+    plain="return 200 '$(sed "s/'/\\\\'/g" "${SB}/web/${me}/manifest.json")';"
+    alias_block="$(printf '%s\n' "${block}" | grep -v '^ *#')"
+    # The line put in place of the alias, by awk with the text as data: a sed replacement
+    # reads \u (and & and \\) itself, which is the very thing under test.
+    swap() { printf '%s\n' "${alias_block}" | L="$1" awk '/^ *alias /{print "        " ENVIRON["L"]; next} {print}'; }
+    port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+    mkdir -p "${SB}/ng/logs"
+    cat > "${SB}/ng/nginx.conf" <<NGINX
+daemon off;
+pid ${SB}/ng/nginx.pid;
+error_log stderr;
+events {}
+http {
+  access_log off;
+  client_body_temp_path ${SB}/ng/b; proxy_temp_path ${SB}/ng/p; fastcgi_temp_path ${SB}/ng/f;
+  uwsgi_temp_path ${SB}/ng/u; scgi_temp_path ${SB}/ng/s;
+  server { listen 127.0.0.1:${port};
+${alias_block}
+  }
+  server { listen 127.0.0.1:$((port + 1));
+$(swap "${copy}")
+  }
+  server { listen 127.0.0.1:$((port + 2));
+$(swap "${plain}")
+  }
+}
+NGINX
+    "${nginx}" -p "${SB}/ng" -c "${SB}/ng/nginx.conf" -e stderr 2>"${SB}/ng/err" &
+    ngpid=$!
+    for _ in $(seq 50); do
+      curl -s -o /dev/null "http://127.0.0.1:${port}/" && break; sleep 0.1
+    done
+    name() { python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read())["name"])' 2>&1; }
+    get() { curl -s "http://127.0.0.1:$1/manifest.json"; }
+    is "${NG[0]}" "$(get "${port}" | name)" "$(printf '%s' "${hard}")"
+    is "${NG[1]}" "$(curl -s -o /dev/null -w '%{content_type}' "http://127.0.0.1:${port}/manifest.json")" 'application/manifest+json'
+    write 'Ann, renamed'
+    is "${NG[2]}" "$(get "${port}" | name)" 'Ann, renamed'
+    is "${NG[3]}" "$(get $((port + 1)) | name)" "$(printf '%s' "${hard}")"
+    # Seen answering, so the arm is about what nginx did to the name and not a server that
+    # never started (which is how this arm first passed).
+    code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$((port + 2))/manifest.json")"
+    [ "${code}" = 200 ] && [ "$(get $((port + 2)) | name)" != "$(printf '%s' "${hard}")" ] && ok "${NG[4]}" ||
+      bad "${NG[4]}" "status ${code}: the plain copy came back intact, or was not served"
+    [ "$(get "${port}" | name)" = 'Ann, renamed' ] || bad 'nginx kept answering' "$(cat "${SB}/ng/err")"
+    kill "${ngpid}" 2>/dev/null; wait "${ngpid}" 2>/dev/null
+    ! grep -q emerg "${SB}/ng/err" || bad 'nginx read the configuration' "$(head -3 "${SB}/ng/err")"
+  fi
+)
+
 echo '== our own pages carry the session page'"'"'s icon, and ask for nothing =='
 # The owner, 2026-09-27: one icon in the tab strip and the installed app, never two.
 # The session page shows upstream's; these pages had none, so the browser asked for
@@ -11998,7 +12090,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2502  # update when tests are added; a wrong number is the point
+EXPECTED=2512  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

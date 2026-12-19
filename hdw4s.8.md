@@ -182,10 +182,14 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
     ephemeral pool and for the template-authoring slot, which are reached
     through the pool's one hostname: `pool proxy` prints that.
 
-    The block does not answer `/manifest.json`: the session serves it, with the
-    name and icon of **THE INSTALLED APP**. Blocks printed before 2.9 did, with
-    a fixed name and upstream's icon; delete that `location` from them, or it
-    hides both.
+    The block answers `/manifest.json` with the manifest hdw4s writes for the
+    desktop, which carries the name and icon of **THE INSTALLED APP**. Keep that
+    `location`: without it the tab and an installed app are named "Desktop".
+    Where nginx runs on the same machine it reads the file on every request,
+    so a later change needs no edit. A proxy on another machine takes the
+    commented `return` line instead, a copy that is printed again after each
+    change. Blocks printed before 2.9 answer with a fixed copy; replace that
+    `location` with the new one.
 
   * `icons` [`--sheet` <file> [<letters>]]:
     List the designs and colours `HDW4S_APP_ICON` and `HDW4S_APP_COLOR` take.
@@ -1020,8 +1024,15 @@ and for an eye that does not see the difference. `hdw4s icons --pick` shows
 them in a window and sets the one chosen; `hdw4s icons --sheet` draws them all
 into a file.
 
+The name reaches a browser through the reverse proxy: the streaming server
+answers `/manifest.json` itself and names every desktop "Desktop" there, so the
+block `hdw4s proxy` prints answers it with the manifest hdw4s writes, and the
+pool's router answers the pool's. Without that `location` the tab and an
+installed app read "Desktop", never the streaming server's own name.
+
 A change applies at once and disturbs no running desktop: the session's
-manifest and icons are rewritten, and its page is not. The tab shows the new
+manifest and icons are rewritten, and its page is not. A proxy on another
+machine holds a copy of the manifest, which `hdw4s proxy` prints again. The tab shows the new
 icon when the page is next loaded. An app already installed is the browser's to
 update, and Chrome asks first: the change waits under "Review app update" in
 the app's menu. The browser looks for a change whenever it loads the desktop's

@@ -8,6 +8,7 @@ usage: hdw4s-app-icon designs
        hdw4s-app-icon apply <web-root> <packaged-client> <conf>...
        hdw4s-app-icon current <conf>...
        hdw4s-app-icon pick <for> <default-name> [<KEY>=<VALUE>...]
+       hdw4s-app-icon nginx <manifest>
 
 A person with several desktops installed as apps on one device tells them apart by the name and
 the icon on the shelf, and until now every desktop had upstream's icon. These settings choose
@@ -1089,6 +1090,19 @@ def pick(target, default_name, initial):
     return 0
 
 
+def nginx_literal(doc):
+    """DOC as JSON in an nginx '...' string that nginx hands on unchanged, for "hdw4s proxy".
+
+    nginx reads a quoted string its own way: it turns \\" \\' \\\\ \\n \\r \\t into the character, and
+    expands $name anywhere, so JSON's own escapes and a $ or ' in a name would reach the browser
+    changed. JSON can write any character as \\uXXXX, which nginx leaves alone; every one of
+    those is written that way, so the name a browser reads is the name that was set."""
+    s = json.dumps(doc, ensure_ascii=True, separators=(",", ":"))
+    s = re.sub(r'\\(["\\/bfnrt])',
+               lambda m: "\\u%04x" % ord(json.loads('"\\%s"' % m.group(1))), s)
+    return "'%s'" % s.replace("$", "\\u0024").replace("'", "\\u0027")
+
+
 def main(argv):
     if not argv:
         print(__doc__.split("\n\n")[0].split("\n", 1)[1], file=sys.stderr)
@@ -1131,6 +1145,14 @@ def main(argv):
     if cmd == "pick" and len(args) >= 2:
         initial = dict(a.split("=", 1) for a in args[2:] if "=" in a)
         return pick(args[0], args[1], initial)
+    if cmd == "nginx" and len(args) == 1:
+        try:
+            with open(args[0], encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError) as e:
+            die("the manifest %s cannot be read: %s" % (args[0], e))
+        print(nginx_literal(doc))
+        return 0
     if cmd == "apply" and len(args) >= 2:
         name, design = apply(args[0], args[1], args[2:])
         print("hdw4s-app-icon: %s: \"%s\", icon %s" % (os.path.basename(args[0].rstrip("/")), name, design))
