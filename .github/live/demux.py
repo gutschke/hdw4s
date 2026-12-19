@@ -218,6 +218,9 @@ class Slot(threading.Thread):
         # opens one upstream connection per request and a test of keep-alive
         # needs the second answer to be a different one.
         self.raw = []
+        # Called once, between this slot's next response head and its body,
+        # then cleared: what happens to the slot while the router is relaying.
+        self.mid_answer = None
         # Every request line this slot has been asked, so a test can say a
         # refused request NEVER REACHED the desktop rather than inferring it.
         self.asked = []
@@ -608,9 +611,16 @@ class Slot(threading.Thread):
                           if self.forge_cookie else b"")
                 forged += b"".join(x.encode() + b"\r\n"
                                    for x in self.extra_headers)
-                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"
-                          b"Content-Type: text/plain\r\n%s\r\n%s"
-                          % (len(body), forged, body))
+                head = (b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"
+                        b"Content-Type: text/plain\r\n%s\r\n"
+                        % (len(body), forged))
+                mid, self.mid_answer = self.mid_answer, None
+                if mid is None:
+                    c.sendall(head + body)
+                else:
+                    c.sendall(head)
+                    mid()
+                    c.sendall(body)
         except OSError:
             pass
         finally:
@@ -4530,6 +4540,38 @@ def test_a_correct_logout_does_not_consume_the_slot(rig):
         "reclaimed -- the pool was merely bigger than the test: %r" % (used,))
 
 
+def test_a_desktop_replaced_while_it_answers_is_not_attached(rig):
+    """THE DESKTOP THAT ANSWERED IS THE ONE RECORDED, not whatever is in the
+    slot once the answer has been relayed.
+
+    Seen as three different failures on a loaded server (load 30 to 98 on 48
+    cores, 2026-12-18): a visitor proxied into a desktop that had replaced
+    theirs (200 for 410), an arrival refused for want of a slot (503), and a
+    reaped visitor left waiting (a timeout). One window behind all three: the
+    router recorded which desktop answered, and released the slot's hold, only
+    AFTER the whole answer had reached the browser -- so a test, or a person,
+    could act on that answer before the router had. Here the window is held
+    open on purpose: the desktop sends its head, is replaced, then sends its
+    body. The record must be the desktop that sent the head."""
+    c = rig.client()
+    st, h, _ = c.get("/")
+    assert st == 302, "arrival did not redirect: %d" % st
+    c.learn_cookie(h)
+    where = h["location"][0]
+    slot = rig.slots[0]
+
+    def replaced():
+        time.sleep(1.0)
+        slot.publish()
+    slot.mid_answer = replaced
+    st, _, body = c.get(where)
+    assert st == 200 and b"SLOT=" in body, "the first answer was %d %r" % (st, body)
+    st, _, _ = c.get(where)
+    assert st == 410, (
+        "the visitor was proxied into the desktop that replaced theirs while "
+        "it answered: %d" % st)
+
+
 def test_a_slot_this_router_did_not_let_is_not_reclaimed(rig):
     """THE REFUSAL. A returning tab whose letting we no longer hold.
 
@@ -6914,6 +6956,8 @@ def main():
         # UNPINNED: the shipped arm is the one whose front door mints for a
         # browser that owns nothing live.
         (test_only_the_front_door_mints, dict(gate=None)),
+        (test_a_desktop_replaced_while_it_answers_is_not_attached,
+         dict(nslots=1, gate=None)),
         (test_the_pool_answers_its_own_app, dict(nslots=1, gate=None)),
         (test_the_ended_page_lists_what_is_still_running, dict(gate=None)),
         (test_every_pressable_keeps_its_target, dict(gate=None)),
