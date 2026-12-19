@@ -1685,6 +1685,15 @@ STATE_INVENTORY = {
     # Which refusals have been logged. Cleared wholesale above its bound; the
     # cost of that is one repeated log line per session still being refused.
     "_SAID": "rate limiter",
+    # The pool's icon as last read, with the stamps it was read under. Losing
+    # it costs one read of a page and an icon file.
+    "ICON_CACHE": "cache",
+    # The last good copy of the pool's manifest and icons. Losing it costs a
+    # 404 for one while no seat has a tree, which is what there was before.
+    "POOL_FILES": "cache",
+    # Which paths are the pool's files, and what each is served as. Constants.
+    "POOL_FILE_RE": "not state",
+    "POOL_FILE_KIND": "not state",
     # Rebound once, by main(), from the pool the box is configured with. An
     # authority: it is the Max-Age a browser is handed, so a wrong value locks
     # somebody out of a running desktop. Pinned on purpose -- and pinned is
@@ -4634,16 +4643,43 @@ def load_icon_link(root=None):
     but the front door: an icon URL here is one more request that must never
     reach arrival(). A data: URL makes no request at all.
 
-    Read once, at start, like the names script. Nothing to copy -- no slot
-    built yet, a page with no icon link, a file too big to inline -- leaves
-    the pages as they were, with no link, which is what they have always
-    been."""
-    base = WEBROOT_DIR if root is None else root
+    THE POOL'S, from a seat's tree: each desktop may have an icon of its own
+    (HDW4S_APP_ICON), and these are the pool's pages. Only the seats, where
+    the slot table names any; any tree only where it names none or cannot be
+    read, as before desktops could differ.
+
+    Nothing to copy -- no slot built yet, a page with no icon link, a file too
+    big to inline -- leaves the pages as they were, with no link, which is
+    what they have always been. Not read once: icon_link() follows it."""
+    return _icon_link(WEBROOT_DIR if root is None else root)[0]
+
+
+def _icon_trees(base):
+    """The trees to copy the icon from: the pool's seats, or any where the
+    table names no seat. Never a named desktop beside a seat, whose own icon
+    the pool's pages would then show while that seat is being rebuilt."""
     try:
-        slots = sorted(os.listdir(base))
+        names = sorted(os.listdir(base))
     except OSError:
-        return ""
-    for inst in slots:
+        return []
+    seats = ephemeral_slots() or []
+    return [n for n in seats if n in names] if seats else names
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _icon_link(base):
+    """(link, key): the link, and what it was read from -- the tree list and
+    the stamps of the page and the icon file -- so a later call can tell,
+    from a few stat()s, that nothing has changed."""
+    trees = _icon_trees(base)
+    for inst in trees:
         tree = os.path.join(base, inst)
         try:
             with open(os.path.join(tree, "index.html"), "r", encoding="utf-8") as f:
@@ -4672,22 +4708,110 @@ def load_icon_link(root=None):
                     ".jpeg": "image/jpeg"}.get(os.path.splitext(path)[1].lower())
             if kind is None:
                 continue
-            return '<link rel="icon" href="data:%s;base64,%s">' % (
-                kind, base64.b64encode(data).decode("ascii"))
-    return ""
+            page_path = os.path.join(tree, "index.html")
+            return ('<link rel="icon" href="data:%s;base64,%s">' % (
+                kind, base64.b64encode(data).decode("ascii")),
+                (base, tuple(trees), page_path, _stamp(page_path), path, _stamp(path)))
+    return "", (base, tuple(trees))
 
 
-ICON_LINK = load_icon_link()
+# The last icon read, and what it was read from. A CACHE: losing it costs one
+# read of a page and an icon. Followed rather than read once at start, because
+# the pool's icon is changed under a running router (hdw4s-webroot identity
+# writes, in place, the file the page links) and every page must show the new
+# one -- the owner's one icon everywhere, 2026-09-27 -- without a restart.
+ICON_CACHE = {}
+
+
+def icon_link():
+    """The icon link for a page now: the cached one while the trees, the page
+    and the icon file are as they were, else read again."""
+    base = WEBROOT_DIR
+    key = ICON_CACHE.get("key")
+    if key and key[0] == base and key[1] == tuple(_icon_trees(base)) and (
+            len(key) == 2 or (_stamp(key[2]) == key[3] and _stamp(key[4]) == key[5])):
+        return ICON_CACHE["link"]
+    link, key = _icon_link(base)
+    # KEEP THE LAST GOOD ONE when nothing can be copied now: a change of the
+    # pool's icon rebuilds the seats one after another, and a seat being rebuilt
+    # may have no tree for a moment. Not across a change of WEBROOT_DIR.
+    if not link and key and ICON_CACHE.get("link") and ICON_CACHE["key"][0] == base:
+        link = ICON_CACHE["link"]
+    ICON_CACHE["link"], ICON_CACHE["key"] = link, key
+    return link
+
+
+# THE POOL'S INSTALLED APP, ANSWERED HERE AND NEVER BY A SEAT (owner,
+# 2026-12-18). Selkies answers manifest.json itself and puts its --ui-title,
+# which hdw4s-run-session pins to "Desktop", over the name hdw4s-webroot wrote,
+# so every pool app installed from a seat was called "Desktop". The owner ruled
+# out patching Selkies and kept the title; the pool's requests pass through
+# this router, so it answers them from the tree icon_link() copies from -- one
+# seat's manifest and one seat's icon, never two. /manifest.json is answered
+# for the front page too, which has no seat; so are the icons it names, there.
+# Each is read again on every request (an atomic replace by hdw4s-app-icon
+# leaves a whole file or the old one) and the last good copy kept while the
+# seats are being rebuilt.
+POOL_FILE_RE = re.compile(
+    rb"^/(manifest\.json|icon[A-Za-z0-9_-]*\.png|app-icon-[A-Za-z0-9_-]+\.png)$")
+POOL_FILE_KIND = {".json": "application/manifest+json", ".png": "image/png"}
+POOL_FILE_MAX = 1 << 20
+# The last good copy of each of those files. A CACHE, bounded by the files the
+# seats have held: only a name that was read from a tree is kept.
+POOL_FILES = {}
+
+
+def pool_file(sid, rest):
+    """(bytes, content type) for one of the pool's own identity files, or
+    None to leave the request to what answered it before. Under a session
+    address only manifest.json: the seat serves its icons itself."""
+    m = POOL_FILE_RE.match(rest)
+    if not m:
+        return None
+    name = m.group(1).decode("ascii")
+    if sid is not None and name != "manifest.json":
+        return None
+    icon_link()
+    key = ICON_CACHE.get("key") or ()
+    data = None
+    if len(key) > 2:
+        try:
+            with open(os.path.join(os.path.dirname(key[2]), name), "rb") as f:
+                data = f.read(POOL_FILE_MAX + 1)
+        except OSError:
+            data = None
+        if data is not None and not 0 < len(data) <= POOL_FILE_MAX:
+            data = None
+    if data is None:
+        data = POOL_FILES.get(name)
+        if data is None:
+            return None
+    else:
+        POOL_FILES[name] = data
+    return data, POOL_FILE_KIND[os.path.splitext(name)[1]]
+
+
+def respond_file(wf, method, data, kind):
+    """200 with DATA as KIND, no cookie, and its body only for a GET."""
+    out = [b"HTTP/1.1 200 OK\r\n", b"Content-Length: %d\r\n" % len(data),
+           b"Content-Type: %s\r\n" % kind.encode(), b"Cache-Control: no-cache\r\n"]
+    for k, v in FRAME_HEADERS:
+        out.append(b"%s: %s\r\n" % (k.encode(), v.encode()))
+    out.append(b"\r\n")
+    wf.write(b"".join(out))
+    if method != b"HEAD":
+        wf.write(data)
+    wf.flush()
 
 
 def card(title, inner, tail="", head=""):
     """A page: TITLE as its heading, INNER (markup) under it, on the card.
     TAIL goes after the card (a script, for the pages that have one); HEAD
     goes before the body (the starting page's no-script refresh). Every one
-    carries the session page's icon (load_icon_link())."""
+    carries the pool's icon, as its seats show it now (icon_link())."""
     return ("<!doctype html><meta charset=utf-8><title>%s</title>%s%s"
             "<style>%s</style><body><div class=\"card\"><h1>%s</h1>%s</div>%s"
-            % (title, ICON_LINK, head, PAGE_CSS, title, inner, tail)).encode()
+            % (title, icon_link(), head, PAGE_CSS, title, inner, tail)).encode()
 
 
 def load_names_js():
@@ -6911,6 +7035,12 @@ def serve(sock, own, expected_b64):
                     "Not available",
                     "This address cannot be installed as a background "
                     "worker."))
+                continue
+            # BEFORE any identity too, for the same reason: the pool's app is
+            # the same whoever asks, and asking for it starts nothing.
+            own_file = pool_file(sid, rest) if method in (b"GET", b"HEAD") else None
+            if own_file is not None:
+                respond_file(wf, method, *own_file)
                 continue
             identity = identity_of(headers)
             new_identity = False

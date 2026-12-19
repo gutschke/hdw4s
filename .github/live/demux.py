@@ -641,12 +641,14 @@ class Client:
                 pass
             self.sock = None
 
-    def get(self, path, keep=False, auth=True, cookie_override=-1, headers=()):
-        """Return (status, headers dict, body). keep=True reuses the socket."""
+    def get(self, path, keep=False, auth=True, cookie_override=-1, headers=(),
+            method="GET"):
+        """Return (status, headers dict, body). keep=True reuses the socket.
+        method="HEAD" reads no body, whatever Content-Length says."""
         if self.sock is None:
             self.connect()
         cookie = self.cookie if cookie_override == -1 else cookie_override
-        req = ["GET %s HTTP/1.1" % path, "Host: demux.test"]
+        req = ["%s %s HTTP/1.1" % (method, path), "Host: demux.test"]
         if self.auth and auth:
             req.append("Authorization: Basic " + self.auth)
         if cookie:
@@ -664,7 +666,7 @@ class Client:
             k, _, v = line.decode("latin-1").partition(":")
             headers.setdefault(k.strip().lower(), []).append(v.strip())
         n = int(headers.get("content-length", ["0"])[0])
-        body = self.rf.read(n) if n else b""
+        body = self.rf.read(n) if n and method != "HEAD" else b""
         if not keep:
             self.close()
         return status, headers, body
@@ -6210,6 +6212,92 @@ def red_a_desktop_installs_a_service_worker():
         _remove_scratch_demuxes()
 
 
+def test_the_pool_answers_its_own_app(rig):
+    """THE POOL'S INSTALLED APP IS THE ROUTER'S ANSWER, never the seat's (owner,
+    2026-12-18). Selkies answers manifest.json itself with the name "Desktop"
+    over the one written into the tree; the seat here answers exactly that, so
+    a manifest relayed from it is told from the tree's by its name. Asked from
+    a seat's address and from the front page, where there is no seat, with no
+    cookie handed out and nothing minted; the front page's icons too; and a
+    change of the tree is followed with no restart."""
+    tree = os.path.join(rig.webroot, "_hdw4s_0")
+    os.makedirs(tree, exist_ok=True)
+
+    def put(name, data):
+        tmp = os.path.join(tree, ".new")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, os.path.join(tree, name))
+    put("index.html", b'<html><head><link rel="manifest" href="manifest.json">'
+        b'<link rel="icon" type="image/png" href="icon.png"></head></html>')
+    put("icon.png", b"the-pools-icon")
+    put("app-icon-abc-any-192.png", b"the-pools-app-icon")
+    ours = b'{"name": "Lab pool", "short_name": "Lab"}'
+    put("manifest.json", ours)
+    selkies = b'{"name": "Desktop", "short_name": "Desktop"}'
+
+    c = rig.client()
+    st, h, _ = c.get("/")
+    assert st == 302, "arrival did not redirect: %d" % st
+    c.learn_cookie(h)
+    where = h["location"][0]
+    rig.slots[0].raw.append(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"
+                            b"Content-Type: application/json\r\n\r\n%s"
+                            % (len(selkies), selkies))
+    st, h, body = c.get(where + "manifest.json")
+    assert body != selkies, (
+        "the seat's manifest was relayed, which Selkies names \"Desktop\": %r" % body)
+    assert st == 200 and body == ours, (
+        "the seat's address answered %d %r, not the tree's manifest" % (st, body))
+    assert h.get("content-type") == ["application/manifest+json"] and \
+        h.get("cache-control") == ["no-cache"], "wrong headers: %r" % h
+
+    before = mint_lines(rig)
+    b = rig.client()
+    for path, want in (("/manifest.json", ours), ("/icon.png", b"the-pools-icon"),
+                       ("/app-icon-abc-any-192.png", b"the-pools-app-icon")):
+        st, h, body = b.get(path)
+        assert st == 200 and body == want, (
+            "the front page's %s was answered %d %r" % (path, st, body[:60]))
+        assert "set-cookie" not in h, "%s handed out a cookie" % path
+    st, h, body = b.get("/manifest.json", method="HEAD")
+    assert st == 200 and body == b"" and h.get("content-length") == [str(len(ours))], (
+        "HEAD /manifest.json: %d %r %r" % (st, h, body))
+    st, _, _ = b.get("/app-icon-nothing-here.png")
+    assert st == 404, "a file the tree does not hold was answered %d" % st
+    assert mint_lines(rig) == before, "asking for the pool's app minted a desktop"
+
+    changed = b'{"name": "Lab pool, renamed", "short_name": "Lab2"}'
+    put("manifest.json", changed)
+    st, _, body = b.get("/manifest.json")
+    assert body == changed, "the changed manifest was not followed: %r" % body
+
+
+THE_SEAT_ANSWERS_ITS_APP = """
+
+# Appended by the red arm: the router answers none of the pool's files.
+def pool_file(sid, rest):
+    return None
+"""
+
+
+def red_the_seat_names_the_pool_app_desktop():
+    """RED ARM: every manifest request is relayed to the seat, as before."""
+    path = scratch_demux("-poolapp.py", THE_SEAT_ANSWERS_ITS_APP)
+    rig = Rig(nslots=1, gate=None, demux=path)
+    try:
+        try:
+            test_the_pool_answers_its_own_app(rig)
+        except AssertionError as e:
+            if "which Selkies names" not in str(e):
+                raise RuntimeError(
+                    "the red arm went red for the wrong reason: %s" % e)
+            raise
+    finally:
+        rig.stop()
+        _remove_scratch_demuxes()
+
+
 REGISTRATION_SERVED_AGAIN = """
 
 # Appended by the red arm: only the registration refusal undone.
@@ -6826,6 +6914,7 @@ def main():
         # UNPINNED: the shipped arm is the one whose front door mints for a
         # browser that owns nothing live.
         (test_only_the_front_door_mints, dict(gate=None)),
+        (test_the_pool_answers_its_own_app, dict(nslots=1, gate=None)),
         (test_the_ended_page_lists_what_is_still_running, dict(gate=None)),
         (test_every_pressable_keeps_its_target, dict(gate=None)),
         # UNPINNED for the same reason, and it needs one more thing: the
@@ -7006,7 +7095,8 @@ def main():
                red_a_planted_identity_is_believed,
                red_our_cookie_rides_a_shareable_response,
                red_startup_guard_notices_a_lax_judge,
-               red_startup_guard_notices_a_judge_that_refuses_everything):
+               red_startup_guard_notices_a_judge_that_refuses_everything,
+               red_the_seat_names_the_pool_app_desktop):
         expect_red(fn.__name__, fn)
 
     print("\n%d passed, %d failed" % (len(PASS), len(FAIL)))
