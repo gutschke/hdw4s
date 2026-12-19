@@ -793,6 +793,12 @@ class Rig:
         # router asked for.
         self.startdir = os.path.join(self.tmp, "start")
         os.makedirs(self.startdir)
+        # Where root leaves a word when a start fails (hdw4s-netns,
+        # hdw4s-start-failed@). START_FAILS, when set, is that word: the
+        # stand-in then leaves it and starts nothing, as a refused start does.
+        self.startfaileddir = os.path.join(self.tmp, "start-failed")
+        os.makedirs(self.startfaileddir)
+        self.start_fails = None
         self.start_requests = []
         self._watching = True
         self.slots = []
@@ -838,6 +844,7 @@ class Rig:
                    HDW4S_TEARDOWN_DIR=self.teardowndir,
                    HDW4S_ENDING_DIR=self.endingdir,
                    HDW4S_START_DIR=self.startdir,
+                   HDW4S_START_FAILED_DIR=self.startfaileddir,
                    HDW4S_STREAM_DIR=self.streamdir,
                    HDW4S_DEMUX_BIND="127.0.0.1",
                    HDW4S_DEMUX_PORT=str(self.port),
@@ -879,6 +886,16 @@ class Rig:
                 except OSError:
                     continue
                 self.start_requests.append(name)
+                if self.start_fails:
+                    # As hdw4s-start does: the last start's word goes first.
+                    word = os.path.join(self.startfaileddir, name)
+                    try:
+                        os.unlink(word)
+                    except OSError:
+                        pass
+                    with open(word, "w") as f:
+                        f.write(self.start_fails + "\n")
+                    continue
                 for sl in self.slots + self.strays:
                     if sl.name == name and not sl.stop:
                         if self.start_latency:
@@ -6548,6 +6565,65 @@ def test_the_first_request_after_a_mint_reaches_its_desktop(rig):
         "the router connected before the desktop was running and was refused")
 
 
+def test_a_start_that_fails_says_so(rig):
+    """A start that fails ends the visitor's wait with a page that says so,
+    instead of "Your desktop is starting" for ever (owner, 2026-12-18). The
+    word root left decides the text; nothing else of the machine reaches it.
+    It is said once: the letting ends, the start is not asked for again, and
+    the starting page's own wait shows the answer instead of reloading."""
+    for word, says, create in (("not-offered", b"not offered here", False),
+                               ("failed", b"could not be started", True)):
+        rig.start_fails = word
+        before = len(rig.start_requests)
+        c = rig.client()
+        st, h, _ = c.get("/")
+        assert st == 302, "arrival did not redirect: %d" % st
+        c.learn_cookie(h)
+        where = h["location"][0]
+        t0 = time.monotonic()
+        st, h, body = c.get(where, headers=("Accept: text/html",
+                                            "Sec-Fetch-Dest: document"))
+        assert st == 503 and says in body, (
+            "a start that failed (%s) was answered %d, not the page saying so: %r"
+            % (word, st, body[:120]))
+        assert time.monotonic() - t0 < 5, "the failure took %.1f s to be said" \
+            % (time.monotonic() - t0)
+        assert h.get("hdw4s-start-failed") == [word], (
+            "the page lacks the header the starting page's wait looks for: %r" % h)
+        assert (b"/sessions/new" in body) == create, (
+            "the %s page %s a button to start another desktop"
+            % (word, "lacks" if create else "offers"))
+        # The wait's own fetch, and a reload: the letting has ended, so neither
+        # asks for the desktop again.
+        st, _, _ = c.get(where, headers=("Sec-Fetch-Dest: empty",))
+        assert st == 410, "after the failure the letting answered %d, not 410" % st
+        assert len(rig.start_requests) == before + 1, (
+            "the failed start was asked for again: %r" % rig.start_requests[before:])
+    # The starting page's script tells the failure page from the desktop's.
+    m = load_demux_from(DEMUX)
+    assert m.START_FAILED_HEADER.encode() in m.starting_page(), (
+        "the starting page's wait reloads whatever it is answered")
+
+
+IGNORE_THE_WORD = """
+
+# Appended by the red arm: the router does not look for the word.
+def start_failure(instance, root=None, asked=None):
+    return None
+"""
+
+
+def red_a_failed_start_is_starting_for_ever():
+    """RED ARM: the router reads no word, so the page says it is starting."""
+    path = scratch_demux("-noword.py", IGNORE_THE_WORD)
+    rig = Rig(gate=None, demux=path)
+    try:
+        test_a_start_that_fails_says_so(rig)
+    finally:
+        rig.stop()
+        _remove_scratch_demuxes()
+
+
 CONNECTION_STARTS_A_DESKTOP = True     # read by the two red arms below
 
 
@@ -6794,6 +6870,7 @@ def main():
         (test_no_connection_starts_a_desktop, dict(nslots=1)),
         (test_the_first_request_after_a_mint_reaches_its_desktop,
          dict(gate=None)),
+        (test_a_start_that_fails_says_so, dict(nslots=1, gate=None)),
         (test_a_letting_that_never_came_back_cannot_reach_the_next_one,
          dict(nslots=1)),
         # NINE slots, as on the container where the burst was measured, and
@@ -6893,6 +6970,7 @@ def main():
                red_a_connection_starts_a_desktop_again,
                red_the_grace_edge_lets_the_slot_twice,
                red_the_first_request_is_refused,
+               red_a_failed_start_is_starting_for_ever,
                red_the_table_is_forgotten_at_a_restart,
                red_a_refusal_is_logged_per_request,
                red_scope_checked_by_the_page,

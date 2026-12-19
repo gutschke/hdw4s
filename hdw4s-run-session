@@ -22,8 +22,8 @@ instance="${1:?usage: hdw4s-run-session <instance>}"
 # -- the X server, the streaming, the audio, the isolation -- is unaffected by
 # which of them is started.
 : "${HDW4S_SESSION:=gnome-session}"
-: "${HDW4S_MICROPHONE:=no}"
-: "${HDW4S_WEBCAM:=no}"
+: "${HDW4S_MICROPHONE:=yes}"
+: "${HDW4S_WEBCAM:=yes}"
 : "${HDW4S_WEBRTC:=yes}"
 : "${HDW4S_TURN_HOST:=}"
 : "${HDW4S_TURN_PORT:=3478}"
@@ -1515,36 +1515,23 @@ lockdown=(
   # serves this directory, not the account.
   --file-manager-path="${HOME}/Downloads"
   --enable-binary-clipboard='true|locked'
-  # The one control here that is a policy rather than a refusal. The server
-  # refuses microphone data on exactly one condition -- "not enabled and
-  # locked" (selkies.py, the MICROPHONE_DISABLED path) -- so 'false|locked' is
-  # a hard no and 'true|locked' is a yes that the client still has to act on.
-  # It does not switch anyone's microphone on: the uplink starts off
-  # (microphone_on_start defaults false), the browser asks for the device, and
-  # muting is the client's toggle. The lock keeps the choice the operator's
-  # without taking the moment-to-moment decision away from the user.
+  # The two controls here that are a policy rather than a refusal, chosen by
+  # HDW4S_MICROPHONE and HDW4S_WEBCAM above. The server refuses their data on
+  # exactly one condition -- "not enabled and locked" (selkies.py, the
+  # MICROPHONE_DISABLED path) -- so "no" passes 'false|locked', a hard no. "yes"
+  # passes 'true', unlocked so the dashboard keeps its switch, and "demand": the
+  # browser is asked for the device only when a program in the session opens
+  # it, and nothing is sent before that.
   #
-  # "on" also starts the uplink, and that is what makes the device exist: the
-  # virtual source the session's own applications see is created inside the
-  # *data* path, so until the browser is actually sending there is no capture
-  # device in the session at all and anything enumerating devices finds none.
-  #
-  # ⚠ It has a sharp edge, measured rather than guessed. Starting the uplink
-  # makes the client ask the browser for the device as the session connects,
-  # and when that request cannot be satisfied -- the prompt declined, no
-  # microphone on the machine, an automated client -- the *video* stream never
-  # starts either. The page loads and stays blank with nothing said. One
-  # session, one flag: 18 of 18 walkthrough checks without it, 4 of 18 with
-  # either one alone.
-  #
-  # It is kept on anyway, because a desktop whose camera and microphone simply
-  # work is the point, and because the failure needs a client that cannot grant
-  # the permission at all. The walkthrough now grants it the way a person does
-  # -- see browser.py -- so the suite exercises the configuration that ships
-  # rather than a quieter one.
-  #
-  # The real fix belongs upstream: a refused or impossible permission must not
-  # block the video path. Filed in the tally.
+  # ⚠ "on" (start the uplink as the page connects) has a sharp edge, measured:
+  # when the browser cannot grant the device -- prompt declined, no device, an
+  # automated client -- the VIDEO never starts either, and the page stays blank
+  # with nothing said (4 of 18 walkthrough checks). "demand" does not: measured
+  # 2026-12-18 on a visitor's desktop, a program opened the microphone, the
+  # server asked the page, the browser's permission was "denied", and the
+  # picture went on (the camera was not measured). The real fix belongs
+  # upstream: a refused permission must not block the video path. Filed in the
+  # tally.
   "${microphone[@]}"
   "${webcam[@]}"
   --gamepad-enabled='false|locked'

@@ -41,6 +41,9 @@ take_lock() {
 HDW4S_BASE_PORT=7300
 HDW4S_BLOCK_SIZE=64
 HDW4S_PROXIES=''
+# Lowers what visitors are fenced by, so it comes from this file or not at all:
+# never from whoever called (review of the branch, 2026-12-18).
+unset HDW4S_EPHEMERAL_ON_IPTABLES
 # shellcheck source=/dev/null
 if [ -r "${CONF}" ]; then
   f="${CONF}"
@@ -952,6 +955,17 @@ case "${1:-}" in
     slice='no'; [ ! -d /sys/fs/cgroup/hdw4s.slice ] || slice='yes'
     choice="$(backstop_choice)"
     echo "${choice%% *} ${slice} ${choice#* }"
+    ;;
+  # Asked by hdw4s-netns at both places it refuses a visitor's desktop on the
+  # iptables backstop: whether this machine's administrator lets them start
+  # there. Answered here because this file reads hdw4s.conf and nothing else, so
+  # a line in _hdw4s_pool.conf or in a desktop's own file cannot lift it.
+  # "yes", "no", or "bad" and why; anything but "yes" is a refusal.
+  --ephemeral-on-iptables)
+    case "${HDW4S_EPHEMERAL_ON_IPTABLES:-no}" in
+      yes|no) echo "${HDW4S_EPHEMERAL_ON_IPTABLES:-no}";;
+      *) echo 'bad HDW4S_EPHEMERAL_ON_IPTABLES must be no or yes';;
+    esac
     ;;
   *) echo 'Usage: hdw4s firewall --apply | --check | --print' >&2; exit 2;;
 esac

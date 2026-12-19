@@ -3,8 +3,10 @@
 
     hdw4s-netns up|pasta|ready|down <instance>   the net unit's four steps
     hdw4s-netns reload [<instance>...]           re-apply policy to running desktops
+    hdw4s-netns start-failed <slot>              tell the router a pool start failed
     hdw4s-netns backstop                         rebuild the container-side table only
     hdw4s-netns check                            report; exit 1 if anything is wrong
+    hdw4s-netns backstop-mode                    the mode a start would use
     hdw4s-netns lan list [<instance>]
     hdw4s-netns lan grant <instance> <host[:port]>...
     hdw4s-netns lan revoke <instance> <host[:port]>... | --all
@@ -954,6 +956,82 @@ def is_visitor(inst, pol):
         [os.path.join(LIBDIR, "hdw4s-is-slot"), inst], capture_output=True).returncode == 0
 
 
+def visitors_on_iptables():
+    """The administrator's answer to HDW4S_EPHEMERAL_ON_IPTABLES: "yes", "no", or
+    why there is none. Asked of hdw4s-firewall, which reads hdw4s.conf and nothing
+    else, so a line in _hdw4s_pool.conf or a desktop's own file cannot lift it --
+    settings() here layers both, and is never asked this."""
+    r = subprocess.run([os.path.join(LIBDIR, "hdw4s-firewall"), "--ephemeral-on-iptables"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() or "hdw4s-firewall gave no answer"
+
+
+def visitor_refusal(inst, pol, on_marks):
+    """Why INST may not start, or None: THE ONE ANSWER BOTH GATES GIVE.
+
+    "up" asks it of the mode in force and "ready" of the table that was loaded;
+    each passes ON_MARKS, and the rest is asked here, so the two cannot disagree
+    about the setting (review B1, 2026-12-17, was the same two places asked
+    apart). Anything but "yes" refuses: unset, "no", a bad value, no answer.
+
+    The backstop on marks is the weaker one: the table picks pasta out by a mark
+    in a table other tools flush, so for up to 15 minutes after one does, a
+    desktop whose own namespace has been broken out of is not held. Between
+    strangers that was refused outright (owner, 2026-11-18). On a machine one
+    person uses, such as Linux on ChromeOS, the owner ruled it the administrator's
+    choice (2026-12-18), off unless chosen."""
+    if not on_marks or not is_visitor(inst, pol):
+        return None
+    answer = visitors_on_iptables()
+    if answer == "yes":
+        return None
+    if answer == "no":
+        why = "they start there only where hdw4s.conf sets HDW4S_EPHEMERAL_ON_IPTABLES=yes"
+    else:
+        why = "HDW4S_EPHEMERAL_ON_IPTABLES cannot be read (%s)" % answer
+    return ("%s is a visitor's desktop and the backstop is built from iptables marks,"
+            " which between strangers is the weaker guarantee; %s (hdw4s(8),"
+            " NETWORK)" % (inst, why))
+
+
+# Where a pool desktop's start that failed leaves a word for hdw4s-demux, which
+# cannot read the journal and must not: the file's NAME is the slot and its
+# content one of START_FAILED_WORDS, never a reason in prose, so nothing about
+# this machine reaches a stranger's page. hdw4s-start removes it before every
+# start; hdw4s-start-failed@ writes "failed" for any other failure, after this.
+# Only while that start is in flight (the marker hdw4s-start leaves and the
+# desktop's unit removes once up): a failure of a desktop that had started is
+# not a failed start, and its word could otherwise end the next visitor's wait.
+START_FAILED_DIR = os.path.join(RUNDIR, "start-failed")
+START_FAILED_WORDS = ("not-offered", "failed")
+
+
+def pool_slot(inst):
+    """Is INST a pool seat? False when that cannot be known: this only decides
+    whether to leave a word, and must not stop a "down" that has more to do."""
+    try:
+        return kind_of(inst) == "ephemeral"
+    except Refusal:
+        return False
+
+
+def note_start_failed(inst, word):
+    """Leave WORD for the router, once per start: the first word wins."""
+    assert word in START_FAILED_WORDS
+    starting = os.path.join(START_FAILED_DIR, ".%s.starting" % inst)
+    if not os.path.exists(starting):
+        return
+    try:
+        fd = os.open(os.path.join(START_FAILED_DIR, inst),
+                     os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, "w") as f:
+            f.write(word + "\n")
+    except FileExistsError:
+        pass
+    except OSError as e:
+        say("hdw4s-netns: %s: could not tell the router why (%s)" % (inst, e))
+
+
 def mark_tools():
     """Both families: a desktop's IPv6 goes round a mark set for IPv4 only."""
     return ("iptables-nft", "ip6tables-nft")
@@ -1428,10 +1506,10 @@ def cmd_up(inst):
     # then checks the table that was loaded against its own answer.
     choice = backstop_choice()
     # Asked of hdw4s-is-slot too: a slot can exist before its row in the table does.
-    if backstop_state(choice) == "iptables" and is_visitor(inst, pol):
-        raise Refusal("%s is a visitor's desktop, and those do not start on the"
-                      " iptables backstop (%s): between strangers it is not proven"
-                      " enough" % (inst, backstop_said(choice)))
+    why = visitor_refusal(inst, pol, backstop_state(choice) == "iptables")
+    if why:
+        note_start_failed(inst, "not-offered")
+        raise Refusal("%s (%s)" % (why, backstop_said(choice)))
     for w in pol.warnings:
         say("hdw4s-netns: %s: %s" % (inst, w))
     unit = session_unit(inst, pol.kind)
@@ -1690,16 +1768,34 @@ def cmd_ready(inst):
         raise Refusal("the backstop does not match the mode in force: %s (%s); refusing"
                       " to start on it" % (why, backstop_said(choice)))
     pol = Policy(inst)
-    if loaded_key() == "marks" and is_visitor(inst, pol):
-        raise Refusal("%s is a visitor's desktop, and the loaded backstop is keyed on"
-                      " iptables marks: between strangers it is not proven enough" % inst)
+    on_marks = loaded_key() == "marks"
+    why = visitor_refusal(inst, pol, on_marks)
+    if why:
+        note_start_failed(inst, "not-offered")
+        raise Refusal(why)
+    if on_marks and is_visitor(inst, pol):
+        say("hdw4s-netns: %s: a visitor's desktop on the iptables backstop, as"
+            " HDW4S_EPHEMERAL_ON_IPTABLES=yes allows: the weaker guarantee between"
+            " strangers (hdw4s(8), NETWORK)" % inst)
     if state == "iptables":
         prove_backstop(pol.forward["tcp"] | pol.forward["udp"])
     say("hdw4s-netns: %s: backstop: %s" % (inst, backstop_said(choice)))
 
 
+def cmd_start_failed(inst):
+    """hdw4s-start-failed@: the generic word, for a pool slot only."""
+    check_name(inst)
+    if pool_slot(inst):
+        note_start_failed(inst, "failed")
+
+
 def cmd_down(inst):
     check_name(inst)
+    # This unit failing keeps the desktop's own from running at all, so its
+    # OnFailure= never fires: the word is left here. "up" has left a better one
+    # where it refused a visitor, and that one stands.
+    if os.environ.get("SERVICE_RESULT", "success") != "success" and pool_slot(inst):
+        note_start_failed(inst, "failed")
     unit = session_unit(inst)
     if unit_active(unit):
         say("hdw4s-netns: %s is still running; its namespace is kept for the next"
@@ -1883,6 +1979,38 @@ def cmd_check():
     return report_backstop(n) or rc
 
 
+def marks_visitors_said():
+    """What "hdw4s check" says about visitors while the backstop is on marks: the
+    weaker guarantee is said where the administrator looks, not only accepted."""
+    answer = visitors_on_iptables()
+    if answer == "yes":
+        return ("visitors' desktops start on it too (HDW4S_EPHEMERAL_ON_IPTABLES=yes):"
+                " the weaker guarantee between strangers, hdw4s(8), NETWORK")
+    if answer == "no":
+        return ("named desktops only; a visitor's desktop does not start until"
+                " 'hdw4s set HDW4S_EPHEMERAL_ON_IPTABLES=yes' (hdw4s(8), NETWORK)")
+    return "named desktops only; HDW4S_EPHEMERAL_ON_IPTABLES: %s" % answer
+
+
+def visitors_on_marks():
+    """The visitors' desktops running now on a table keyed on marks: what the
+    machine DOES, to set beside what HDW4S_EPHEMERAL_ON_IPTABLES says. A desktop
+    whose kind cannot be read is counted, not guessed away."""
+    if loaded_key() != "marks":
+        return []
+    out = []
+    for inst in running_net_units():
+        try:
+            visitor = kind_of(inst) != "desktop" or subprocess.run(
+                [os.path.join(LIBDIR, "hdw4s-is-slot"), inst],
+                capture_output=True).returncode == 0
+        except Refusal:
+            visitor = True
+        if visitor:
+            out.append(inst)
+    return out
+
+
 def report_backstop(n):
     """The backstop's lines of "hdw4s check": in force and why, then whether the
     loaded table is the one that mode needs. 1 when it is not, with desktops in it."""
@@ -1892,6 +2020,15 @@ def report_backstop(n):
     loaded = not run(["nft", "list", "table", "inet", BACKSTOP], check=False).returncode
     if state in ("nft", "iptables", "slice"):
         print("netns       backstop in force: %s" % backstop_said(choice))
+    if choice[0] == "iptables":
+        print("netns       visitors: %s" % marks_visitors_said())
+        # WHEN THE SETTING AND THE MACHINE DISAGREE, both are said (owner,
+        # 2026-12-18): turned off, it stops the next start, not the running.
+        running = visitors_on_marks()
+        if running and visitors_on_iptables() != "yes":
+            print("netns       visitors: but %d visitor's desktop(s) run on the marks now,"
+                  " started while it was allowed, until they end: %s"
+                  % (len(running), " ".join(running)))
     if state not in ("nft", "iptables", "slice"):
         print("netns       backstop: none, so no desktop will start: %s" % state)
         if loaded and running_net_units():
@@ -1924,8 +2061,7 @@ def report_backstop(n):
             print("netns       backstop: %s; nothing runs in it, and the next desktop to"
                   " start rebuilds it" % why)
         else:
-            print("netns       backstop: loaded, keyed on marks set by iptables;"
-                  " named desktops only")
+            print("netns       backstop: loaded, keyed on marks set by iptables")
     else:
         r = run(["nft", "-j", "list", "chain", "inet", BACKSTOP, "out"], check=False)
         if ('"%s"' % SLICE_PATH) not in r.stdout and not n and not running_net_units():
@@ -2082,9 +2218,9 @@ def main(argv):
         return 2
     cmd, args = argv[0], argv[1:]
     try:
-        if cmd in ("up", "pasta", "ready", "down") and len(args) == 1:
+        if cmd in ("up", "pasta", "ready", "down", "start-failed") and len(args) == 1:
             return {"up": cmd_up, "pasta": cmd_pasta, "ready": cmd_ready,
-                    "down": cmd_down}[cmd](args[0]) or 0
+                    "down": cmd_down, "start-failed": cmd_start_failed}[cmd](args[0]) or 0
         if cmd == "reload":
             return cmd_reload(args)
         if cmd == "backstop" and not args:
@@ -2098,6 +2234,11 @@ def main(argv):
             return 0
         if cmd == "check" and not args:
             return cmd_check()
+        if cmd == "backstop-mode" and not args:
+            # The mode a start would use, this file's overrule included, for
+            # "hdw4s pool": hdw4s-firewall's own answer does not know it.
+            print(backstop_choice()[0])
+            return 0
         if cmd == "keepalive-probe" and not args:
             return cmd_keepalive_probe()
         if cmd == "lan":

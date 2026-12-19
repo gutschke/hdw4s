@@ -136,7 +136,10 @@ the table that refuses a desktop the local network matches marks set in the
 `mangle` table instead of cgroups; `hdw4s check` and every start say so. Whatever
 flushes that table opens the local network to the running desktops, up to 15
 minutes until it is rebuilt. Rely on it only where the desktops all belong to
-people you trust with that network; it starts no visitors' desktops.
+people you trust with that network. It starts no visitors' desktops unless
+`HDW4S_EPHEMERAL_ON_IPTABLES=yes` in `hdw4s.conf`, which is meant for a machine
+one person uses, such as a Chromebook; there the weaker guarantee is said by
+`hdw4s check`, `hdw4s pool size` and every visitor's start.
 
 The cgroup form has a narrow timing window that the port-range form does not.
 It drops a packet only when a socket in the slice already exists to match, so a

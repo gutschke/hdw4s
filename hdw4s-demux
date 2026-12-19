@@ -1664,6 +1664,13 @@ def assert_ownership_keying(factory=Ownership):
 STATE_KINDS = ("authority", "cache", "rate limiter", "not state")
 
 STATE_INVENTORY = {
+    # When this process asked for each slot's start, and which word left for a
+    # slot it has already acted on. AUTHORITIES: they decide whether a letting is
+    # ended as failed. In memory on purpose: after a restart nothing is known to
+    # have been asked, so no word is believed and a waiting visitor gets the old
+    # starting page -- the loss falls on the side of ending nobody's letting.
+    "START_ASKED": "authority",
+    "START_FAILED_SEEN": "authority",
     # Who owns which session. The refusal in serve() is decided from this, and
     # it is the reason a reaped slot does not hand a stranger a desktop.
     "Ownership._by_sid": "authority",
@@ -3924,6 +3931,57 @@ def let_slot(own, identity):
 
 START_DIR = os.environ.get("HDW4S_START_DIR", os.path.join(RUN_DIR, "start"))
 
+# AND WHAT COMES BACK WHEN A START FAILS. Root leaves one word in
+# /run/hdw4s/start-failed/<slot>: hdw4s-netns where it refused the start and knows
+# why, hdw4s-start-failed@ (OnFailure= on the desktop's unit) for anything else.
+# A WORD, NEVER A REASON: this process serves strangers and the reason is the
+# administrator's, in the journal. A word written before this process asked for
+# the start is not this start's (hdw4s-start also removes it), so the time each
+# start was asked is kept, here, in memory; after a restart of this process
+# nothing is known to have been asked, and a visitor already waiting meets the
+# old behaviour, not a stale word.
+START_FAILED_DIR = os.environ.get("HDW4S_START_FAILED_DIR",
+                                  os.path.join(RUN_DIR, "start-failed"))
+START_FAILED_WORDS = ("not-offered", "failed")
+START_ASKED = {}
+# AND EACH WORD ACTED ON, by its mtime in nanoseconds. The time asked is kept in
+# whole seconds (some filesystems keep no finer mtime, and the kernel stamps a
+# file from a clock that lags), so a word the LAST start left in the same second
+# as this ask would pass for this start's until hdw4s-start removes it: seen in
+# the stand-in, a second visitor let the seat within the second was told their
+# desktop had failed. A word once acted on is never this start's.
+START_FAILED_SEEN = {}
+
+
+def start_failure(instance, root=None, asked=None, seen=None):
+    """The word the start this process asked for INSTANCE left, or None."""
+    asked = START_ASKED if asked is None else asked
+    seen = START_FAILED_SEEN if seen is None else seen
+    since = asked.get(instance)
+    if since is None:
+        return None
+    path = os.path.join(START_FAILED_DIR if root is None else root, instance)
+    try:
+        st = os.stat(path)
+        if st.st_mtime < since or seen.get(instance) == st.st_mtime_ns:
+            return None
+        with open(path, "r", encoding="ascii", errors="replace") as f:
+            word = f.read(64).strip()
+    except OSError:
+        return None
+    # Any other content is still a failure, and is said as the plain one.
+    return word if word in START_FAILED_WORDS else "failed"
+
+
+def start_failure_seen(instance, root=None, seen=None):
+    """Record that the word now left for INSTANCE has been acted on."""
+    seen = START_FAILED_SEEN if seen is None else seen
+    try:
+        seen[instance] = os.stat(os.path.join(
+            START_FAILED_DIR if root is None else root, instance)).st_mtime_ns
+    except OSError:
+        pass
+
 # THE ONE WAY INTO THE TEMPLATE-AUTHORING DESKTOP. "hdw4s template edit" (root)
 # writes one file here named by the SHA-256 of a random token and prints the
 # token, once, inside a URL. The directory is root's, 0711, and the router may
@@ -4058,7 +4116,7 @@ FIRST_ANSWER_WAIT = 30.0
 
 
 def await_desktop(instance, navigation, door=None, clock=time.monotonic,
-                  sleep=time.sleep):
+                  sleep=time.sleep, failed=None):
     """Wait for the desktop a MINT asked for to be listening. Before a letting's
     first connection, never after.
 
@@ -4081,10 +4139,12 @@ def await_desktop(instance, navigation, door=None, clock=time.monotonic,
     Returns "up", "starting" (a page navigation that has waited
     STARTING_PAGE_AFTER: it gets the starting page, exactly when it used to),
     "late" (anything else, after FIRST_ANSWER_WAIT: the answer a desktop that
-    never answered always got), or "unknown" when neither the door nor the
-    runtime directory can be read -- then the request is forwarded as before.
+    never answered always got), "failed" as soon as the start has left word
+    that it failed (start_failure()), or "unknown" when neither the door nor
+    the runtime directory can be read -- then the request is forwarded as before.
     """
     ask = slot_door_open if door is None else door
+    fail = start_failure if failed is None else failed
     end = clock() + (STARTING_PAGE_AFTER if navigation else FIRST_ANSWER_WAIT)
     while True:
         up = ask(instance)
@@ -4094,6 +4154,9 @@ def await_desktop(instance, navigation, door=None, clock=time.monotonic,
             up = slot_occupied(instance)
         if up:
             return "up"
+        # Asked after the door: a desktop that answers is never called failed.
+        if fail(instance):
+            return "failed"
         if clock() >= end:
             return "starting" if navigation else "late"
         sleep(0.05)
@@ -4366,6 +4429,11 @@ def request_start(instance, root=None, lines=()):
     body = "".join("%s\n" % l for l in lines).encode("ascii", "replace")[:4096]
     tmp = os.path.join(base, ".%s.%d" % (instance, os.getpid()))
     try:
+        # Before the request exists, so that no word this start leaves can be
+        # older than the time it is compared with. Whole seconds down, because
+        # some filesystems keep no finer mtime.
+        if root is None:
+            START_ASKED[instance] = int(time.time())
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o660)
         with os.fdopen(fd, "wb") as f:
             f.write(body)
@@ -4728,10 +4796,41 @@ def starting_page():
         "<div class=\"alive\" aria-hidden=\"true\"><i></i><i></i><i></i></div>"
         "</div>",
         "<script>(function(){function poll(){fetch(location.href,"
-        "{cache:'no-store',credentials:'same-origin'}).then(function(){"
-        "location.reload();},function(){setTimeout(poll,1000);});}poll();})();"
+        "{cache:'no-store',credentials:'same-origin'}).then(function(r){"
+        "if(!r.headers.get('" + START_FAILED_HEADER + "')){location.reload();return;}"
+        "r.text().then(function(t){document.open();document.write(t);"
+        "document.close();});},function(){setTimeout(poll,1000);});}poll();})();"
         "</script>",
         "<noscript><meta http-equiv=\"refresh\" content=\"5\"></noscript>")
+
+
+# The header that marks the page below, so the starting page's wait shows it
+# instead of reloading: a reload would ask for the desktop again, and the page
+# that says why would never be seen.
+START_FAILED_HEADER = "Hdw4s-Start-Failed"
+
+
+def start_failed_page(word, rows):
+    """What the visitor is told when the start of their desktop failed. Said
+    once, with the visitor's other desktops and the directory's create button
+    under it, as ended_page() does. Fixed text per word: nothing from the
+    machine reaches it."""
+    if word == "not-offered":
+        title = "Desktops for visitors are not offered here"
+        body = ("<p>This machine is set up for its own users' desktops only, so a"
+                " desktop for a visitor could not be started. Its administrator can"
+                " change that.</p>")
+    else:
+        title = "Your desktop could not be started"
+        body = ("<p>Something went wrong while it was starting. Nothing was lost:"
+                " no desktop had begun. You can try again; if it keeps happening,"
+                " tell whoever runs this machine.</p>")
+    running = [r for r in rows if not r["discarding"]]
+    if running:
+        body += "<h2>Still running in this browser</h2>" + rows_html(running)
+    if word != "not-offered":
+        body += create_form()
+    return card(title, body, names_script())
 
 
 def is_page_navigation(method, rest, headers):
@@ -7026,6 +7125,34 @@ def serve(sock, own, expected_b64):
                         % (rec["instance"], STARTING_PAGE_AFTER))
                     respond(wf, 200, starting_page(),
                             [("Cache-Control", "no-store")]
+                            + refresh_headers(own, identity, new_identity))
+                    continue
+                if state == "failed":
+                    # THE START LEFT WORD THAT IT FAILED: the visitor is told,
+                    # once, and the letting ends -- a reload must not ask for
+                    # the same failure again, and the seat goes back now rather
+                    # than when its reservation runs out.
+                    word = start_failure(rec["instance"]) or "failed"
+                    start_failure_seen(rec["instance"])
+                    # UNDER THE LETTING LOCK, and only while the slot is still
+                    # this letting's: a second request of the same letting
+                    # that saw the same word must not release the
+                    # reservation of whoever was let the slot since.
+                    with own.letting:
+                        why = still_this_letting(own, sid, grace=False)
+                        if why is None:
+                            own.end_session(
+                                sid, "its desktop did not start (%s)" % word)
+                            release_slot(rec["instance"])
+                    log("%s did not start (%s); told its visitor so, and ended "
+                        "the letting. The reason is in the journal of "
+                        "hdw4s-net@%s and hdw4s-ephemeral@%s."
+                        % (rec["instance"], word, rec["instance"],
+                           rec["instance"]))
+                    respond(wf, 503, start_failed_page(
+                                word, owned_rows(own, identity)),
+                            [(START_FAILED_HEADER, word),
+                             ("Cache-Control", "no-store")]
                             + refresh_headers(own, identity, new_identity))
                     continue
                 if state == "late":

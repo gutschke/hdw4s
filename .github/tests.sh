@@ -954,7 +954,7 @@ echo '== the pool'"'"'s settings are one thing, not one per seat =='
   name="$(sed -n "s/^POOL_CONF_NAME='\(.*\)'$/\1/p" "${ROOT}/hdw4s")"
   is 'the tool names the file' "${name}" '_hdw4s_pool.conf'
   is 'the unit reads it between the machine'"'"'s and the seat'"'"'s' \
-     "$(sed -n 's/^EnvironmentFile=-//p' "${ROOT}/hdw4s-ephemeral@.service" | tr '\n' ' ')" \
+     "$(sed -n 's/^EnvironmentFile=-\(\/etc\/\)/\1/p' "${ROOT}/hdw4s-ephemeral@.service" | tr '\n' ' ')" \
      "/etc/hdw4s/hdw4s.conf /etc/hdw4s/${name} /etc/hdw4s/%i.conf "
   has 'the session sources it' "$(cat "${ROOT}/hdw4s-session")" "pool_conf='/etc/hdw4s/${name}'"
   has 'the router reads it'    "$(cat "${ROOT}/hdw4s-demux")" "POOL_CONF_NAME = \"${name}\""
@@ -5707,8 +5707,36 @@ echo '== HDW4S_BACKSTOP: the backstop on a kernel without the nft matches =='
     HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set "HDW4S_BACKSTOP=${v}" >/dev/null 2>&1 \
       && bad "hdw4s set refuses ${v}" || ok "hdw4s set refuses ${v}"
   done
-  HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set alice HDW4S_BACKSTOP=iptables >/dev/null 2>&1 \
-    && bad 'and refuses it for one desktop' || ok 'and refuses it for one desktop'
+  # A desktop the CLI can find: "alice" is no account here, and a refusal for
+  # that reason proved nothing. The control shows a per-desktop setting goes in.
+  me="$(id -un)"; printf '7 %s desktop\n' "${me}" >> "${SB}/etc/instances"
+  HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set "${me}" HDW4S_MICROPHONE=no >/dev/null 2>&1 \
+    && ok 'control: a per-desktop setting is written' || bad 'control: a per-desktop setting is written'
+  rm -f "${SB}/etc/${me}.conf"
+  o="$(HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set "${me}" HDW4S_BACKSTOP=iptables 2>&1)"
+  has 'and refuses it for one desktop'        "${o}" 'only takes effect machine-wide'
+
+  # HDW4S_EPHEMERAL_ON_IPTABLES: the firewall answers from hdw4s.conf ALONE, so a
+  # pool's or a desktop's file cannot lift the gate (seen refusing, both ways).
+  vis() { "${ROOT}/hdw4s-firewall" --ephemeral-on-iptables 2>&1; }
+  touch "${SB}/etc/hdw4s.conf"; cp "${SB}/etc/hdw4s.conf" "${SB}/conf.saved"
+  is  'unset: no'                              "$(vis)" 'no'
+  is  "nor from the caller's environment"     "$(HDW4S_EPHEMERAL_ON_IPTABLES=yes vis)" 'no'
+  printf 'HDW4S_EPHEMERAL_ON_IPTABLES=yes\n' > "${SB}/etc/_hdw4s_pool.conf"
+  printf 'HDW4S_EPHEMERAL_ON_IPTABLES=yes\n' > "${SB}/etc/_hdw4s_0.conf"
+  is  "the pool's or a seat's file does not lift it" "$(vis)" 'no'
+  rm -f "${SB}/etc/_hdw4s_pool.conf" "${SB}/etc/_hdw4s_0.conf"
+  printf 'HDW4S_EPHEMERAL_ON_IPTABLES=maybe\n' >> "${SB}/etc/hdw4s.conf"
+  is  'a bad value is said to be one'          "$(vis)" 'bad HDW4S_EPHEMERAL_ON_IPTABLES must be no or yes'
+  cp "${SB}/conf.saved" "${SB}/etc/hdw4s.conf"
+  o="$(HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set "${me}" HDW4S_EPHEMERAL_ON_IPTABLES=yes 2>&1)"
+  has 'hdw4s set refuses it for one desktop'  "${o}" 'only takes effect machine-wide'
+  HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set HDW4S_EPHEMERAL_ON_IPTABLES=perhaps >/dev/null 2>&1 \
+    && bad 'and refuses a bad value' || ok 'and refuses a bad value'
+  o="$(HDW4S_LIBDIR="${ROOT}" "${ROOT}/hdw4s" set HDW4S_EPHEMERAL_ON_IPTABLES=yes 2>&1)"
+  is  '"hdw4s set" writes it where it is read' "$(vis)" 'yes'
+  has 'and says when it is read'              "${o}" "Read by the next start of a visitor's desktop"
+  cp "${SB}/conf.saved" "${SB}/etc/hdw4s.conf"
 
   # The firewall's own table: one match the kernel lacks would lose all of it.
   table() { # shellcheck disable=SC1091,SC2317,SC2329
@@ -5744,8 +5772,12 @@ m = importlib.util.module_from_spec(importlib.util.spec_from_loader("netns", l))
 def tell(what, f, *a):
     try: print(what, "->", f(*a))
     except m.Refusal as e: print(what, "-> REFUSED", e)
-def firewall(text):
-    with open(os.path.join(m.LIBDIR, "hdw4s-firewall"), "w") as f: f.write("#!/bin/sh\necho %s\n" % text)
+def firewall(text, visitors="no"):
+    # Two questions, as the real one answers them: the mode, and whether visitors
+    # may start on marks (HDW4S_EPHEMERAL_ON_IPTABLES, "no" unless a case says).
+    with open(os.path.join(m.LIBDIR, "hdw4s-firewall"), "w") as f:
+        f.write('#!/bin/sh\ncase "$1" in --ephemeral-on-iptables) echo %s;; *) echo %s;; esac\n'
+                % (visitors, text))
     os.chmod(f.name, 0o755)
 class K:
     def __init__(s, rc=0, out=""): s.returncode = rc; s.stdout = out; s.stderr = ""
@@ -5840,10 +5872,28 @@ for fw, table, who in (("none yes auto this kernel lacks them, and iptables is n
     tell("ready[%s|%s|%s]" % (fw.split()[0], {None: "none", keyed: "cgroups", marked: "marks"}[table], who),
          m.cmd_ready, who)
 print("proved", len(proved))
+for vis in ("yes", "no", "bad x"):
+    firewall("iptables yes auto this kernel lacks them", vis); W["table"] = marked
+    tell("ready visitors[%s]" % vis, m.cmd_ready, "_hdw4s_0")
 m.prove_backstop = real_prove
 # "hdw4s check" says a mismatch, red only with desktops in it.
 firewall("nft yes auto this kernel has the matches"); W["table"] = marked
 print("check busy:", m.report_backstop(1))
+for vis in ("no", "yes"):
+    firewall("iptables yes auto this kernel lacks them", vis)
+    print("check visitors[%s]:" % vis, m.marks_visitors_said())
+# The setting and the machine disagree: turned off with a visitor still on marks.
+import io, contextlib
+W["table"] = marked; real_units = m.running_net_units
+m.running_net_units = lambda: ["_hdw4s_0", "alice"]
+for vis in ("no", "yes"):
+    firewall("iptables yes auto this kernel lacks them", vis); out = io.StringIO()
+    with contextlib.redirect_stdout(out): m.report_backstop(1)
+    print("diverge[%s]:" % vis, " | ".join(l for l in out.getvalue().splitlines() if "visitors" in l))
+m.running_net_units = real_units
+out = io.StringIO()
+with contextlib.redirect_stdout(out): rc = m.main(["backstop-mode"])
+print("mode for the pool: %s rc %s" % (out.getvalue().strip(), rc))
 firewall("none yes forced HDW4S_BACKSTOP=nft, and this kernel lacks them")
 print("check none:", m.report_backstop(1))
 firewall("nft yes auto this kernel has the matches"); m.running_net_units = lambda: []
@@ -5869,8 +5919,30 @@ class Stop(Exception): pass
 with open(os.path.join(m.LIBDIR, "hdw4s-is-slot"), "w") as f: f.write('#!/bin/sh\n[ "$1" = _hdw4s_7 ]\n')
 def stop(*a): raise Stop()
 m.session_unit = stop
+# A start in flight, as hdw4s-start marks it: only then is a word left.
+fdir = os.path.join(m.RUNDIR, "start-failed"); os.makedirs(fdir, exist_ok=True)
+def in_flight(inst): open(os.path.join(fdir, ".%s.starting" % inst), "w").close()
+def landed(inst): os.unlink(os.path.join(fdir, ".%s.starting" % inst))
+in_flight("_hdw4s_0"); in_flight("alice")
 tell("visitor", m.cmd_up, "_hdw4s_0")
 tell("rowless", m.cmd_up, "_hdw4s_7")
+# What the refusal left for the router: one word, never the reason.
+word = os.path.join(fdir, "_hdw4s_0")
+print("word:", open(word).read().strip() if os.path.exists(word) else "none")
+# HDW4S_EPHEMERAL_ON_IPTABLES: only "yes" lets a visitor start on marks.
+for vis in ("yes", "bad HDW4S_EPHEMERAL_ON_IPTABLES must be no or yes", ""):
+    firewall("iptables yes auto x", vis)
+    try: m.cmd_up("_hdw4s_0"); print("start visitors[%s] -> returned" % vis)
+    except Stop: print("start visitors[%s] -> goes on" % vis)
+    except m.Refusal as e: print("start visitors[%s] -> REFUSED" % vis, e)
+# The generic word: a pool slot's failure, after the precise one, never over it.
+m.cmd_start_failed("_hdw4s_0"); print("word kept:", open(word).read().strip())
+os.unlink(word); m.cmd_start_failed("_hdw4s_0"); print("word generic:", open(word).read().strip())
+m.cmd_start_failed("alice")
+print("named desktop word:", os.path.exists(os.path.join(fdir, "alice")))
+# A desktop that had started and failed later leaves none (review, 2026-12-18).
+os.unlink(word); landed("_hdw4s_0"); m.cmd_start_failed("_hdw4s_0")
+print("word after it was up:", os.path.exists(word))
 for mode, who in (("iptables", "alice"), ("nft", "_hdw4s_0")):
     firewall(mode + " yes auto x")
     try: m.cmd_up(who); print("start", mode, who, "-> returned")
@@ -5931,7 +6003,34 @@ PY
   has 'and without the table'                 "${o}" 'ready[nft|none|alice] -> REFUSED the backstop table inet hdw4s_net is not loaded'
   has 'and on marks when nft is in force'     "${o}" 'ready[nft|marks|alice] -> REFUSED the backstop does not match the mode in force: it is keyed on iptables marks'
   has 'and on cgroups when iptables is forced' "${o}" 'ready[iptables|cgroups|alice] -> REFUSED the backstop does not match the mode in force: it is keyed on cgroups'
-  has 'a visitor is refused on a marks table' "${o}" "ready[iptables|marks|_hdw4s_0] -> REFUSED _hdw4s_0 is a visitor's desktop, and the loaded backstop is keyed on"
+  has 'a visitor is refused on a marks table' "${o}" "ready[iptables|marks|_hdw4s_0] -> REFUSED _hdw4s_0 is a visitor's desktop and the backstop is built from iptables marks"
+  has 'and is told what lifts it'             "${o}" 'only where hdw4s.conf sets HDW4S_EPHEMERAL_ON_IPTABLES=yes'
+  has 'ready: yes lets a visitor on marks go on' "${o}" 'ready visitors[yes] -> None'
+  has 'and says the weaker guarantee in the journal' "${o}" "hdw4s-netns: _hdw4s_0: a visitor's desktop on the iptables backstop, as HDW4S_EPHEMERAL_ON_IPTABLES=yes allows"
+  has 'ready: no still refuses'               "${o}" "ready visitors[no] -> REFUSED _hdw4s_0 is a visitor's"
+  has 'ready: a bad answer refuses'           "${o}" 'ready visitors[bad x] -> REFUSED'
+  has 'and says why'                          "${o}" 'HDW4S_EPHEMERAL_ON_IPTABLES cannot be read (bad x)'
+  has 'up: yes lets a visitor go on'          "${o}" 'start visitors[yes] -> goes on'
+  has 'up: a bad value refuses'               "${o}" 'start visitors[bad HDW4S_EPHEMERAL_ON_IPTABLES must be no or yes] -> REFUSED'
+  has 'up: no answer refuses'                 "${o}" 'start visitors[] -> REFUSED'
+  has 'a refused visitor leaves the router one word' "${o}" 'word: not-offered'
+  has 'a later failure does not overwrite it' "${o}" 'word kept: not-offered'
+  has 'any other failure leaves the plain word' "${o}" 'word generic: failed'
+  has 'a named desktop leaves none'           "${o}" 'named desktop word: False'
+  has 'nor one that had started'              "${o}" 'word after it was up: False'
+  has 'check: marks with visitors off says how to lift it' "${o}" "check visitors[no]: named desktops only; a visitor's desktop does not start until 'hdw4s set HDW4S_EPHEMERAL_ON_IPTABLES=yes'"
+  has 'check: off with a visitor still on marks says both' "${o}" "diverge[no]: netns       visitors: named desktops only"
+  has 'and which desktop runs regardless'      "${o}" "but 1 visitor's desktop(s) run on the marks now, started while it was allowed, until they end: _hdw4s_0"
+  hasnt 'agreeing, it says nothing more'       "$(grep '^diverge\[yes\]' <<<"${o}")" 'but 1'
+  has 'netns says the mode a start would use, for the pool' "${o}" 'mode for the pool: iptables rc 0'
+  has 'check: with it on, says the weaker guarantee' "${o}" "check visitors[yes]: visitors' desktops start on it too (HDW4S_EPHEMERAL_ON_IPTABLES=yes): the weaker guarantee between strangers"
+  # Both gates ask one predicate, and nothing asks is_visitor apart (review B1).
+  # Its definition and the two gates.
+  is 'both gates ask visitor_refusal, and only they' \
+     "$(grep -c 'visitor_refusal(inst, pol' "${ROOT}/hdw4s-netns")" '3'
+  # Its definition, the predicate, and ready's journal line, which refuses nothing.
+  is 'is_visitor is asked nowhere else' \
+     "$(grep -c 'is_visitor(inst, pol)' "${ROOT}/hdw4s-netns")" '3'
   has 'a named desktop on marks goes on'      "${o}" 'ready[iptables|marks|alice] -> None'
   has 'a visitor on cgroups goes on'          "${o}" 'ready[nft|cgroups|_hdw4s_0] -> None'
   has 'marks are proven at start'             "${o}" 'proved 1'
@@ -8326,11 +8425,12 @@ row = dict(sid="ab" * 16, name=None, age=60, memory_mb=10, pids=3, started=True,
            discarding=False, idle_window=3600)
 for name, body in (("dir", m.console_page([row])), ("ended", m.ended_page([row], True)),
                    ("full", m.create_refused_page([row], 4)),
-                   ("starting", m.starting_page())):
+                   ("starting", m.starting_page()),
+                   ("failed", m.start_failed_page("failed", [row]))):
     print("%s\t%s" % (name, body.decode().replace("\n", " ")))
 PY
 )"
-  for p in dir ended full; do
+  for p in dir ended full failed; do
     b="$(printf '%s\n' "${pages}" | sed -n "s/^${p}\t//p")"
     has "the ${p} page names its row by session, for the script" "${b}" \
       "data-hdw4s-sid=\"$(printf 'ab%.0s' $(seq 16))\">Desktop</div>"
@@ -8531,12 +8631,13 @@ row = dict(sid="ab" * 16, name=None, age=60, memory_mb=10, pids=3, started=True,
 for name, body in (("dir", m.console_page([row])), ("ended", m.ended_page([row], True)),
                    ("full", m.create_refused_page([row], 4)),
                    ("starting", m.starting_page()),
+                   ("failed", m.start_failed_page("not-offered", [])),
                    ("plain", m.page("Nothing here", "x"))):
     print("%s\t%s" % (name, body.decode().replace("\n", " ")))
 PY
   }
   got="$(pages "${d}/web")"
-  for p in dir ended full starting plain; do
+  for p in dir ended full starting failed plain; do
     has "the ${p} page carries the session page's icon" \
       "$(printf '%s\n' "${got}" | sed -n "s/^${p}\t//p")" "${want}"
   done
@@ -11954,6 +12055,17 @@ m = importlib.util.module_from_spec(spec); ld.exec_module(m); print(m.made_by_ro
 )
 
 
+echo '== a desktop stopped under a reconnecting tab still runs its stop steps =='
+(
+  # media.env goes with the net unit; systemd loads it for EVERY command, the
+  # ExecStopPost= ones too, so it is optional to load and required to START.
+  for u in hdw4s@.service hdw4s-ephemeral@.service; do
+    has "${u}: loads media.env optionally" "$(cat "${ROOT}/${u}")" 'EnvironmentFile=-/run/hdw4s/net/%i/media.env'
+    hasnt "${u}: never as required" "$(grep -v '^#' "${ROOT}/${u}")" 'EnvironmentFile=/run/hdw4s/net/%i/media.env'
+    has "${u}: and refuses to start without it" "$(cat "${ROOT}/${u}")" 'ExecStartPre=!/usr/bin/test -f /run/hdw4s/net/%i/media.env'
+  done
+)
+
 echo '== hdw4s-root: root on the machine from a named desktop =='
 ( set +e; SB="$(mktemp -d)"; trap 'rm -rf "${SB}"' EXIT
   # What can be checked without root: how the command's end is reported, who is
@@ -12036,7 +12148,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2511  # update when tests are added; a wrong number is the point
+EXPECTED=2607  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

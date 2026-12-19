@@ -282,8 +282,10 @@ GNOME 50 it needs `xserver-xorg-core` and `xserver-xorg-video-dummy`.
 **Linux on ChromeOS.** Its kernel lacks the nft matches the machine-side half of
 a desktop's network fence is built from, so it is built from `iptables` marks
 instead, if that package is installed; without it no desktop starts.
-`hdw4s check` says which is in force. Only your own named desktops start this
-way, not visitors'; what else it gives up is in hdw4s(8), **NETWORK**.
+`hdw4s check` says which is in force. Only named desktops start this way until
+you allow visitors' too, which suits a Chromebook that one person uses:
+`hdw4s set HDW4S_EPHEMERAL_ON_IPTABLES=yes`. What it gives up is in hdw4s(8),
+**NETWORK**.
 
 ## Testing
 
