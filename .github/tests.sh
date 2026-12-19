@@ -8574,14 +8574,14 @@ echo '== the installed app is never named upstream, on either kind of desktop ==
   # flock needs only a descriptor, so a readable one stalls every later build.
   is 'the web root build lock is 0600' "$(stat -c %a "${d}/web/.hdw4s-webroot.lock")" '600'
   is 'a named desktop'"'"'s app is named after it' \
-    "$(field "${d}/web/named1/manifest.json" name)" 'Desktop|Desktop'
+    "$(field "${d}/web/named1/manifest.json" name)" 'Desktop: named1|named1'
 
   page app.webmanifest
   run provision named2 || bad 'a named desktop provisions' "$(cat "${d}/err")"
   is 'and so is the manifest its page LINKS, whatever it is called' \
-    "$(field "${d}/web/named2/app.webmanifest" name)" 'Desktop|Desktop'
+    "$(field "${d}/web/named2/app.webmanifest" name)" 'Desktop: named2|named2'
   is 'and the packaged one beside it' \
-    "$(field "${d}/web/named2/manifest.json" name)" 'Desktop|Desktop'
+    "$(field "${d}/web/named2/manifest.json" name)" 'Desktop: named2|named2'
   run build --directory _hdw4s_0 "${d}/web/_hdw4s_0" Desktop \
     || bad 'a pool slot builds' "$(cat "${d}/err")"
   # The record hdw4s-update reads to find a start that straddled a swap: the
@@ -8602,6 +8602,251 @@ echo '== the installed app is never named upstream, on either kind of desktop ==
   page ../elsewhere.json
   run provision named3 && rc=0 || rc=$?
   is 'RED ARM: a page linking a manifest outside its tree is refused' "${rc}" '1'
+)
+
+echo '== the installed app takes the name and icon it is given, and gives them back =='
+# HDW4S_APP_NAME and HDW4S_APP_ICON (owner, 2026-12-18): several desktops installed as
+# apps on one device are told apart by name and icon. Asserted on what a browser reads --
+# the manifest the page links, the files it names, the page's own icons -- and on the gated
+# page staying byte for byte what it was when the settings change under a running desktop.
+# The renderer is the one the package depends on; this fails rather than skips without it.
+(
+  d="$(mktemp -d)"; trap 'rm -rf "${d}"' EXIT
+  tool="${ROOT}/hdw4s-app-icon"
+  mkdir -p "${d}/cache/9.9.9/web" "${d}/web" "${d}/run" "${d}/etc"
+  pkg="${d}/cache/9.9.9/web"
+  printf '9.9.9\n' > "${d}/cache/9.9.9/web.verified"
+  printf '#!/bin/sh\necho 9.9.9-1\n' > "${d}/dpkgq"; chmod +x "${d}/dpkgq"
+  printf '%s' '{"name":"Selkies","short_name":"Selkies","icons":[{"src":"icon-512.png","type":"image/png","sizes":"512x512"}],"start_url":"."}' \
+    > "${pkg}/manifest.json"
+  printf '<html><head><title>Selkies</title><link rel="apple-touch-icon" href="icon-512.png"><link rel="manifest" href="manifest.json" crossorigin="use-credentials"><link rel="icon" type="image/png" href="icon.png"></head><body><script type="module" src="./x.js"></script></body></html>' \
+    > "${pkg}/index.html"
+  : > "${pkg}/x.js"
+  # Upstream's icons, as real PNGs of upstream's sizes, so "given back" can be compared.
+  "${tool}" render "${pkg}/icon.png" 180 circle '#000000' || bad 'the renderer draws (is gir1.2-rsvg-2.0 installed?)'
+  "${tool}" render "${pkg}/icon-512.png" 512 circle '#000000'
+  run() {
+    HDW4S_SELKIES_CACHE="${d}/cache" HDW4S_DPKG_QUERY="${d}/dpkgq" HDW4S_WEBROOT_DIR="${d}/web" \
+    HDW4S_INCARNATION_DIR="${d}/run" HDW4S_ETCDIR="${d}/etc" "${ROOT}/hdw4s-webroot" "$@" >/dev/null 2>"${d}/err"
+  }
+  m() { python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2" 2>&1; }
+  px() { python3 -c 'import struct,sys; b=open(sys.argv[1],"rb").read(24); print("%dx%d" % struct.unpack(">II", b[16:24]) if b[:8]==b"\x89PNG\r\n\x1a\n" else "not a PNG")' "$1"; }
+
+  # Nothing set: today's names, upstream's icons, untouched.
+  run provision ann || bad 'a named desktop provisions' "$(cat "${d}/err")"
+  is 'with nothing set, the app is "Desktop: <desktop>"' "$(m "${d}/web/ann/manifest.json" 'm["name"]+"|"+m["short_name"]')" 'Desktop: ann|ann'
+  is 'and its icon is upstream'"'"'s' "$(m "${d}/web/ann/manifest.json" 'm["icons"][0]["src"]')" 'icon-512.png'
+  cmp -s "${pkg}/icon.png" "${d}/web/ann/icon.png" && ok 'and so is the tab'"'"'s' || bad 'and so is the tab'"'"'s'
+
+  # Set, the way "hdw4s set" writes it: a quote inside a name is the hard case.
+  HDW4S_ETCDIR="${d}/etc" HDW4S_WEBROOT_DIR="${d}/web" "${ROOT}/hdw4s" set "HDW4S_APP_NAME=Ann's desk" \
+    'HDW4S_APP_ICON=hazard' 'HDW4S_APP_LETTERS=A<&' >/dev/null 2>"${d}/err" ||
+    bad 'hdw4s set takes the app settings' "$(cat "${d}/err")"
+  mv "${d}/etc/hdw4s.conf" "${d}/etc/ann.conf"
+  run provision ann || bad 'a named desktop with an icon provisions' "$(cat "${d}/err")"
+  is 'the app takes the name, quote and all' "$(m "${d}/web/ann/manifest.json" 'm["name"]+"|"+m["short_name"]')" "Ann's desk|Ann's desk"
+  is 'and three icons a browser can install, under names that change with the picture' \
+    "$(m "${d}/web/ann/manifest.json" '" ".join(i["purpose"]+":"+i["sizes"] for i in m["icons"])')" \
+    'any:192x192 any:512x512 maskable:512x512'
+  first="$(m "${d}/web/ann/manifest.json" 'm["icons"][2]["src"]')"
+  is 'each is a PNG of the size it says' "$(px "${d}/web/${first:+ann/}${first}")" '512x512'
+  is 'the tab'"'"'s icon is the same picture, at upstream'"'"'s size' "$(px "${d}/web/ann/icon.png")" '180x180'
+  cmp -s "${pkg}/icon.png" "${d}/web/ann/icon.png" && bad 'the tab'"'"'s icon changed' || ok 'the tab'"'"'s icon changed'
+  run check "${d}/web/ann" && ok 'the tree still passes its own check' || bad 'the tree still passes its own check' "$(cat "${d}/err")"
+
+  # Changed under a running desktop: the manifest and icons follow, the gated page does not.
+  page="$(sha256sum < "${d}/web/ann/index.html")"
+  printf "HDW4S_APP_LETTERS=Zoë\n" >> "${d}/etc/ann.conf"
+  run identity ann || bad 'identity applies to a live tree' "$(cat "${d}/err")"
+  second="$(m "${d}/web/ann/manifest.json" 'm["icons"][2]["src"]')"
+  [ "${second}" != "${first}" ] && ok 'a new picture gets a new name (Chrome never refetches an old one)' \
+    || bad 'a new picture gets a new name' "${first}"
+  [ ! -e "${d}/web/ann/${first}" ] && ok 'and the old file is gone' || bad 'and the old file is gone'
+  is 'the gated page is not touched' "$(sha256sum < "${d}/web/ann/index.html")" "${page}"
+
+  # Taken away: everything upstream's again, from its own copy.
+  printf 'HDW4S_APP_ICON=upstream\n' >> "${d}/etc/ann.conf"
+  run identity ann || bad 'identity goes back' "$(cat "${d}/err")"
+  is 'back to upstream'"'"'s icons in the manifest' "$(m "${d}/web/ann/manifest.json" 'm["icons"]')" \
+    "[{'src': 'icon-512.png', 'type': 'image/png', 'sizes': '512x512'}]"
+  cmp -s "${pkg}/icon.png" "${d}/web/ann/icon.png" && ok 'and the tab'"'"'s icon, byte for byte' || bad 'and the tab'"'"'s icon, byte for byte'
+  is 'and no app icon left behind' "$(find "${d}/web/ann" -name 'app-icon-*' | wc -l)" '0'
+
+  # A hand-edited value that does not check is said and dropped; the desktop still starts.
+  printf 'HDW4S_APP_ICON=nosuch\n' > "${d}/etc/ann.conf"
+  run provision ann && ok 'a bad icon setting does not stop a start' || bad 'a bad icon setting does not stop a start' "$(cat "${d}/err")"
+  has 'and it is said' "$(cat "${d}/err")" 'ignoring HDW4S_APP_ICON'
+
+  # The pool: its own file, every seat.
+  printf 'HDW4S_APP_NAME=Scratch\nHDW4S_APP_ICON=dice\n' > "${d}/etc/_hdw4s_pool.conf"
+  run build --directory _hdw4s_0 "${d}/web/_hdw4s_0" Desktop || bad 'a seat builds' "$(cat "${d}/err")"
+  is 'a seat takes the pool'"'"'s name' "$(m "${d}/web/_hdw4s_0/manifest.json" 'm["name"]')" 'Scratch'
+  is 'and its icon' "$(m "${d}/web/_hdw4s_0/manifest.json" 'len(m["icons"])')" '3'
+
+  # Refused at "set", where the administrator is.
+  for v in HDW4S_APP_ICON=nosuch HDW4S_APP_LETTERS=abcd HDW4S_APP_COLOR=mauve 'HDW4S_APP_LETTERS=a b' HDW4S_APP_NAME=; do
+    HDW4S_ETCDIR="${d}/etc" HDW4S_WEBROOT_DIR="${d}/web" "${ROOT}/hdw4s" set "${v}" >/dev/null 2>&1 \
+      && bad "${v} refused" || ok "${v} refused"
+  done
+
+  # RED ARM: the letters are XML-escaped into the drawing. Without that, "A<&" is not a
+  # drawing at all -- and an occupant-chosen string would be markup.
+  sed 's/escape(s)))$/s))/' "${tool}" > "${d}/noescape"
+  python3 -I "${d}/noescape" render "${d}/x.png" 48 monogram '' '' 'A<&' 2>/dev/null && rc=0 || rc=$?
+  [ "${rc}" -ne 0 ] && ok 'RED ARM: unescaped letters break the drawing' || bad 'RED ARM: unescaped letters break the drawing'
+  python3 -I "${tool}" render "${d}/x.png" 48 monogram '' '' 'A<&' && ok 'and escaped they draw' || bad 'and escaped they draw'
+
+  # Every design draws, in its own colours and with letters, inside the safe zone's canvas.
+  n=0
+  for des in $("${tool}" designs | cut -d' ' -f1); do
+    "${tool}" render "${d}/x.png" 64 "${des}" '' '' 'Ab' 2>/dev/null && [ "$(px "${d}/x.png")" = 64x64 ] || bad "design ${des} draws"
+    n=$((n + 1))
+  done
+  [ "${n}" -ge 30 ] && ok "all ${n} designs draw" || bad 'the design list is short' "${n}"
+)
+
+echo '== the icon picker'"'"'s answer is data: checked, shown, and applied only on a yes =='
+# "hdw4s icons --pick" runs its window as a desktop's user and reads the choice back as root.
+# What it reads came from a program root does not control, so only the five app settings pass,
+# each checked; nothing is written without a yes. The window itself is driven on a private X
+# server in the live tier only; here its output is given.
+( set +e; sandbox; . "${SB}/setup.sh"
+  . "${SB}/lib.sh"
+  trap - ERR
+  export HDW4S_WEBROOT_DIR="${SB}/web"; mkdir -p "${HDW4S_WEBROOT_DIR}"
+  me="$(id -un)"; f="${SB}/etc/${me}.conf"
+  pick_out() { printf 'HDW4S_APP_NAME=%s\nHDW4S_APP_ICON=%s\nHDW4S_APP_COLOR=\nHDW4S_APP_ACCENT=\nHDW4S_APP_LETTERS=%s\n' "$@"; }
+  take() {  # $1 the answer typed, $2 the picker's output, then what is set now
+    local a="$1" c="$2"; shift 2
+    ( icons_take_choice "${me}" "${c}" "$@" <<<"${a}" ) 2>&1
+  }
+
+  out="$(take n "$(pick_out '' cat Zo)")"
+  has 'what would change is shown' "${out}" 'HDW4S_APP_ICON=cat'
+  [ ! -e "${f}" ] && ok 'and a no writes nothing' || bad 'and a no writes nothing' "$(cat "${f}")"
+  take y "$(pick_out "Zoë's" cat Zo)" >/dev/null
+  is 'a yes writes the choice' "$(grep -c '^HDW4S_APP_ICON=cat$\|^HDW4S_APP_LETTERS=Zo$' "${f}")" '2'
+  has 'a name with a quote survives the file' "$("${ROOT}/hdw4s-app-icon" current "${f}")" "HDW4S_APP_NAME=Zoë's"
+  has 'the same choice again changes nothing' "$(take y "$(pick_out "Zoë's" cat Zo)" HDW4S_APP_NAME="Zoë's" HDW4S_APP_ICON=cat HDW4S_APP_LETTERS=Zo)" 'nothing changed'
+  take y "$(pick_out "Zoë's" '' Zo)" HDW4S_APP_NAME="Zoë's" HDW4S_APP_ICON=cat HDW4S_APP_LETTERS=Zo >/dev/null
+  is 'choosing upstream'"'"'s icon unsets the design' "$("${ROOT}/hdw4s-app-icon" current "${f}" | grep -c ICON=)" '0'
+
+  # RED ARM for the filter: a setting that is not an app setting, and one that does not check.
+  before="$(cat "${f}")"
+  out="$(take y "$(printf 'HDW4S_APP_ICON=dice\nHDW4S_AUTH=none\n')")"
+  has 'a line that is not an app setting is refused' "${out}" 'not an app setting'
+  is 'and nothing of that answer is written' "$(cat "${f}")" "${before}"
+  out="$(take y "$(pick_out '' nosuch '')")"
+  has 'a design that does not exist is refused' "${out}" 'nothing changed'
+  is 'and nothing is written' "$(cat "${f}")" "${before}"
+  out="$(take y 'HDW4S_APP_ICON')"
+  has 'a line with no value is refused' "${out}" 'without a value'
+
+  # The pool's choice goes to the pool's file.
+  ( icons_take_choice --pool "$(pick_out '' dice Lab)" <<<y ) >/dev/null 2>&1
+  has 'the pool'"'"'s choice lands in its own file' "$(cat "$(pool_conf)" 2>/dev/null)" 'HDW4S_APP_ICON=dice'
+
+  # Only root opens it, and never on a visitor's desktop.
+  out="$( (id() { [ "${1:-}" = -u ] && echo 1000 || command id "$@"; }; icons_pick "${me}") 2>&1)"
+  has 'only root may run the picker' "${out}" 'only root'
+  printf '7000 _hdw4s_1 ephemeral nobody\n' > "${SLOTS}"
+  out="$( (id() { [ "${1:-}" = -u ] && echo 0 || command id "$@"; }; icons_pick --pool _hdw4s_1) 2>&1)"
+  has 'it is never shown on a visitor'"'"'s desktop' "${out}" 'show the picker on one of your own'
+  out="$( (id() { [ "${1:-}" = -u ] && echo 0 || command id "$@"; }; icons_pick --pool) 2>&1)"
+  has 'the pool'"'"'s picker needs a desktop named to show it on' "${out}" 'needs a desktop of yours'
+)
+
+echo '== the reverse proxy hands a browser the manifest hdw4s writes, name intact =='
+# Selkies 2.3 answers /manifest.json itself and puts its ui_title, which hdw4s pins to
+# "Desktop", over the name in it, so the name and icon an administrator sets reach a
+# browser only through the proxy's location (owner, 2026-12-18: no patch to Selkies).
+# A fixed copy of that location hid the defect in 2.8; reading the file on disk proves
+# nothing about what is served. So the block "hdw4s proxy" prints is run, in a real
+# nginx, unprivileged on a loopback port, both ways it can be used: the alias (nginx on
+# this machine) and the pasted copy (nginx elsewhere), and what comes back is compared
+# with the file. Skipped, saying so, where nginx is not installed; CI installs it.
+( set +e; sandbox; . "${SB}/setup.sh"
+  me="$(id -un)"
+  printf '%s\n' "0 ${me}" > "${SLOTS}"
+  export HDW4S_WEBROOT_DIR="${SB}/web"
+  mkdir -p "${SB}/web/${me}"
+  # The hard name: a quote of each kind, a "$" that nginx would expand, a backslash and
+  # letters outside ASCII.
+  write() { python3 -c 'import json,os,sys; p=sys.argv[1]; open(p+".t","w").write(json.dumps({"name":sys.argv[2],"short_name":"z","icons":[{"src":"icon-512.png","sizes":"512x512"}]})); os.replace(p+".t",p)' "${SB}/web/${me}/manifest.json" "$1"; }
+  # shellcheck disable=SC2016  # the "$host" is the point: nginx would expand it
+  hard='Zoë'"'"'s "$host" \n desk ☕'
+  write "${hard}"
+  out="$( ( cmd_proxy "${me}" ) 2>&1 )"; rc=$?
+  is 'the proxy block is printed' "${rc}" '0'
+  has 'it answers /manifest.json' "${out}" 'location = /manifest.json {'
+  has 'from the file hdw4s writes, when nginx is on this machine' "${out}" "alias ${SB}/web/${me}/manifest.json;"
+  has 'and a copy for nginx on another one' "${out}" "# return 200 '"
+  out2="$( ( rm -f "${SB}/web/${me}/manifest.json"; cmd_proxy "${me}" ) 2>&1 )"
+  has 'with no file yet, it says to start the desktop first' "${out2}" "start ${me} once"
+  write "${hard}"
+
+  NG=(
+    'nginx serves the file through the alias, name and all'
+    'and as a manifest'
+    'a later change shows without a reload'
+    'the pasted copy serves the same name'
+    'RED ARM: a copy that is plain JSON does not'
+  )
+  if ! command -v nginx >/dev/null 2>&1 && [ ! -x /usr/sbin/nginx ]; then
+    for n in "${NG[@]}"; do skip "${n}" 'nginx is not installed here'; done
+  else
+    nginx="$(command -v nginx || echo /usr/sbin/nginx)"
+    block="$(printf '%s\n' "${out}" | sed -n '/location = \/manifest.json {/,/^    }/p')"
+    copy="$(printf '%s\n' "${block}" | sed -n 's/^ *# \(return 200 .*\)$/\1/p')"
+    # The obvious copy: the file, with only its ' escaped so nginx can read it at all.
+    plain="return 200 '$(sed "s/'/\\\\'/g" "${SB}/web/${me}/manifest.json")';"
+    alias_block="$(printf '%s\n' "${block}" | grep -v '^ *#')"
+    # The line put in place of the alias, by awk with the text as data: a sed replacement
+    # reads \u (and & and \\) itself, which is the very thing under test.
+    swap() { printf '%s\n' "${alias_block}" | L="$1" awk '/^ *alias /{print "        " ENVIRON["L"]; next} {print}'; }
+    port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+    mkdir -p "${SB}/ng/logs"
+    cat > "${SB}/ng/nginx.conf" <<NGINX
+daemon off;
+pid ${SB}/ng/nginx.pid;
+error_log stderr;
+events {}
+http {
+  access_log off;
+  client_body_temp_path ${SB}/ng/b; proxy_temp_path ${SB}/ng/p; fastcgi_temp_path ${SB}/ng/f;
+  uwsgi_temp_path ${SB}/ng/u; scgi_temp_path ${SB}/ng/s;
+  server { listen 127.0.0.1:${port};
+${alias_block}
+  }
+  server { listen 127.0.0.1:$((port + 1));
+$(swap "${copy}")
+  }
+  server { listen 127.0.0.1:$((port + 2));
+$(swap "${plain}")
+  }
+}
+NGINX
+    "${nginx}" -p "${SB}/ng" -c "${SB}/ng/nginx.conf" -e stderr 2>"${SB}/ng/err" &
+    ngpid=$!
+    for _ in $(seq 50); do
+      curl -s -o /dev/null "http://127.0.0.1:${port}/" && break; sleep 0.1
+    done
+    name() { python3 -c 'import json,sys; print(json.loads(sys.stdin.buffer.read())["name"])' 2>&1; }
+    get() { curl -s "http://127.0.0.1:$1/manifest.json"; }
+    is "${NG[0]}" "$(get "${port}" | name)" "$(printf '%s' "${hard}")"
+    is "${NG[1]}" "$(curl -s -o /dev/null -w '%{content_type}' "http://127.0.0.1:${port}/manifest.json")" 'application/manifest+json'
+    write 'Ann, renamed'
+    is "${NG[2]}" "$(get "${port}" | name)" 'Ann, renamed'
+    is "${NG[3]}" "$(get $((port + 1)) | name)" "$(printf '%s' "${hard}")"
+    # Seen answering, so the arm is about what nginx did to the name and not a server that
+    # never started (which is how this arm first passed).
+    code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$((port + 2))/manifest.json")"
+    [ "${code}" = 200 ] && [ "$(get $((port + 2)) | name)" != "$(printf '%s' "${hard}")" ] && ok "${NG[4]}" ||
+      bad "${NG[4]}" "status ${code}: the plain copy came back intact, or was not served"
+    [ "$(get "${port}" | name)" = 'Ann, renamed' ] || bad 'nginx kept answering' "$(cat "${SB}/ng/err")"
+    kill "${ngpid}" 2>/dev/null; wait "${ngpid}" 2>/dev/null
+    ! grep -q emerg "${SB}/ng/err" || bad 'nginx read the configuration' "$(head -3 "${SB}/ng/err")"
+  fi
 )
 
 echo '== our own pages carry the session page'"'"'s icon, and ask for nothing =='

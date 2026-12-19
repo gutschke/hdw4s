@@ -1616,18 +1616,26 @@ lockdown=(
   # server alone; pinned, because GNOME is this session's desktop.
   --wm='false|locked'
   --desktop='false|locked'
-  # Branding, partially. This names the sidebar heading and nothing else.
+  # Branding: this names the sidebar heading -- and, below, more than that.
   #
-  # The browser TAB and an installed app are named by the web root below, which
+  # The browser TAB and an installed app are named by the web root, which
   # EVERY session gets -- named desktops too, since the gate became universal --
   # and without which it does not start: hdw4s-gate-index writes the title
   # element and inlines hdw4s-title.js, which keeps the client's own word out of
   # the tab, and hdw4s-webroot rewrites the manifest the page links. There used
   # to be a sentence here saying a session with no web root keeps the packaged
   # manifest and reads "Selkies"; no such session exists any more, and the
-  # sentence was being read as a live gap. An administrator who wants each
-  # named desktop told apart serves a manifest of their own at the proxy (the
-  # "hdw4s proxy" sample does), and the title keeper reads its name.
+  # sentence was being read as a live gap.
+  #
+  # BUT THIS SETTING NAMES THE APP TOO. Selkies 2.3 answers /manifest.json
+  # itself, from the web root's file with name and short_name replaced by
+  # ui_title whenever one is given (static_files.rs, manifest()), so every
+  # desktop's manifest as served says "Desktop". Left off, the sidebar would say
+  # "Selkies"; a blank value counts as left off. So it stays, and the manifest
+  # hdw4s writes reaches a browser another way: "hdw4s proxy" prints a location
+  # for it, and hdw4s-demux answers the pool's. Owner, 2026-12-18: no patch to
+  # Selkies for this; the lasting fix is upstream leaving a web root's own name
+  # alone.
   --ui-title=Desktop
 )
 

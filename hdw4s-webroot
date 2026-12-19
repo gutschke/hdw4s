@@ -49,6 +49,7 @@ usage: hdw4s-webroot build     [--directory] <instance> <web-root> [<session nam
        hdw4s-webroot check     <web-root> [<instance>]
        hdw4s-webroot gate      <instance>
        hdw4s-webroot announced-gate <instance>
+       hdw4s-webroot identity  [--directory] <instance>
 
   --directory   this instance is reached through a door that ALSO serves
                 /sessions/, the session directory, so the boot card may offer a
@@ -78,6 +79,41 @@ packaged_web() {
     "${HDW4S_SELKIES_CACHE:-/var/lib/hdw4s/selkies}" "${v}"
 }
 
+# The files a desktop's app settings are read from, machine-wide first: a named desktop's
+# own, or the pool's, which every seat and the authoring desktop read. The same order the
+# session units read them in.
+app_confs() {
+  local etc="${HDW4S_ETCDIR:-/etc/hdw4s}"
+  if [ "$1" = 'yes' ]; then
+    printf '%s\n' "${etc}/hdw4s.conf" "${etc}/_hdw4s_pool.conf"
+  else
+    printf '%s\n' "${etc}/hdw4s.conf" "${etc}/${2}.conf"
+  fi
+}
+
+# Apply HDW4S_APP_* to a web root that is ALREADY SERVING, for "hdw4s set": the manifest and
+# the icons only. The gated page itself is never touched here -- the 2.3 client reloads when
+# its page changes, which would move a running desktop's visitor onto a page built for a
+# server it is not talking to (see "slot" below) -- so this is safe under a running desktop,
+# and the next start rebuilds the whole tree from the same settings anyway.
+cmd_identity() {
+  local directory='no'
+  if [ "${1:-}" = '--directory' ]; then directory='yes'; shift; fi
+  local inst="$1" root src lock was
+  root="${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}/${inst}"
+  # Not built yet, or built before this existed: its next start does it.
+  [ -s "${root}/hdw4s-app-defaults" ] || return 0
+  src="$(packaged_web)" || die 'no verified web client for the installed Selkies'
+  lock="$(dirname "${root}")/.hdw4s-webroot.lock"
+  was="$(umask)"; umask 077
+  exec 9>"${lock}" || die 'could not open the build lock'
+  umask "${was}"
+  flock 9 || die 'could not take the build lock'
+  local confs
+  mapfile -t confs < <(app_confs "${directory}" "${inst}")
+  "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon" apply "${root}" "${src}" "${confs[@]}"
+}
+
 cmd_build() {
   # PASSED BY THE CALLER, NOT LOOKED UP HERE, and that is deliberate. The slot
   # table already has three parsers that agree by coincidence, and a fourth one
@@ -89,6 +125,10 @@ cmd_build() {
   local directory='no'
   if [ "${1:-}" = '--directory' ]; then directory='yes'; shift; fi
   local inst="$1" root="$2" name="${3:-Desktop}" src
+  # The installed app's names when HDW4S_APP_NAME is not set: a named desktop's own
+  # name (what "hdw4s proxy" used to serve), a seat's plain word.
+  local app_name="Desktop: ${inst}" app_short="${inst}"
+  [ "${directory}" = 'no' ] || { app_name="${name}"; app_short="${name}"; }
   src="$(packaged_web)" || die 'no verified web client for the installed Selkies'
   [ -d "${src}" ] || die "verified web client not found at '${src}'"
   [ -r "${src}/index.html" ] || die "no index.html in '${src}'"
@@ -178,12 +218,13 @@ cmd_build() {
     "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-gate-index" \
       "${src}/index.html" "${stage}/index.html" || die 'could not build the gated index'
 
-  # THE INSTALLED APP'S NAME, and the one the tab starts from. Both come from the web
-  # manifest: a browser names an installed app after its "name"/"short_name", and the
+  # THE INSTALLED APP'S NAME AND ICON, and the name the tab starts from. Both come from the
+  # web manifest: a browser names an installed app after its "name"/"short_name", and the
   # title keeper hdw4s-gate-index inlines reads "name" for the tab. Upstream's says
   # "Selkies", which the owner ruled must never reach the people using this -- they do
-  # not know that product is there -- so every manifest the page LINKS is rewritten
-  # with this session's name, for named desktops and the pool alike.
+  # not know that product is there -- so every manifest the page LINKS is rewritten, for
+  # named desktops and the pool alike: with HDW4S_APP_NAME and HDW4S_APP_ICON where they
+  # are set, and otherwise with the names below and upstream's icon.
   #
   # WHICH FILE IS DERIVED FROM THE PAGE, not assumed to be manifest.json. A browser
   # installs whatever <link rel="manifest"> names, so a rename upstream would leave
@@ -195,33 +236,19 @@ cmd_build() {
   # tree about to be served would put upstream's name on the visitor's shelf. A page
   # that links NO manifest is not refused: nothing can be installed from it, so there
   # is no name to get wrong.
-  python3 - "${stage}" "${name}" <<'PY' || die 'could not set the manifest name'
-import json, os, re, sys
-root, name = sys.argv[1], sys.argv[2]
-page = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-linked = []
-for tag in re.findall(r"<link\b[^>]*>", page, re.I):
-    if not re.search(r"""\brel=["']?[^"'>]*\bmanifest\b""", tag, re.I):
-        continue
-    href = re.search(r"""\bhref=["']?([^"'\s>]+)""", tag, re.I)
-    if not href or re.match(r"^([a-z]+:|//|/)", href.group(1), re.I):
-        sys.exit("hdw4s-webroot: the page links a manifest this tree does not hold: %s"
-                 % tag)
-    path = os.path.normpath(os.path.join(root, href.group(1).split("?")[0]))
-    if not path.startswith(os.path.normpath(root) + os.sep):
-        sys.exit("hdw4s-webroot: the page links a manifest outside its tree: %s" % tag)
-    linked.append(path)
-paths = set(linked)
-if os.path.exists(os.path.join(root, "manifest.json")):
-    paths.add(os.path.join(root, "manifest.json"))
-for p in sorted(paths):
-    with open(p, encoding="utf-8") as f:
-        m = json.load(f)
-    m["name"] = m["short_name"] = name
-    text = json.dumps(m)
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(text)
-PY
+  #
+  # The rules live in hdw4s-app-icon, which "hdw4s set" also runs against a desktop that
+  # is already up (cmd_identity below), so a new name or icon needs no restart. The names
+  # a desktop has when nothing is set are recorded in the tree for that second caller:
+  # "Desktop: <desktop>" for a named one, as "hdw4s proxy" used to serve, and the
+  # pool's plain word for a seat.
+  python3 -c 'import json, sys; json.dump({"name": sys.argv[2], "short_name": sys.argv[3]}, open(sys.argv[1], "w"))' \
+    "${stage}/hdw4s-app-defaults" "${app_name}" "${app_short}" ||
+    die 'could not record the app names'
+  local confs
+  mapfile -t confs < <(app_confs "${directory}" "${inst}")
+  "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon" apply "${stage}" "${src}" "${confs[@]}" ||
+    die 'could not set the app name and icon'
   # The upstream document is the generator's INPUT and is not left where the server can
   # reach it: an ungated copy served beside the gated one hands the next arrival exactly
   # what the gate exists to prevent, to anyone who knows the filename.
@@ -511,5 +538,9 @@ case "$1" in
                      "${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}/${1}" \
                      "${HDW4S_SLOT_LABEL}" ;;
   announced-gate) shift; [ "$#" -ge 1 ] || usage; cmd_announced_gate "$1" ;;
+  identity) shift
+           case "${1:-}" in --directory) [ "$#" -eq 2 ] || usage ;;
+                            *) [ "$#" -eq 1 ] || usage ;; esac
+           cmd_identity "$@" ;;
   *) usage ;;
 esac

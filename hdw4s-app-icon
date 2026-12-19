@@ -1,0 +1,1165 @@
+#!/usr/bin/python3 -I
+"""hdw4s-app-icon -- the name and icon a desktop shows when installed as an app.
+
+usage: hdw4s-app-icon designs
+       hdw4s-app-icon check <KEY> <VALUE>
+       hdw4s-app-icon sheet <FILE.png> [<letters>]
+       hdw4s-app-icon render <FILE.png> <size> <design> [<colour> [<accent> [<letters>]]]
+       hdw4s-app-icon apply <web-root> <packaged-client> <conf>...
+       hdw4s-app-icon current <conf>...
+       hdw4s-app-icon pick <for> <default-name> [<KEY>=<VALUE>...]
+       hdw4s-app-icon nginx <manifest>
+
+A person with several desktops installed as apps on one device tells them apart by the name and
+the icon on the shelf, and until now every desktop had upstream's icon. These settings choose
+both, per desktop (hdw4s set <desktop> ...) or for the pool (hdw4s pool set ...):
+
+    HDW4S_APP_NAME     the app's name (default: "Desktop: <desktop>", or the pool's own word)
+    HDW4S_APP_ICON     a design from "hdw4s icons", or "upstream" (the default)
+    HDW4S_APP_COLOR    its colour: a name from the palette or #RRGGBB
+    HDW4S_APP_ACCENT   its second colour, for designs that have one
+    HDW4S_APP_LETTERS  up to three characters drawn into it
+
+TWO FAMILIES, ON PURPOSE (owner, 2026-12-18). The plain one is a colour tile with one white or
+black symbol and the letters: alike in style, for people who find a uniform shelf easier. The
+varied one is little scenes and bold patterns, light and dark, built to differ from EACH OTHER
+before anything is read -- for people who want "my everyday desktop" and "my throwaway one" to
+look nothing alike. Colour is never the only difference in either: shape and letters carry it
+for a colour-blind eye and at 16 px, where colours blur together.
+
+EVERY DESIGN IS ONE DRAWING FOR BOTH PURPOSES. It fills the square, and everything that matters
+stays within a radius of 200 of 512 about the centre, so ChromeOS's circle crop of the
+"maskable" icon (safe zone: radius 40 % of the width) and the rounded "any" tile show the same
+picture. The tab's icon is the same picture too: the owner's ruling of 2026-09-27 is one icon
+everywhere, never two.
+
+WE DRAW THE SVG; NOTHING ANYBODY TYPED IS EVER PARSED AS ONE. The settings are a design name
+from a fixed list, colours checked against a pattern, and at most three characters that are
+XML-escaped into a <text> element. librsvg renders it as root, at the web-root build, so the
+gated tree stays root's alone: the desktop's occupant cannot write a byte of it.
+
+WHY THE ICON FILES HAVE CHANGING NAMES. Chrome (143/144 on) treats a manifest icon URL as
+immutable: a new picture under the same name is never fetched again, so an installed app keeps
+the old one. The manifest's icons are therefore named after a hash of what they show
+(app-icon-<hash>-512.png). The page's own icons (the tab's, the apple-touch one) keep their
+upstream names, because the gated page names them and is not rebuilt under a running desktop;
+they are overwritten in place, and nginx's "no-cache" makes the browser ask again.
+
+WHAT AN INSTALLED APP DOES WITH A CHANGE IS THE BROWSER'S DECISION. Chrome 144 and later never
+renames or re-icons an app the person installed without asking: the change waits under "Review
+app update" in the app's menu. hdw4s(8) says so.
+
+The renderer is librsvg through GObject introspection (gir1.2-rsvg-2.0, python3-gi), which
+GNOME already brings, and its long-standing pixbuf path, so no cairo bindings are needed.
+"""
+import hashlib
+import json
+import math
+import os
+import re
+import shlex
+import struct
+import sys
+import tempfile
+import unicodedata
+import warnings
+from xml.sax.saxutils import escape
+
+FONT = "Noto Sans, DejaVu Sans, sans-serif"
+KEYS = ("HDW4S_APP_NAME", "HDW4S_APP_ICON", "HDW4S_APP_COLOR", "HDW4S_APP_ACCENT", "HDW4S_APP_LETTERS")
+# Bumped when a drawing changes, so the hashed names change with it and an installed app is
+# offered the new picture.
+DRAWING_VERSION = "1"
+
+PALETTE = {
+    "aubergine": "#772953", "orange": "#E95420", "blue": "#1F4E99", "teal": "#0E7C7B",
+    "green": "#2E7D32", "ochre": "#C99A06", "red": "#B3261E", "slate": "#455A64",
+    "sand": "#E8DCC4", "black": "#1C1C1C", "white": "#F4F4F4",
+}
+
+
+def die(msg, code=1):
+    print("hdw4s-app-icon: %s" % msg, file=sys.stderr)
+    sys.exit(code)
+
+
+# --------------------------------------------------------------------------- colour
+def _rgb(h):
+    return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def mix(a, b, t):
+    return "#%02X%02X%02X" % tuple(round(x + (y - x) * t) for x, y in zip(_rgb(a), _rgb(b)))
+
+
+def shade(c, t):
+    return mix(c, "#000000", t)
+
+
+def tint(c, t):
+    return mix(c, "#FFFFFF", t)
+
+
+def _lum(h):
+    c = [x / 255 for x in _rgb(h)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def ink_for(bg):
+    """White or near-black, whichever contrasts more with BG (WCAG contrast ratio)."""
+    lum = _lum(bg)
+    return "#FFFFFF" if 1.05 / (lum + 0.05) >= (lum + 0.05) / (_lum("#1C1C1C") + 0.05) else "#1C1C1C"
+
+
+def colour(value):
+    """A palette name or #RRGGBB, as #RRGGBB; None if it is neither."""
+    v = (value or "").strip()
+    if v.lower() in PALETTE:
+        return PALETTE[v.lower()]
+    return v.upper() if re.fullmatch(r"#[0-9A-Fa-f]{6}", v) else None
+
+
+# --------------------------------------------------------------------------- lettering
+def text(s, x, y, size, fill, anchor="middle"):
+    """Letters with their visual centre at (x, y): the baseline sits 0.36 em below it."""
+    if not s:
+        return ""
+    return ('<text x="%g" y="%g" font-family="%s" font-weight="700" font-size="%g" fill="%s" '
+            'text-anchor="%s">%s</text>' % (x, y + 0.36 * size, FONT, size, fill, anchor, escape(s)))
+
+
+def glyphs(s):
+    """Characters a reader counts: combining marks ride on the one before them."""
+    return sum(1 for ch in s or "" if not unicodedata.category(ch).startswith("M"))
+
+
+def fit(s, one, width):
+    """ONE for a single character, shrunk so a longer string fits WIDTH (about 0.64 em each)."""
+    n = max(1, glyphs(s))
+    return min(one, width / (0.64 * n)) if n > 1 else one
+
+
+def full(fill):
+    return '<rect width="512" height="512" fill="%s"/>' % fill
+
+
+def poly(n, r, rot=-90):
+    return " ".join("%.1f,%.1f" % (256 + r * math.cos(math.radians(rot + 360 * i / n)),
+                                   256 + r * math.sin(math.radians(rot + 360 * i / n))) for i in range(n))
+
+
+def stars(pts, fill="#FFFFFF"):
+    return "".join('<circle cx="%g" cy="%g" r="%g" fill="%s" opacity="%g"/>' % (x, y, r, fill, o)
+                   for x, y, r, o in pts)
+
+
+# =========================================================================== the plain family
+# One tile colour, one ink (white or black, whichever reads), the letters inside the symbol.
+def u_monitor(t, a, s):
+    k = ink_for(t)
+    return (full(t) +
+            '<rect x="106" y="130" width="300" height="200" rx="22" fill="none" stroke="%s" stroke-width="24"/>'
+            '<rect x="231" y="330" width="50" height="38" fill="%s"/>'
+            '<rect x="171" y="364" width="170" height="22" rx="11" fill="%s"/>' % (k, k, k)
+            + text(s, 256, 230, fit(s, 130, 230), k))
+
+
+def u_window(t, a, s):
+    k = ink_for(t)
+    return (full(t) +
+            '<rect x="106" y="136" width="300" height="240" rx="20" fill="none" stroke="%s" stroke-width="20"/>'
+            '<path d="M106,156 a20,20 0 0 1 20,-20 h260 a20,20 0 0 1 20,20 v40 h-300 z" fill="%s"/>'
+            '<circle cx="138" cy="166" r="9" fill="%s"/><circle cx="166" cy="166" r="9" fill="%s"/>'
+            '<circle cx="194" cy="166" r="9" fill="%s"/>' % (k, k, t, t, t)
+            + text(s, 256, 286, fit(s, 120, 230), k))
+
+
+def u_screen(t, a, s):
+    k = ink_for(t)
+    return (full(t) +
+            '<rect x="96" y="146" width="320" height="220" rx="24" fill="%s"/>'
+            '<rect x="96" y="146" width="320" height="22" fill="%s" opacity=".45"/>'
+            '<rect x="186" y="326" width="140" height="22" rx="11" fill="%s" opacity=".55"/>' % (k, t, t)
+            + text(s, 256, 250, fit(s, 110, 240), t))
+
+
+def u_prompt(t, a, s):
+    k = ink_for(t)
+    s = s[:2] if s else s
+    cur = 198 + 0.74 * 100 * glyphs(s) + 14 if s else 200
+    return (full(t) +
+            '<rect x="96" y="136" width="320" height="240" rx="28" fill="%s"/>'
+            '<polyline points="136,212 178,256 136,300" fill="none" stroke="%s" stroke-width="24" '
+            'stroke-linecap="round" stroke-linejoin="round"/>'
+            '<rect x="%g" y="286" width="44" height="18" rx="4" fill="%s"/>' % (k, t, min(cur, 366), t)
+            + text(s, 198, 256, 100, t, "start"))
+
+
+def u_chip(t, a, s):
+    k = ink_for(t)
+    pins = ""
+    for c in (191, 234, 278, 321):
+        pins += ('<rect x="%g" y="112" width="22" height="50" rx="6" fill="%s"/>'
+                 '<rect x="%g" y="350" width="22" height="50" rx="6" fill="%s"/>'
+                 '<rect x="112" y="%g" width="50" height="22" rx="6" fill="%s"/>'
+                 '<rect x="350" y="%g" width="50" height="22" rx="6" fill="%s"/>'
+                 % (c - 11, k, c - 11, k, c - 11, k, c - 11, k))
+    return (full(t) + pins + '<rect x="150" y="150" width="212" height="212" rx="24" fill="%s"/>' % k
+            + text(s, 256, 256, fit(s, 120, 180), t))
+
+
+def u_browser(t, a, s):
+    k = ink_for(t)
+    return (full(t) +
+            '<rect x="100" y="150" width="312" height="226" rx="18" fill="none" stroke="%s" stroke-width="20"/>'
+            '<path d="M116,160 v-26 a18,18 0 0 1 18,-18 h88 a18,18 0 0 1 18,18 v26 z" fill="%s"/>'
+            '<rect x="126" y="186" width="260" height="18" rx="9" fill="%s"/>' % (k, k, k)
+            + text(s, 256, 296, fit(s, 110, 240), k))
+
+
+def u_ring(t, a, s):
+    k = ink_for(t)
+    return (full(t) + '<circle cx="256" cy="256" r="160" fill="none" stroke="%s" stroke-width="44"/>' % k
+            + text(s, 256, 256, fit(s, 140, 220), k))
+
+
+def u_signal(t, a, s):
+    # No letters: there is no room for them that the arcs do not cross.
+    k = ink_for(t)
+    arcs = "".join('<path d="M176,%g A%g,%g 0 0 1 %g,336" fill="none" stroke="%s" stroke-width="28" '
+                   'stroke-linecap="round"/>' % (336 - r, r, r, 176 + r, k) for r in (78, 130, 182))
+    return full(t) + '<circle cx="176" cy="336" r="30" fill="%s"/>' % k + arcs
+
+
+def u_house(t, a, s):
+    k = ink_for(t)
+    return (full(t) +
+            '<path d="M256,92 L428,236 H84 Z" fill="%s" stroke="%s" stroke-width="16" stroke-linejoin="round"/>'
+            '<rect x="126" y="226" width="260" height="178" rx="10" fill="%s"/>' % (k, k, k)
+            + text(s, 256, 318, fit(s, 120, 220), t))
+
+
+def u_server(t, a, s):
+    k = ink_for(t)
+    out = full(t)
+    for y in (118, 196):
+        out += ('<rect x="116" y="%g" width="280" height="62" rx="14" fill="%s"/>'
+                '<circle cx="152" cy="%g" r="10" fill="%s"/><rect x="300" y="%g" width="70" height="12" rx="6" '
+                'fill="%s" opacity=".6"/>' % (y, k, y + 31, t, y + 25, t))
+    return out + text(s, 256, 336, fit(s, 110, 260), k)
+
+
+def u_monogram(t, a, s):
+    return full(t) + text(s or "?", 256, 256, fit(s, 260, 340), ink_for(t))
+
+
+def u_person(t, a, s):
+    k = ink_for(t)
+    badge = ('<circle cx="352" cy="352" r="72" fill="%s"/><circle cx="352" cy="352" r="62" fill="%s"/>' % (t, k)
+             + text(s, 352, 352, fit(s, 80, 104), t)) if s else ""
+    return (full(t) + '<circle cx="256" cy="186" r="74" fill="%s"/>'
+            '<path d="M120,404 C120,300 190,276 256,276 C322,276 392,300 392,404 Z" fill="%s"/>' % (k, k) + badge)
+
+
+def u_card(t, a, s):
+    k = ink_for(t)
+    return (full(t) +
+            '<rect x="96" y="146" width="320" height="220" rx="22" fill="none" stroke="%s" stroke-width="18"/>'
+            '<circle cx="176" cy="232" r="30" fill="%s"/>'
+            '<path d="M128,320 C128,282 150,270 176,270 C202,270 224,282 224,320 Z" fill="%s"/>' % (k, k, k)
+            + text(s, 320, 256, fit(s, 110, 150), k))
+
+
+def u_gear(t, a, s):
+    k = ink_for(t)
+    pts = []
+    for i in range(36):
+        ang = 2 * math.pi * i / 36 - math.pi / 2
+        r = 180 if i % 4 in (1, 2) else 140
+        pts.append("%.1f,%.1f" % (256 + r * math.cos(ang), 256 + r * math.sin(ang)))
+    return (full(t) + '<path d="M%s Z" fill="%s"/><circle cx="256" cy="256" r="72" fill="%s"/>'
+            % (" L".join(pts), k, t) + text(s, 256, 256, fit(s, 90, 120), k))
+
+
+def u_flask(t, a, s):
+    k = ink_for(t)
+    return (full(t) +
+            '<path d="M214,96 h84 v24 h-12 v86 l94,156 q12,24 -16,24 h-216 q-28,0 -16,-24 l94,-156 v-86 h-12 z" '
+            'fill="%s"/>' % k + text(s, 256, 334, fit(s, 96, 200), t))
+
+
+def u_circle(t, a, s):
+    k = ink_for(t)
+    return full(t) + '<circle cx="256" cy="256" r="184" fill="%s"/>' % k + text(s, 256, 256, fit(s, 170, 270), t)
+
+
+def u_triangle(t, a, s):
+    k = ink_for(t)
+    return (full(t) + '<polygon points="%s" fill="%s" stroke="%s" stroke-width="30" stroke-linejoin="round"/>'
+            % (poly(3, 182), k, k) + text(s, 256, 296, fit(s, 120, 170), t))
+
+
+def u_hexagon(t, a, s):
+    k = ink_for(t)
+    return (full(t) + '<polygon points="%s" fill="%s"/>' % (poly(6, 192), k)
+            + text(s, 256, 256, fit(s, 160, 260), t))
+
+
+def u_diamond(t, a, s):
+    k = ink_for(t)
+    return (full(t) + '<polygon points="%s" fill="%s" stroke="%s" stroke-width="24" stroke-linejoin="round"/>'
+            % (poly(4, 186), k, k) + text(s, 256, 256, fit(s, 140, 200), t))
+
+
+# =========================================================================== the varied family
+# Each draws its own background and uses two colours (primary, accent); others are derived.
+def v_sunny(p, a, s):
+    sill, letter = shade(p, .35), shade(p, .65)
+    return ('<defs><linearGradient id="win-sky" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="#6FC3F5"/><stop offset="1" stop-color="#D9F2FF"/></linearGradient>'
+            '<clipPath id="win-glass"><rect x="146" y="130" width="220" height="210"/></clipPath></defs>'
+            + full(p) +
+            '<rect x="146" y="130" width="220" height="210" fill="url(#win-sky)"/>'
+            '<g clip-path="url(#win-glass)"><circle cx="318" cy="190" r="40" fill="%s"/>'
+            '<ellipse cx="190" cy="352" rx="150" ry="62" fill="#6DBF67"/>'
+            '<ellipse cx="350" cy="370" rx="120" ry="58" fill="#4FA65A"/></g>'
+            '<rect x="136" y="120" width="240" height="230" rx="14" fill="none" stroke="#FFFFFF" stroke-width="20"/>'
+            '<rect x="248" y="120" width="16" height="230" fill="#FFFFFF"/>'
+            '<rect x="136" y="227" width="240" height="16" fill="#FFFFFF"/>'
+            '<rect x="112" y="348" width="288" height="26" rx="8" fill="%s"/>' % (a, sill)
+            + text(s, 256, 414, fit(s, 60, 170), letter))
+
+
+def v_mug(p, a, s):
+    steam = "".join('<path d="M%g,180 c-22,-22 22,-36 0,-62 c-14,-16 0,-30 8,-38" fill="none" stroke="#FFFFFF" '
+                    'stroke-width="13" stroke-linecap="round" opacity=".75"/>' % x for x in (200, 240, 280))
+    return (full(p) + steam +
+            '<ellipse cx="250" cy="392" rx="128" ry="20" fill="%s"/>' % shade(a, .14) +
+            '<path d="M330,232 h18 a46,46 0 0 1 0,92 h-18" fill="none" stroke="%s" stroke-width="26"/>' % a +
+            '<path d="M150,192 H330 V346 a40,40 0 0 1 -40,40 H190 a40,40 0 0 1 -40,-40 Z" fill="%s"/>' % a +
+            '<ellipse cx="240" cy="192" rx="90" ry="16" fill="#5A3A22" stroke="%s" stroke-width="6"/>' % shade(a, .12)
+            + text(s, 240, 292, fit(s, 92, 150), p))
+
+
+def v_mountains(p, a, s):
+    return ('<defs><linearGradient id="mtn-sky" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/></linearGradient></defs>'
+            % (tint(a, .45), a)
+            + '<rect width="512" height="512" fill="url(#mtn-sky)"/>'
+            '<circle cx="300" cy="270" r="70" fill="#FFFFFF" opacity=".85"/>'
+            '<path d="M0,320 L96,236 L170,292 L252,196 L334,282 L410,222 L512,300 V512 H0 Z" fill="%s"/>'
+            '<path d="M0,372 L118,282 L206,350 L300,262 L400,356 L512,306 V512 H0 Z" fill="%s"/>'
+            '<path d="M0,424 Q130,350 256,404 T512,388 V512 H0 Z" fill="%s"/>' % (tint(p, .35), p, shade(p, .45))
+            + text(s, 256, 150, fit(s, 72, 200), shade(p, .5)))
+
+
+def v_rack(p, a, s):
+    units = ""
+    ys = (172, 230, 288) if s else (172, 230, 288, 346)
+    for i, y in enumerate(ys):
+        units += ('<rect x="192" y="%g" width="128" height="44" rx="6" fill="#34475C"/>'
+                  '<circle cx="210" cy="%g" r="7" fill="%s"/><circle cx="232" cy="%g" r="7" fill="%s"/>'
+                  % (y, y + 22, a, y + 22, "#FFB020" if i == 1 else shade(a, .45)))
+        units += "".join('<rect x="262" y="%g" width="44" height="5" rx="2" fill="#22303F"/>' % (y + d)
+                         for d in (13, 20, 27))
+    label = ('<rect x="192" y="346" width="128" height="54" rx="6" fill="#141C26"/>'
+             + text(s, 256, 373, fit(s, 40, 110), a)) if s else ""
+    return ('<defs><linearGradient id="rack-sky" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/></linearGradient></defs>'
+            % (shade(p, .2), tint(p, .22))
+            + '<rect width="512" height="512" fill="url(#rack-sky)"/>'
+            + stars([(110, 140, 3, .9), (160, 92, 2, .7), (420, 260, 2.5, .8), (96, 250, 2, .6), (404, 338, 2, .6),
+                     (214, 110, 2, .7), (300, 86, 3, .9), (446, 190, 2, .7), (130, 330, 2, .5)])
+            + '<path d="M376,108 A40,40 0 0 0 376,188 A52,52 0 0 1 376,108 Z" fill="#F6F1D5"/>'
+            '<ellipse cx="256" cy="520" rx="380" ry="118" fill="%s"/>' % shade(p, .55)
+            + '<rect x="176" y="150" width="160" height="268" rx="12" fill="#26313F" stroke="#445468" '
+            'stroke-width="6"/>' + units + label)
+
+
+def v_planet(p, a, s):
+    bands = ('<g clip-path="url(#pl-ball)">'
+             '<rect x="140" y="190" width="240" height="24" fill="%s"/>'
+             '<rect x="140" y="242" width="240" height="12" fill="%s"/>'
+             '<rect x="140" y="290" width="240" height="30" fill="%s"/>'
+             '<circle cx="216" cy="216" r="120" fill="#FFFFFF" opacity=".12"/></g>'
+             % (shade(a, .16), shade(a, .08), shade(a, .2)))
+    ring = '<ellipse cx="256" cy="256" rx="192" ry="46" fill="none" stroke="%s" stroke-width="16"%s/>'
+    return ('<defs><radialGradient id="pl-space" cx=".5" cy=".42" r=".7">'
+            '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/></radialGradient>'
+            '<clipPath id="pl-ball"><circle cx="256" cy="256" r="108"/></clipPath>'
+            '<clipPath id="pl-front"><rect x="0" y="256" width="512" height="256"/></clipPath></defs>'
+            % (tint(p, .18), shade(p, .35))
+            + '<rect width="512" height="512" fill="url(#pl-space)"/>'
+            + stars([(100, 130, 3, .9), (150, 400, 2, .6), (410, 120, 2.5, .8), (420, 380, 2, .7),
+                     (330, 70, 2, .6), (80, 290, 2, .5), (200, 70, 2, .6), (440, 260, 2, .5)])
+            + '<g transform="rotate(-18 256 256)">' + ring % (tint(a, .55), "")
+            + '<circle cx="256" cy="256" r="108" fill="%s"/>' % a + bands
+            + ring % (tint(a, .55), ' clip-path="url(#pl-front)"') + '</g>'
+            + text(s, 256, 256, fit(s, 104, 170), ink_for(a)))
+
+
+def v_lighthouse(p, a, s):
+    stripes = "".join('<rect x="200" y="%g" width="112" height="46" fill="%s"/>'
+                      % (206 + 46 * i, a if i % 2 == 0 else "#FFFFFF") for i in range(5))
+    tower = "228,392 284,392 272,206 240,206"
+    return ('<defs><linearGradient id="lh-sky" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="%s"/><stop offset=".8" stop-color="%s"/></linearGradient>'
+            '<clipPath id="lh-tower"><polygon points="%s"/></clipPath></defs>'
+            % (shade(p, .15), tint(mix(p, "#FF6F91", .4), .25), tower)
+            + '<rect width="512" height="512" fill="url(#lh-sky)"/>'
+            '<polygon points="256,178 0,96 0,262" fill="#FFF6C2" opacity=".55"/>'
+            '<polygon points="256,178 512,140 512,218" fill="#FFF6C2" opacity=".3"/>'
+            '<path d="M0,372 Q64,356 128,372 T256,372 T384,372 T512,372 V512 H0 Z" fill="#1F3F6E"/>'
+            '<path d="M0,412 Q64,398 128,412 T256,412 T384,412 T512,412 V512 H0 Z" fill="#17305A"/>'
+            '<ellipse cx="256" cy="394" rx="92" ry="24" fill="#2B2B33"/>'
+            '<g clip-path="url(#lh-tower)">' + stripes + '</g>'
+            '<rect x="226" y="196" width="60" height="12" rx="3" fill="#2B2B33"/>'
+            '<rect x="238" y="160" width="36" height="36" fill="#FFE066"/>'
+            '<polygon points="230,162 282,162 256,128" fill="#2B2B33"/>'
+            + text(s, 366, 300, fit(s, 72, 110), shade(p, .45)))
+
+
+def v_cloud(p, a, s):
+    dots = "".join('<circle cx="%g" cy="%g" r="%g" fill="%s"/>' % (x, y, r, a)
+                   for x, y, r in ((236, 350, 11), (276, 382, 9), (236, 410, 7), (276, 432, 5)))
+    puffs = ('<circle cx="190" cy="250" r="62"/><circle cx="270" cy="210" r="82"/>'
+             '<circle cx="345" cy="256" r="55"/><rect x="128" y="246" width="274" height="74" rx="37"/>')
+    return ('<defs><linearGradient id="cl-sky" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/></linearGradient></defs>'
+            % (p, tint(p, .4))
+            + '<rect width="512" height="512" fill="url(#cl-sky)"/>'
+            '<g fill="#000000" opacity=".08" transform="translate(6,10)">' + puffs + '</g>'
+            '<g fill="#FFFFFF">' + puffs + '</g>'
+            + dots + text(s, 266, 262, fit(s, 96, 200), shade(p, .35)))
+
+
+def v_hazard(p, a, s):
+    flask = "M232,116 h48 v18 h-6 v70 l78,128 q12,22 -14,22 h-164 q-26,0 -14,-22 l78,-128 v-70 h-6 z"
+    return ('<defs><pattern id="hz-stripes" patternUnits="userSpaceOnUse" width="80" height="80" '
+            'patternTransform="rotate(45)"><rect width="40" height="80" fill="%s"/>'
+            '<rect x="40" width="40" height="80" fill="#1C1C1C"/></pattern>'
+            '<clipPath id="hz-flask"><path d="%s"/></clipPath></defs>' % (p, flask)
+            + '<rect width="512" height="512" fill="url(#hz-stripes)"/>'
+            '<circle cx="256" cy="256" r="178" fill="#F7F4EA" stroke="#1C1C1C" stroke-width="10"/>'
+            '<path d="%s" fill="#FFFFFF"/>' % flask
+            + '<g clip-path="url(#hz-flask)">'
+            '<path d="M100,276 Q140,262 180,276 T260,276 T340,276 T420,276 V420 H100 Z" fill="%s"/>' % a
+            + '<circle cx="214" cy="336" r="9" fill="%s"/><circle cx="300" cy="310" r="7" fill="%s"/>'
+            '<circle cx="250" cy="296" r="5" fill="%s"/></g>' % ((tint(a, .5),) * 3)
+            + '<path d="%s" fill="none" stroke="#1C1C1C" stroke-width="12" stroke-linejoin="round"/>' % flask
+            + '<circle cx="266" cy="96" r="9" fill="%s"/><circle cx="246" cy="76" r="6" fill="%s"/>' % (a, a)
+            + text(s, 256, 320, fit(s, 56, 124), ink_for(a)))
+
+
+def v_boat(p, a, s):
+    return (full(tint(p, .8)) +
+            '<circle cx="380" cy="128" r="30" fill="#FFFFFF" opacity=".9"/>'
+            '<path d="M0,346 Q64,330 128,346 T256,346 T384,346 T512,346 V512 H0 Z" fill="%s"/>' % p +
+            '<polygon points="256,128 256,304 160,304" fill="%s"/>' % a +
+            '<polygon points="256,128 352,304 256,304" fill="%s"/>' % shade(a, .12) +
+            '<polygon points="130,300 382,300 338,380 174,380" fill="%s"/>' % shade(a, .05) +
+            '<polygon points="130,300 256,300 256,380 174,380" fill="%s"/>' % a +
+            '<path d="M0,384 Q64,368 128,384 T256,384 T384,384 T512,384 V512 H0 Z" fill="%s"/>' % shade(p, .2)
+            + text(s, 256, 336, fit(s, 50, 170), shade(p, .25)))
+
+
+def v_dice(p, a, s):
+    pips = [(196, 196), (316, 196), (196, 316), (316, 316)] + ([] if s else [(256, 256)])
+    return (full(p) + '<g transform="rotate(-12 256 256)">'
+            '<rect x="160" y="162" width="220" height="220" rx="42" fill="%s"/>' % shade(p, .3) +
+            '<rect x="146" y="146" width="220" height="220" rx="42" fill="#FFFFFF"/>'
+            + "".join('<circle cx="%g" cy="%g" r="21" fill="%s"/>' % (x, y, a) for x, y in pips)
+            + text(s, 256, 256, fit(s, 84, 116), a) + '</g>')
+
+
+def v_bubbles(p, a, s):
+    out = []
+    for x, y, r in ((228, 256, 104), (362, 168, 48), (372, 334, 36), (140, 140, 30),
+                    (156, 376, 24), (300, 404, 16), (424, 252, 14), (106, 262, 12)):
+        a0, a1, rr = math.radians(200), math.radians(250), r * .72
+        hl = ('<path d="M%.1f,%.1f A%.1f,%.1f 0 0 1 %.1f,%.1f" fill="none" stroke="#FFFFFF" '
+              'stroke-width="%.1f" stroke-linecap="round" opacity=".85"/>'
+              % (x + rr * math.cos(a0), y + rr * math.sin(a0), rr, rr,
+                 x + rr * math.cos(a1), y + rr * math.sin(a1), max(2.5, r * .09)))
+        out.append('<circle cx="%g" cy="%g" r="%g" fill="url(#bb-film)" stroke="#FFFFFF" '
+                   'stroke-opacity=".7" stroke-width="%g"/>' % (x, y, r, max(2.5, r * .05)) + hl)
+    return ('<defs><radialGradient id="bb-sea" cx=".5" cy=".35" r=".75">'
+            '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="%s"/></radialGradient>'
+            '<radialGradient id="bb-film" cx=".5" cy=".5" r=".5" fx=".35" fy=".3">'
+            '<stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>'
+            '<stop offset=".72" stop-color="#FFFFFF" stop-opacity=".06"/>'
+            '<stop offset="1" stop-color="%s" stop-opacity=".55"/></radialGradient></defs>'
+            % (tint(p, .2), shade(p, .4), a)
+            + '<rect width="512" height="512" fill="url(#bb-sea)"/>' + "".join(out)
+            + text(s, 228, 256, fit(s, 96, 150), "#FFFFFF"))
+
+
+def v_cat(p, a, s):
+    k, pink = "#23212B", "#E58FA0"
+    whisk = "".join('<path d="M%g,%g L%g,%g" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" '
+                    'opacity=".45"/>' % w for w in ((206, 330, 112, 314), (206, 342, 116, 352),
+                                                   (306, 330, 400, 314), (306, 342, 396, 352)))
+    tag = ('<circle cx="256" cy="402" r="38" fill="%s" stroke="%s" stroke-width="5"/>' % (a, shade(a, .35))
+           + text(s, 256, 402, fit(s, 42, 58), k)) if s else ""
+    return (full(p) +
+            '<polygon points="128,214 146,98 226,162" fill="%s"/><polygon points="384,214 366,98 286,162" '
+            'fill="%s"/>' % (k, k) +
+            '<polygon points="148,194 156,130 202,166" fill="%s"/><polygon points="364,194 356,130 310,166" '
+            'fill="%s"/>' % ((mix(k, pink, .45),) * 2) +
+            '<ellipse cx="256" cy="276" rx="142" ry="118" fill="%s"/>' % k +
+            '<ellipse cx="204" cy="258" rx="30" ry="34" fill="%s"/><ellipse cx="308" cy="258" rx="30" ry="34" '
+            'fill="%s"/>' % (a, a) +
+            '<ellipse cx="204" cy="258" rx="8" ry="28" fill="%s"/><ellipse cx="308" cy="258" rx="8" ry="28" '
+            'fill="%s"/>' % (k, k) +
+            '<path d="M244,306 h24 l-12,14 z" fill="%s"/>' % pink +
+            '<path d="M256,320 q-10,16 -26,10 M256,320 q10,16 26,10" fill="none" stroke="%s" stroke-width="4" '
+            'stroke-linecap="round" opacity=".6"/>' % pink + whisk + tag)
+
+
+def v_split(p, a, s):
+    def fig(fill):
+        return (text(s, 256, 256, fit(s, 290, 340), fill) if s
+                else '<circle cx="256" cy="256" r="140" fill="%s"/>' % fill)
+    return ('<defs><clipPath id="sp-a"><polygon points="0,0 512,0 0,512"/></clipPath>'
+            '<clipPath id="sp-b"><polygon points="512,0 512,512 0,512"/></clipPath></defs>'
+            '<polygon points="0,0 512,0 0,512" fill="%s"/><polygon points="512,0 512,512 0,512" fill="%s"/>'
+            % (p, a) + '<g clip-path="url(#sp-a)">' + fig(a) + '</g><g clip-path="url(#sp-b)">' + fig(p) + '</g>')
+
+
+def v_target(p, a, s):
+    return (full(a) + '<circle cx="256" cy="256" r="204" fill="%s"/><circle cx="256" cy="256" r="152" '
+            'fill="%s"/><circle cx="256" cy="256" r="100" fill="%s"/>' % (p, a, p)
+            + (text(s, 256, 256, fit(s, 108, 160), ink_for(p)) if s
+               else '<circle cx="256" cy="256" r="44" fill="%s"/>' % a))
+
+
+def v_checker(p, a, s):
+    disc = ('<circle cx="256" cy="256" r="120" fill="%s" stroke="%s" stroke-width="14"/>' % (p, a)
+            + text(s, 256, 256, fit(s, 120, 180), ink_for(p))) if s else ""
+    return ('<defs><pattern id="ck-sq" patternUnits="userSpaceOnUse" width="128" height="128">'
+            '<rect width="128" height="128" fill="%s"/><rect width="64" height="64" fill="%s"/>'
+            '<rect x="64" y="64" width="64" height="64" fill="%s"/></pattern></defs>' % (p, a, a)
+            + '<rect width="512" height="512" fill="url(#ck-sq)"/>' + disc)
+
+
+def v_sunburst(p, a, s):
+    rays, n = [], 18
+    for i in range(0, n, 2):
+        t0, t1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+        rays.append('<polygon points="256,256 %.1f,%.1f %.1f,%.1f"/>'
+                    % (256 + 420 * math.cos(t0), 256 + 420 * math.sin(t0),
+                       256 + 420 * math.cos(t1), 256 + 420 * math.sin(t1)))
+    return (full(p) + '<g fill="%s">' % mix(p, a, .3) + "".join(rays) + '</g>'
+            + '<circle cx="256" cy="256" r="%g" fill="%s"/>' % (120 if s else 92, a)
+            + text(s, 256, 256, fit(s, 110, 176), ink_for(a)))
+
+
+# name: (family, function, default colour, default accent, what it is)
+DESIGNS = {
+    "monitor":    ("plain",  u_monitor,  "#772953", None, "a desktop: a monitor, letters on its screen"),
+    "window":     ("plain",  u_window,   "#772953", None, "a desktop: an application window"),
+    "screen":     ("plain",  u_screen,   "#772953", None, "a desktop: a screen with a top bar and a dock"),
+    "prompt":     ("plain",  u_prompt,   "#1C1C1C", None, "Linux in a browser: a shell prompt (two letters)"),
+    "chip":       ("plain",  u_chip,     "#0E7C7B", None, "Linux in a browser: a processor"),
+    "browser":    ("plain",  u_browser,  "#1F4E99", None, "Linux in a browser: a browser window"),
+    "ring":       ("plain",  u_ring,     "#455A64", None, "remote access: a ring"),
+    "signal":     ("plain",  u_signal,   "#E95420", None, "remote access: signal arcs (no letters)"),
+    "house":      ("plain",  u_house,    "#2E7D32", None, "a device's public face: a house"),
+    "server":     ("plain",  u_server,   "#455A64", None, "a device's public face: a server"),
+    "monogram":   ("plain",  u_monogram, "#772953", None, "a person: the letters alone"),
+    "person":     ("plain",  u_person,   "#C99A06", None, "a person: head and shoulders, letters on a badge"),
+    "card":       ("plain",  u_card,     "#1F4E99", None, "a person: an identity card"),
+    "gear":       ("plain",  u_gear,     "#455A64", None, "what it is for: a gear"),
+    "flask":      ("plain",  u_flask,    "#B3261E", None, "what it is for: a flask"),
+    "circle":     ("plain",  u_circle,   "#772953", None, "a plain shape: a circle"),
+    "triangle":   ("plain",  u_triangle, "#E95420", None, "a plain shape: a triangle"),
+    "hexagon":    ("plain",  u_hexagon,  "#0E7C7B", None, "a plain shape: a hexagon"),
+    "diamond":    ("plain",  u_diamond,  "#1F4E99", None, "a plain shape: a diamond"),
+    "sunny":      ("varied", v_sunny,      "#F6D8AE", "#FFB703", "everyday: a window onto a sunny day"),
+    "mug":        ("varied", v_mug,        "#C8553D", "#FFF4E0", "everyday: a steaming mug"),
+    "mountains":  ("varied", v_mountains,  "#2E6E4E", "#FFC48A", "everyday: hills under a low sun"),
+    "rack":       ("varied", v_rack,       "#0E1A33", "#3CF08A", "remote: a server rack under a night sky"),
+    "planet":     ("varied", v_planet,     "#15121F", "#F2A541", "remote: a ringed planet"),
+    "lighthouse": ("varied", v_lighthouse, "#3A4E8C", "#D62839", "remote: a lighthouse at dusk"),
+    "cloud":      ("varied", v_cloud,      "#3D8FE0", "#FFD23F", "remote: a cloud"),
+    "hazard":     ("varied", v_hazard,     "#FFC400", "#5BE33B", "throwaway: a flask in hazard stripes"),
+    "boat":       ("varied", v_boat,       "#1E88A8", "#FFFFFF", "throwaway: a paper boat"),
+    "dice":       ("varied", v_dice,       "#FF006E", "#1D1D1D", "throwaway: a die"),
+    "bubbles":    ("varied", v_bubbles,    "#073B3A", "#FF6FB5", "throwaway: soap bubbles"),
+    "cat":        ("varied", v_cat,        "#FFB4A2", "#C6E35A", "a person: a cat, letters on its tag"),
+    "split":      ("varied", v_split,      "#023E8A", "#FFD60A", "a person: big letters on a diagonal split"),
+    "target":     ("varied", v_target,     "#C1121F", "#FDF0D5", "a pattern: concentric rings"),
+    "checker":    ("varied", v_checker,    "#1B1B1B", "#F2F2F2", "a pattern: a checkerboard"),
+    "sunburst":   ("varied", v_sunburst,   "#7B2CBF", "#FFD166", "a pattern: rays around a disc"),
+}
+
+
+def document(design, colour1=None, colour2=None, letters="", purpose="any", size=512):
+    """The SVG for DESIGN. "any" cuts the square to a rounded tile; "maskable" is the full square."""
+    _family, fn, c1, c2, _what = DESIGNS[design]
+    body = fn(colour1 or c1, colour2 or c2 or ink_for(colour1 or c1), letters or "")
+    if purpose == "any":
+        body = ('<defs><clipPath id="hdw4s-tile"><rect width="512" height="512" rx="104"/></clipPath></defs>'
+                '<g clip-path="url(#hdw4s-tile)">' + body + '</g>')
+    elif purpose == "circle":  # what a launcher that crops "maskable" to a circle shows; the picker's only
+        body = ('<defs><clipPath id="hdw4s-tile"><circle cx="256" cy="256" r="256"/></clipPath></defs>'
+                '<g clip-path="url(#hdw4s-tile)">' + body + '</g>')
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 512 512">%s</svg>'
+            % (size, size, body))
+
+
+def render(svg_text, path):
+    """Rasterise SVG_TEXT (its width/height say the size) into the PNG file PATH."""
+    pixbuf(svg_text).savev(path, "png", [], [])
+
+
+def pixbuf(svg_text):
+    """SVG_TEXT drawn, as a GdkPixbuf: the one place anything is drawn, for the files and the picker."""
+    import gi
+    gi.require_version("Rsvg", "2.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    with warnings.catch_warnings():
+        # Rsvg.Handle.get_pixbuf is deprecated in favour of a cairo surface, which would need
+        # the python cairo bindings as one more dependency for the same pixels.
+        warnings.simplefilter("ignore")
+        from gi.repository import Rsvg
+        pb = Rsvg.Handle.new_from_data(svg_text.encode("utf-8")).get_pixbuf()
+    if pb is None:
+        raise RuntimeError("librsvg drew nothing")
+    return pb
+
+
+# --------------------------------------------------------------------------- the settings
+def check(key, value):
+    """None when VALUE is a valid KEY, else why not."""
+    if key == "HDW4S_APP_NAME":
+        if not value.strip() or len(value) > 60:
+            return "takes a name of 1 to 60 characters"
+        if any(unicodedata.category(ch).startswith("C") for ch in value):
+            return "cannot contain control characters"
+    elif key == "HDW4S_APP_ICON":
+        if value != "upstream" and value not in DESIGNS:
+            return "takes \"upstream\" or a design from \"hdw4s icons\", not '%s'" % value
+    elif key in ("HDW4S_APP_COLOR", "HDW4S_APP_ACCENT"):
+        if colour(value) is None:
+            return "takes a colour such as %s or #772953, not '%s'" % (", ".join(sorted(PALETTE)), value)
+    elif key == "HDW4S_APP_LETTERS":
+        if glyphs(value) > 3:
+            return "takes at most three characters, not '%s'" % value
+        if any(unicodedata.category(ch)[0] in "CZ" for ch in value):
+            return "takes letters, digits or signs, without spaces or control characters"
+    else:
+        return "is not a setting of this tool"
+    return None
+
+
+def read_settings(paths):
+    """The app settings from shell-style KEY=VALUE files, later files winning.
+
+    Read, never run: each value is split with shlex, which understands the quoting "hdw4s set"
+    writes ('It'\\''s'), and a line that does not parse is skipped rather than guessed at."""
+    out = {}
+    pat = re.compile(r"^\s*(%s)=(.*)$" % "|".join(KEYS))
+    for p in paths:
+        try:
+            with open(p, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in lines:
+            m = pat.match(line)
+            if not m:
+                continue
+            try:
+                words = shlex.split(m.group(2), comments=True)
+            except ValueError:
+                continue
+            out[m.group(1)] = " ".join(words)
+    # A value that does not check is dropped with a word, so a hand-edited file cannot break a
+    # desktop's start over its icon.
+    for k in list(out):
+        if out[k] == "":
+            del out[k]
+            continue
+        why = check(k, out[k])
+        if why:
+            print("hdw4s-app-icon: ignoring %s: it %s" % (k, why), file=sys.stderr)
+            del out[k]
+    return out
+
+
+# --------------------------------------------------------------------------- the web root
+def png_size(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+        if head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+            w, h = struct.unpack(">II", head[16:24])
+            if 16 <= w <= 1024 and w == h:
+                return w
+    except OSError:
+        pass
+    return None
+
+
+def linked(page, rel, root):
+    """Local hrefs of the <link> tags in PAGE whose rel has the token REL, as paths inside ROOT
+    (None for one that points elsewhere). Tokens, not a pattern: "apple-touch-icon" is not
+    "icon", and a regular expression with word boundaries says it is."""
+    out = []
+    for tag in re.findall(r"<link\b[^>]*>", page, re.I):
+        m = re.search(r"""\brel=(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag, re.I)
+        if not m or rel not in (m.group(1) or m.group(2) or m.group(3) or "").lower().split():
+            continue
+        href = re.search(r"""\bhref=["']?([^"'\s>]+)""", tag, re.I)
+        if not href or re.match(r"^([a-z]+:|//|/)", href.group(1), re.I):
+            out.append((tag, None))
+            continue
+        path = os.path.normpath(os.path.join(root, href.group(1).split("?")[0]))
+        out.append((tag, path if path.startswith(os.path.normpath(root) + os.sep) else None))
+    return out
+
+
+def write_atomic(path, data):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".hdw4s-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def apply(root, src, confs):
+    """Give the web root ROOT its app name and icon, from the settings in CONFS.
+
+    Every manifest the page LINKS is written from upstream's copy in SRC, so applying again --
+    or going back to "upstream" -- needs nothing but this run. The names a desktop has when
+    nothing is set come from hdw4s-app-defaults, which hdw4s-webroot writes at each build."""
+    page = open(os.path.join(root, "index.html"), encoding="utf-8").read()
+    manifests = []
+    for tag, path in linked(page, "manifest", root):
+        if path is None:
+            die("the page links a manifest this tree does not hold: %s" % tag)
+        manifests.append(path)
+    if os.path.exists(os.path.join(src, "manifest.json")):
+        manifests.append(os.path.join(root, "manifest.json"))
+    with open(os.path.join(root, "hdw4s-app-defaults"), encoding="utf-8") as f:
+        defaults = json.load(f)
+    s = read_settings(confs)
+    name = s.get("HDW4S_APP_NAME") or defaults["name"]
+    short = s.get("HDW4S_APP_NAME") or defaults["short_name"]
+
+    design = s.get("HDW4S_APP_ICON", "upstream")
+    icons = None
+    if design != "upstream":
+        c1, c2 = colour(s.get("HDW4S_APP_COLOR")), colour(s.get("HDW4S_APP_ACCENT"))
+        letters = s.get("HDW4S_APP_LETTERS", "")
+        tag = hashlib.sha256(json.dumps([DRAWING_VERSION, design, c1, c2, letters]).encode()).hexdigest()[:12]
+        try:
+            want = {}
+            for purpose, size in (("any", 192), ("any", 512), ("maskable", 512)):
+                fn = "app-icon-%s-%s-%d.png" % (tag, purpose, size)
+                want[fn] = document(design, c1, c2, letters, purpose, size)
+            # The page's own icons: the tab's and the apple-touch one, at the size upstream
+            # drew them. Rendered BEFORE anything is replaced, so a renderer that fails leaves
+            # the tree as it was.
+            page_icons = {}
+            for rel, purpose in (("icon", "any"), ("apple-touch-icon", "maskable")):
+                for _tag, path in linked(page, rel, root):
+                    up = os.path.join(src, os.path.relpath(path, root)) if path else None
+                    if up and path.endswith(".png") and os.path.isfile(up):
+                        page_icons[path] = document(design, c1, c2, letters, purpose, png_size(up) or 180)
+            rendered = {}
+            with tempfile.TemporaryDirectory() as tmp:
+                for i, (dest, svg) in enumerate(list(want.items()) + list(page_icons.items())):
+                    out = os.path.join(tmp, "%d.png" % i)
+                    render(svg, out)
+                    rendered[dest] = open(out, "rb").read()
+        except Exception as e:  # noqa: BLE001 -- any failure here keeps upstream's icon
+            print("hdw4s-app-icon: could not draw the icon (%s); keeping upstream's" % e, file=sys.stderr)
+        else:
+            for dest, data in rendered.items():
+                write_atomic(dest if os.sep in dest else os.path.join(root, dest), data)
+            icons = []
+            for fn in want:
+                px = int(fn.rsplit("-", 1)[1][:-len(".png")])
+                icons.append({"src": fn, "type": "image/png", "sizes": "%dx%d" % (px, px),
+                              "purpose": fn.split("-")[3]})
+            keep = set(want)
+    if icons is None:
+        keep = set()
+        # Back to upstream's page icons, from its own copy.
+        for rel in ("icon", "apple-touch-icon"):
+            for _tag, path in linked(page, rel, root):
+                if path:
+                    up = os.path.join(src, os.path.relpath(path, root))
+                    if os.path.isfile(up):
+                        write_atomic(path, open(up, "rb").read())
+    for fn in os.listdir(root):
+        if fn.startswith("app-icon-") and fn.endswith(".png") and fn not in keep:
+            os.unlink(os.path.join(root, fn))
+
+    for path in sorted(set(manifests)):
+        up = os.path.join(src, os.path.relpath(path, root))
+        try:
+            with open(up if os.path.exists(up) else path, encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError) as e:
+            die("the manifest %s cannot be read: %s" % (path, e))
+        m["name"], m["short_name"] = name, short
+        if icons is not None:
+            m["icons"] = icons
+        write_atomic(path, json.dumps(m).encode("utf-8"))
+    return name, design
+
+
+# --------------------------------------------------------------------------- the sheet
+def sheet(path, letters):
+    """Every design, as "hdw4s icons --sheet" shows it: each in its own colours and three
+    others, with LETTERS, plain family first. One SVG, rendered once."""
+    cell, gap, left = 96, 16, 250
+    rows = list(DESIGNS)
+    alts = [("#1F4E99", "#F2C14E"), ("#2E7D32", "#F4F1E8"), ("#E95420", "#1C1C1C"), ("#E8DCC4", "#772953")]
+    w = left + 5 * (cell + gap) + 24
+    h = 70 + len(rows) * (cell + gap) + 30
+    parts = ['<rect width="%d" height="%d" fill="#F3F1EE"/>' % (w, h),
+             '<text x="24" y="44" font-family="%s" font-weight="700" font-size="26" fill="#222">'
+             'hdw4s icons: HDW4S_APP_ICON, _COLOR, _ACCENT, _LETTERS</text>' % FONT]
+    y = 70
+    family = None
+    for n in rows:
+        fam, _fn, _c1, _c2, what = DESIGNS[n]
+        if fam != family:
+            parts.append('<line x1="24" x2="%d" y1="%d" y2="%d" stroke="#D6D1CA" stroke-width="2"/>'
+                         % (w - 24, y - 8, y - 8))
+            family = fam
+        parts.append('<text x="24" y="%d" font-family="%s" font-weight="700" font-size="18" fill="#333">%s'
+                     '</text>' % (y + 30, FONT, escape(n)))
+        parts.append('<text x="24" y="%d" font-family="%s" font-size="12" fill="#666">%s</text>'
+                     % (y + 50, FONT, escape(fam + " family")))
+        parts.append('<text x="24" y="%d" font-family="%s" font-size="12" fill="#666">%s</text>'
+                     % (y + 66, FONT, escape(what[:40])))
+        x = left
+        for c1, c2 in [(None, None)] + alts:
+            inner = document(n, c1, c2 if DESIGNS[n][3] else None, letters, "any", cell)
+            parts.append('<svg x="%d" y="%d" width="%d" height="%d" viewBox="0 0 512 512">%s</svg>'
+                         % (x, y, cell, cell, inner[inner.index(">") + 1:-len("</svg>")]))
+            x += cell + gap
+        y += cell + gap
+    # Ids repeat once per cell; librsvg resolves each url() to the first, which is the same
+    # drawing in another colour -- so make every cell's ids its own.
+    doc = "".join(parts)
+    out, k = [], 0
+    for chunk in re.split(r'(<svg x=)', doc):
+        if chunk == '<svg x=':
+            k += 1
+            out.append(chunk)
+            continue
+        out.append(re.sub(r'(id="|url\(#)([a-z-]+)', lambda m: "%s%s-%d" % (m.group(1), m.group(2), k), chunk)
+                   if k else chunk)
+    render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s</svg>'
+           % (w, h, w, h, "".join(out)), path)
+
+
+# --------------------------------------------------------------------------- the picker
+# "hdw4s icons --pick" (owner, 2026-12-18: the administrator should SEE the choice before making
+# it). A window, run AS THE DESKTOP'S USER on a screen the administrator names as their own
+# ("hdw4s exec -X"), never as root: it can write nothing anywhere. Its only output is the
+# choice, as KEY=VALUE lines on stdout, which root reads back as data, checks with check() and
+# applies after asking on the terminal it was started from. An empty value means "the default".
+def pick(target, default_name, initial):
+    import gi
+    try:
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Gdk", "4.0")
+        from gi.repository import Gdk, GLib, Gtk
+    except (ImportError, ValueError) as e:
+        die("the picker needs GTK 4 (apt package gir1.2-gtk-4.0): %s; "
+            "\"hdw4s icons --sheet\" draws the designs without it" % e, 3)
+
+    st = {"HDW4S_APP_NAME": "", "HDW4S_APP_ICON": "upstream", "HDW4S_APP_COLOR": "",
+          "HDW4S_APP_ACCENT": "", "HDW4S_APP_LETTERS": ""}
+    st.update({k: v for k, v in initial.items() if k in st and v and not check(k, v)})
+    result = {"chosen": False}
+    names = sorted(PALETTE)
+    OWN, OTHER = "the design's own", "other..."
+
+    def texture(svg):  # through PNG bytes: GdkPixbuf textures are deprecated in GTK 4.20
+        _ok, buf = pixbuf(svg).save_to_bufferv("png", [], [])
+        return Gdk.Texture.new_from_bytes(GLib.Bytes.new(buf))
+
+    def picture(size):
+        # An image of a fixed size, drawn at the screen's scale so 16 px is a real 16 px.
+        pic = Gtk.Image(pixel_size=size, halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
+        pic.hdw4s_size = size
+        return pic
+
+    def colours():
+        c1 = colour(st["HDW4S_APP_COLOR"]) if st["HDW4S_APP_COLOR"] else None
+        c2 = colour(st["HDW4S_APP_ACCENT"]) if st["HDW4S_APP_ACCENT"] else None
+        return c1, c2
+
+    def activate(app):
+        win = Gtk.ApplicationWindow(application=app, title="App icon for %s" % target)
+        win.set_default_size(1100, 760)
+        css = Gtk.CssProvider()
+        css.load_from_data(b".hdw4s-light { background: #F4F4F4; padding: 12px; border-radius: 8px; }"
+                           b".hdw4s-dark { background: #1C1C1C; padding: 12px; border-radius: 8px; }"
+                           b".hdw4s-cell { padding: 4px; }", -1)
+        Gtk.StyleContext.add_provider_for_display(win.get_display(), css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + m)(12)
+        win.set_child(outer)
+
+        # The designs, in the chosen colours and letters, so what is compared is what would be shown.
+        grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        scroll.set_child(grid_box)
+        outer.append(scroll)
+        thumbs, buttons, group = {}, {}, [None]
+
+        def add_button(flow, design, label, tip):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            pic = picture(64)
+            box.append(pic)
+            box.append(Gtk.Label(label=label))
+            b = Gtk.ToggleButton()
+            b.set_child(box)
+            b.set_tooltip_text(tip)
+            b.add_css_class("hdw4s-cell")
+            if group[0] is not None:
+                b.set_group(group[0])
+            else:
+                group[0] = b
+            b.connect("toggled", lambda w, d=design: w.get_active() and choose(d))
+            flow.append(b)
+            thumbs[design], buttons[design] = pic, b
+
+        flows = {}
+        for fam, title in (("upstream", "The streaming server's own"),
+                           ("plain", "Plain: one style, a symbol on a colour"),
+                           ("varied", "Varied: scenes and patterns, built to differ")):
+            lab = Gtk.Label(label=title, xalign=0)
+            lab.add_css_class("heading")
+            grid_box.append(lab)
+            flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=12,
+                               homogeneous=True)
+            grid_box.append(flow)
+            flows[fam] = flow
+        add_button(flows["upstream"], "upstream", "upstream", "the icon the streaming server ships")
+        for n, (fam, _fn, _c1, _c2, what) in DESIGNS.items():
+            add_button(flows[fam], n, n, what)
+
+        # The settings, and the chosen icon as a browser shows it.
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        side.set_size_request(380, -1)
+        outer.append(side)
+
+        def row(label, widget):
+            side.append(Gtk.Label(label=label, xalign=0))
+            side.append(widget)
+
+        name = Gtk.Entry(text=st["HDW4S_APP_NAME"], placeholder_text=default_name, max_length=60)
+        row("Name (empty: %s)" % default_name, name)
+        letters = Gtk.Entry(text=st["HDW4S_APP_LETTERS"], placeholder_text="up to three, e.g. Ab")
+        row("Letters drawn into the icon", letters)
+
+        def colour_row(label, key):
+            box = Gtk.Box(spacing=6)
+            dd = Gtk.DropDown.new_from_strings([OWN] + names + [OTHER])
+            btn = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
+            v = st[key]
+            if not v:
+                dd.set_selected(0)
+            elif v.lower() in PALETTE:
+                dd.set_selected(1 + names.index(v.lower()))
+            else:
+                dd.set_selected(len(names) + 1)
+                rgba = Gdk.RGBA()
+                rgba.parse(colour(v))
+                btn.set_rgba(rgba)
+            btn.set_visible(dd.get_selected() == len(names) + 1)
+
+            def changed(*_a):
+                i = dd.get_selected()
+                btn.set_visible(i == len(names) + 1)
+                if i == 0:
+                    st[key] = ""
+                elif i <= len(names):
+                    st[key] = names[i - 1]
+                else:
+                    c = btn.get_rgba()
+                    st[key] = "#%02X%02X%02X" % (round(c.red * 255), round(c.green * 255), round(c.blue * 255))
+                later()
+            dd.connect("notify::selected", changed)
+            btn.connect("notify::rgba", changed)
+            box.append(dd)
+            box.append(btn)
+            row(label, box)
+        colour_row("Colour", "HDW4S_APP_COLOR")
+        colour_row("Second colour (designs that have one)", "HDW4S_APP_ACCENT")
+
+        previews = []
+        for cls, title in (("hdw4s-light", "On a light shelf"), ("hdw4s-dark", "On a dark shelf")):
+            side.append(Gtk.Label(label=title, xalign=0))
+            box = Gtk.Box(spacing=10, valign=Gtk.Align.END)
+            box.add_css_class(cls)
+            for size, purpose in ((16, "any"), (32, "any"), (48, "any"), (96, "any"), (96, "circle")):
+                pic = picture(size)
+                pic.hdw4s_purpose = purpose
+                box.append(pic)
+                previews.append(pic)
+            side.append(box)
+        side.append(Gtk.Label(label="16, 32 and 48 are a tab and a shelf; the circle is how a launcher "
+                                    "that crops to a circle shows it.", xalign=0, wrap=True))
+        why = Gtk.Label(xalign=0, wrap=True)
+        side.append(why)
+        buttons_box = Gtk.Box(spacing=8, halign=Gtk.Align.END, valign=Gtk.Align.END, vexpand=True)
+        cancel = Gtk.Button(label="Cancel")
+        use = Gtk.Button(label="Use these")
+        use.add_css_class("suggested-action")
+        buttons_box.append(cancel)
+        buttons_box.append(use)
+        side.append(buttons_box)
+
+        pending = [0]
+
+        def later(*_a):
+            if not pending[0]:
+                pending[0] = GLib.timeout_add(120, redraw)
+
+        def redraw():
+            pending[0] = 0
+            st["HDW4S_APP_NAME"] = name.get_text().strip()
+            st["HDW4S_APP_LETTERS"] = letters.get_text().strip()
+            problems = ["%s %s" % (k, check(k, v)) for k, v in st.items() if v and check(k, v)]
+            why.set_text("\n".join(problems))
+            use.set_sensitive(not problems)
+            c1, c2 = colours()
+            lt = "" if check("HDW4S_APP_LETTERS", st["HDW4S_APP_LETTERS"] or "A") else st["HDW4S_APP_LETTERS"]
+            k = win.get_scale_factor()
+            for d, pic in thumbs.items():
+                if d != "upstream":
+                    pic.set_from_paintable(texture(document(d, c1, c2, lt, "any", 64 * k)))
+            d = st["HDW4S_APP_ICON"]
+            for pic in previews:
+                if d == "upstream":
+                    pic.clear()
+                else:
+                    pic.set_from_paintable(texture(document(d, c1, c2, lt, pic.hdw4s_purpose,
+                                                            pic.hdw4s_size * k)))
+            if d == "upstream" and not problems:
+                why.set_text("The streaming server's own icon, as today; colours and letters are not used.")
+            return False
+
+        def choose(d):
+            st["HDW4S_APP_ICON"] = d
+            later()
+
+        def done(chosen):
+            result["chosen"] = chosen
+            win.close()
+
+        name.connect("changed", later)
+        letters.connect("changed", later)
+        cancel.connect("clicked", lambda *_a: done(False))
+        use.connect("clicked", lambda *_a: done(True))
+        win.connect("notify::scale-factor", later)
+        buttons[st["HDW4S_APP_ICON"]].set_active(True)
+        redraw()
+        win.present()
+
+    app = Gtk.Application(application_id=None)
+    app.connect("activate", activate)
+    if not Gtk.init_check():
+        die("there is no screen to open the picker on", 3)
+    app.run([])
+    if not result["chosen"]:
+        return 1
+    for k, v in st.items():
+        print("%s=%s" % (k, "" if k == "HDW4S_APP_ICON" and v == "upstream" else v))
+    return 0
+
+
+def nginx_literal(doc):
+    """DOC as JSON in an nginx '...' string that nginx hands on unchanged, for "hdw4s proxy".
+
+    nginx reads a quoted string its own way: it turns \\" \\' \\\\ \\n \\r \\t into the character, and
+    expands $name anywhere, so JSON's own escapes and a $ or ' in a name would reach the browser
+    changed. JSON can write any character as \\uXXXX, which nginx leaves alone; every one of
+    those is written that way, so the name a browser reads is the name that was set."""
+    s = json.dumps(doc, ensure_ascii=True, separators=(",", ":"))
+    s = re.sub(r'\\(["\\/bfnrt])',
+               lambda m: "\\u%04x" % ord(json.loads('"\\%s"' % m.group(1))), s)
+    return "'%s'" % s.replace("$", "\\u0024").replace("'", "\\u0027")
+
+
+def main(argv):
+    if not argv:
+        print(__doc__.split("\n\n")[0].split("\n", 1)[1], file=sys.stderr)
+        return 2
+    cmd, args = argv[0], argv[1:]
+    if cmd == "designs" and not args:
+        for n, (fam, _fn, c1, c2, what) in DESIGNS.items():
+            print("%-11s %-7s %s" % (n, fam, what))
+        return 0
+    if cmd == "check" and len(args) == 2:
+        why = check(*args)
+        if why:
+            print("%s %s" % (args[0], why), file=sys.stderr)
+            return 1
+        if args[0] == "HDW4S_APP_ICON" and args[1] != "upstream":
+            # Drawn once now, so a renderer that is missing or broken is said here, where the
+            # administrator is, and not only in a desktop's start log.
+            with tempfile.TemporaryDirectory() as tmp:
+                try:
+                    render(document(args[1], size=48), os.path.join(tmp, "x.png"))
+                except Exception as e:  # noqa: BLE001
+                    print("HDW4S_APP_ICON: the icon cannot be drawn on this machine: %s" % e, file=sys.stderr)
+                    return 1
+        return 0
+    if cmd == "render" and 3 <= len(args) <= 6:
+        path, size, design = args[0], int(args[1]), args[2]
+        if design not in DESIGNS:
+            die("no design '%s'" % design, 2)
+        c1 = colour(args[3]) if len(args) > 3 and args[3] else None
+        c2 = colour(args[4]) if len(args) > 4 and args[4] else None
+        render(document(design, c1, c2, args[5] if len(args) > 5 else "", "any", size), path)
+        return 0
+    if cmd == "sheet" and 1 <= len(args) <= 2:
+        sheet(args[0], args[1] if len(args) > 1 else "Ab")
+        return 0
+    if cmd == "current" and args:
+        for k, v in read_settings(args).items():
+            print("%s=%s" % (k, v))
+        return 0
+    if cmd == "pick" and len(args) >= 2:
+        initial = dict(a.split("=", 1) for a in args[2:] if "=" in a)
+        return pick(args[0], args[1], initial)
+    if cmd == "nginx" and len(args) == 1:
+        try:
+            with open(args[0], encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError) as e:
+            die("the manifest %s cannot be read: %s" % (args[0], e))
+        print(nginx_literal(doc))
+        return 0
+    if cmd == "apply" and len(args) >= 2:
+        name, design = apply(args[0], args[1], args[2:])
+        print("hdw4s-app-icon: %s: \"%s\", icon %s" % (os.path.basename(args[0].rstrip("/")), name, design))
+        return 0
+    print(__doc__.split("\n\n")[0].split("\n", 1)[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

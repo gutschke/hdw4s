@@ -65,6 +65,9 @@ Depends: ${misc:Depends},
          dconf-cli,
          python3,
          python3-xlib,
+         python3-gi,
+         gir1.2-rsvg-2.0,
+         fonts-dejavu-core,
          xauth,
          xdotool,
          x11-xserver-utils,
@@ -77,7 +80,7 @@ Depends: ${misc:Depends},
          libx11-6,
          libgbm1,
          libegl1
-Recommends: pipewire-pulse, wireplumber, gnome-keyring, pulseaudio-utils
+Recommends: pipewire-pulse, wireplumber, gnome-keyring, pulseaudio-utils, gir1.2-gtk-4.0
 Suggests: msmtp, iptables, xserver-xorg-core, xserver-xorg-video-dummy
 Description: headless GNOME desktop streamed to a web browser
  Gives an existing account on an existing machine a full GNOME desktop that is

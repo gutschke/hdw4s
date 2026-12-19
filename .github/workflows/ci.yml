@@ -43,6 +43,12 @@ jobs:
           # xdg-user-dirs because tests.sh runs the real xdg-user-dirs-update
           # against the guard that keeps it from recreating a home's folders,
           # and fails rather than skips without it.
+          # python3-gi, gir1.2-rsvg-2.0 and fonts-dejavu-core for the same reason:
+          # tests.sh draws the installed app's icons with the renderer the package
+          # depends on (hdw4s-app-icon), and fails rather than skips without it.
+          # nginx because tests.sh runs the /manifest.json location "hdw4s proxy"
+          # prints in a real one, unprivileged on a loopback port; without it
+          # those assertions are skipped, and CI is where they must run.
           #
           # Everything comes from Ubuntu's archive, so the runner image's own
           # packages.microsoft.com sources are set aside first: on 2026-12-13
@@ -61,7 +67,8 @@ jobs:
             if sudo apt-get update -qq &&
                sudo apt-get install -y --no-install-recommends \
                  build-essential debhelper dpkg-dev fakeroot groff-base \
-                 lintian shellcheck ronn xdg-user-dirs; then
+                 lintian shellcheck ronn xdg-user-dirs \
+                 python3-gi gir1.2-rsvg-2.0 fonts-dejavu-core nginx; then
               ok=1
               break
             fi
@@ -108,7 +115,8 @@ jobs:
             sudo apt-get update -qq && \
             sudo apt-get install -y --no-install-recommends \
               build-essential debhelper dpkg-dev fakeroot groff-base \
-              lintian shellcheck ronn xdg-user-dirs && break
+              lintian shellcheck ronn xdg-user-dirs \
+              python3-gi gir1.2-rsvg-2.0 fonts-dejavu-core nginx && break
             echo "apt attempt ${attempt} failed; retrying"
             sleep 5
           done

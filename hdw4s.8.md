@@ -14,6 +14,8 @@ hdw4s(8) -- headless GNOME desktop streamed to a web browser
 `hdw4s` `auth` <instance><br>
 `hdw4s` `noauth` <instance><br>
 `hdw4s` `proxy` <instance><br>
+`hdw4s` `icons` [`--sheet` <file> [<letters>]]<br>
+`hdw4s` `icons` `--pick` <instance>|`--pool` [<desktop>]<br>
 `hdw4s` `set` [<instance>] <KEY>=<VALUE>...<br>
 `hdw4s` `unset` [<instance>] <KEY><br>
 `hdw4s` `seed` <instance> [`--only` <path>]...<br>
@@ -179,6 +181,30 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
     transport and authentication it is set up for. Refused for a seat of the
     ephemeral pool and for the template-authoring slot, which are reached
     through the pool's one hostname: `pool proxy` prints that.
+
+    The block answers `/manifest.json` with the manifest hdw4s writes for the
+    desktop, which carries the name and icon of **THE INSTALLED APP**. Keep that
+    `location`: without it the tab and an installed app are named "Desktop".
+    Where nginx runs on the same machine it reads the file on every request,
+    so a later change needs no edit. A proxy on another machine takes the
+    commented `return` line instead, a copy that is printed again after each
+    change. Blocks printed before 2.9 answer with a fixed copy; replace that
+    `location` with the new one.
+
+  * `icons` [`--sheet` <file> [<letters>]]:
+    List the designs and colours `HDW4S_APP_ICON` and `HDW4S_APP_COLOR` take.
+    With `--sheet`, draw every design into a PNG, with <letters> (default `Ab`)
+    in it, to choose from.
+
+  * `icons --pick` <instance>|`--pool` [<desktop>]:
+    Choose them in a window: every design in the chosen colours and letters,
+    and the choice at the sizes a tab and a shelf show it, on light and dark.
+    The window opens on <desktop>'s screen, by default the one being
+    configured; it must be the administrator's own, and never a visitor's,
+    because whoever is at that screen sees it. It runs as that desktop's user
+    and writes nothing: its choice comes back to the terminal, which shows
+    what would change and applies it after a yes, as `set` would. Needs GTK 4
+    (`gir1.2-gtk-4.0`).
 
   * `pool size` [<N>]:
     With no number, print how many seats the ephemeral pool has, which of them
@@ -757,6 +783,17 @@ belongs to the copy of the streaming server, of which there is one.
     passes `webcam-enabled=false|locked`, refused as the microphone's is; it was
     the default in 2.8 and earlier. Read when a session starts.
 
+  * `HDW4S_APP_NAME`:
+    The name of the app a browser installs from this desktop, and of its tab.
+    Defaults to `Desktop:` <instance>, and for the pool to the plain word
+    `Desktop`. Up to 60 characters.
+
+  * `HDW4S_APP_ICON`, `HDW4S_APP_COLOR`, `HDW4S_APP_ACCENT`, `HDW4S_APP_LETTERS`:
+    The app's icon: `upstream` (the default, the streaming server's own), or a
+    design from `hdw4s icons`; its colour and, for the designs that have one,
+    a second colour, each a name from `hdw4s icons` or `#RRGGBB`; and up to
+    three characters drawn into it. See **THE INSTALLED APP**.
+
   * `SELKIES_VERSION`:
     Pin a Selkies release and stop following upstream.
 
@@ -989,6 +1026,41 @@ administrator rather than something this package should make.
 That split is not a compromise that can be tuned away. Those components conflict
 precisely because they are shared, so the only way to stop the conflict is to
 stop sharing them.
+
+## THE INSTALLED APP
+
+A browser can install a desktop as an app, and a person with several on one
+device tells them apart by the name and the icon on the shelf. Both are set per
+desktop, or for the pool with `hdw4s pool set`:
+
+    hdw4s set alice HDW4S_APP_NAME='Alice at work' HDW4S_APP_ICON=monitor \
+              HDW4S_APP_COLOR=teal HDW4S_APP_LETTERS=W
+    hdw4s pool set HDW4S_APP_ICON=hazard HDW4S_APP_LETTERS=Lab
+
+There are two families of designs. The plain one is a coloured tile with one
+white or black symbol, alike in style. The varied one is small scenes and bold
+patterns, light and dark, drawn to look unlike each other at a glance. In both,
+letters and shape tell icons apart where colour cannot: at the size of a tab,
+and for an eye that does not see the difference. `hdw4s icons --pick` shows
+them in a window and sets the one chosen; `hdw4s icons --sheet` draws them all
+into a file.
+
+The streaming server answers `/manifest.json` itself and names every desktop
+"Desktop" there, so a named desktop's name reaches a browser through the reverse
+proxy: the block `hdw4s proxy` prints answers it with the manifest hdw4s writes.
+Without that `location` the tab and an installed app read "Desktop", never the
+streaming server's own name. The pool needs no proxy step: its router answers
+the pool's manifest and icons itself, from the pool's settings, and a change
+applies at once.
+
+A change applies at once and disturbs no running desktop: the session's
+manifest and icons are rewritten, and its page is not. A proxy on another
+machine holds a copy of the manifest, which `hdw4s proxy` prints again. The tab shows the new
+icon when the page is next loaded. An app already installed is the browser's to
+update, and Chrome asks first: the change waits under "Review app update" in
+the app's menu. The browser looks for a change whenever it loads the desktop's
+page. The icon is drawn by root with librsvg from the settings
+alone; nothing a person uploads is drawn.
 
 ## DISPLAY AND PORT ALLOCATION
 
@@ -1638,6 +1710,10 @@ therefore open every desktop on the machine, so a session refuses to start as on
   * `/run/netns/hdw4s-<instance>`, `/run/hdw4s/net/<instance>/`:
     A running desktop's network namespace, its `resolv.conf`, and a read-only
     view of its socket table that the router reads.
+
+  * `/usr/share/hdw4s/webroot/<instance>/`:
+    The page a desktop is served, rebuilt at each start, with its manifest and
+    the icons drawn for **THE INSTALLED APP** (`app-icon-*.png`).
 
   * `/etc/hdw4s/instances`:
     Slot table mapping instances to ports. Edit with `hdw4s release`, not by

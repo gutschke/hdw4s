@@ -38,7 +38,7 @@ _hdw4s() {
   _init_completion -n = || return
 
   local cmds='list check show exec enable disable release set unset transport auth
-              noauth proxy seed reap keyring pool template lan firewall --version --help'
+              noauth proxy icons seed reap keyring pool template lan firewall --version --help'
   if [ "${cword}" -eq 1 ]; then
     COMPREPLY=($(compgen -W "${cmds}" -- "${cur}"))
     return
@@ -48,6 +48,15 @@ _hdw4s() {
   case "${cmd}" in
     list)
       [ "${n}" -eq 1 ] && COMPREPLY=($(compgen -W '--seats' -- "${cur}")) ;;
+    icons)
+      case "${n}" in
+        1) COMPREPLY=($(compgen -W '--sheet --pick' -- "${cur}")) ;;
+        2) if [ "${COMP_WORDS[COMP_CWORD-1]}" = '--pick' ]; then
+             COMPREPLY=($(compgen -W "--pool $(_hdw4s_instances 2>/dev/null)" -- "${cur}"))
+           else
+             COMPREPLY=($(compgen -f -- "${cur}"))
+           fi ;;
+      esac ;;
     show|disable|release|auth|noauth|proxy|keyring)
       [ "${n}" -eq 1 ] && COMPREPLY=($(compgen -W "$(_hdw4s_instances)" -- "${cur}")) ;;
     exec)    # a running desktop: by name, or (to root) by its visitor's token

@@ -206,6 +206,12 @@ Usage: hdw4s <command> [arguments]
   auth <instance>         require a secret from the proxy as well as an address
   noauth <instance>       stop requiring one, and say what that means
   proxy <instance>        print an nginx configuration for a session
+  icons [--sheet <file.png> [<letters>]]
+                          the designs, colours and letters HDW4S_APP_ICON and
+                          its companions take; --sheet draws them all
+  icons --pick <instance>|--pool [<your desktop>]
+                          choose them in a window on a desktop of yours, see
+                          them as a browser will, and apply them after a y/N
   seed <instance> [--only <path>]...
                           copy existing settings into an isolated profile,
                           once; --only limits the copy to the named
@@ -1784,6 +1790,16 @@ cmd_show() {
   sval="${ssrc%%$'\t'*}"; ssrc="${ssrc#*$'\t'}"
   printf '              %-20s %-22s %s\n' 'HDW4S_LANG' \
     "${sval:-(from /etc/default/locale)}" "${ssrc:-built-in default}"
+  # The installed app's name and icon: read by the web-root build, not by the session, and
+  # with defaults that depend on the desktop, so they are not in the table either.
+  for sk in "HDW4S_APP_NAME:Desktop: ${inst}" 'HDW4S_APP_ICON:upstream' 'HDW4S_APP_COLOR:' \
+            'HDW4S_APP_ACCENT:' 'HDW4S_APP_LETTERS:'; do
+    skey="${sk%%:*}"; sdef="${sk#*:}"
+    ssrc="$(setting_with_source "${inst}" "${skey}" "${sdef}")"
+    sval="${ssrc%%$'\t'*}"; ssrc="${ssrc#*$'\t'}"
+    printf '              %-20s %-22s %s\n' \
+      "${skey}" "${sval:--}" "${ssrc:-built-in default}"
+  done
 
   # Existence, not readability -- the same distinction as has_auth. The file is
   # root-only, so asking whether we can read it answered "no keyring" for every
@@ -2338,6 +2354,11 @@ declare -A SETTABLE=(
   [HDW4S_STARTUP_HOLD]='on|off'
   [HDW4S_ENCODER]='any'
   [SELKIES_VERSION]='any'
+  [HDW4S_APP_NAME]='app'
+  [HDW4S_APP_ICON]='app'
+  [HDW4S_APP_COLOR]='app'
+  [HDW4S_APP_ACCENT]='app'
+  [HDW4S_APP_LETTERS]='app'
 )
 
 # --- the idle window --------------------------------------------------------
@@ -2587,6 +2608,11 @@ check_value() {
             # shellcheck disable=SC2086  # a list of entries, split on purpose
             [ -z "${value}" ] || "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-netns" parse ${value} ||
               die "hdw4s: ${key} takes entries such as 127.0.0.1:25 192.0.2.7:587/tcp mail.example.com, not '${value}'";;
+    # The installed app's name and icon. The grammar is hdw4s-app-icon's, which also reads
+    # these at every web-root build, so the two cannot disagree; for an icon it also draws
+    # one, so a machine that cannot render says so here rather than in a start log.
+    app)    "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon" check "${key}" "${value}" ||
+              die "hdw4s: ${key}: see 'hdw4s icons' for the designs and colours.";;
     any)    :;;
     *)      case "|${rule}|" in
               *"|${value}|"*) :;;
@@ -2757,6 +2783,7 @@ cmd_set() {
     config_write "${file}" "${key}" "$(quote_value "${value}")"
     echo "${file}: ${key}=${value}"
   done
+  app_apply_now "${inst}" "$@"
   set_hint "${inst}" "$@"
 }
 
@@ -2794,7 +2821,36 @@ cmd_unset() {
         '  brought back into agreement with the setting.'
 
   config_comment_out "${file}" "${key}"
+  app_apply_now "${inst}" "${key}="
   set_hint "${inst}" "${key}="
+}
+
+# HDW4S_APP_*, the installed app's name and icon, take effect AT ONCE: hdw4s-webroot
+# rewrites the manifest and the icons of each web root it concerns, and never the gated
+# page, so a running desktop is not disturbed ("hdw4s-webroot identity"). WHO: one
+# desktop, the pool's seats (":pool"), or every desktop when the setting is machine-wide.
+# A failure is said and not fatal: the setting is saved and the next start applies it.
+app_apply_now() {
+  local who="$1" pair any='' dir name flag
+  shift
+  for pair in "$@"; do
+    case "${pair%%=*}" in HDW4S_APP_*) any=1;; esac
+  done
+  [ -n "${any}" ] || return 0
+  for dir in "${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}"/*/; do
+    [ -d "${dir}" ] || continue
+    name="$(basename "${dir}")"
+    flag=''
+    ! ephemeral_shaped "$(type_of "${name}")" || flag='--directory'
+    case "${who}" in
+      '') ;;
+      :pool) [ -n "${flag}" ] || continue ;;
+      *) [ "${name}" = "${who}" ] || continue ;;
+    esac
+    # shellcheck disable=SC2086  # the flag is one word or none
+    "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-webroot" identity ${flag} "${name}" >/dev/null ||
+      echo "  ${name}: could not apply it now; its next start will." >&2
+  done
 }
 
 # Comment KEY out of FILE, keeping the line. The key must already have been
@@ -2821,7 +2877,7 @@ config_comment_out() {
 # files get a reputation for not working.
 set_hint() {
   local inst="$1" pair firewall='' session='' updater='' atenable='' relay='' \
-        atenable2='' atboot='' atedit='' atstart=''
+        atenable2='' atboot='' atedit='' atstart='' app=''
   shift
   for pair in "$@"; do
     case "${pair%%=*}" in
@@ -2863,6 +2919,7 @@ set_hint() {
       # Asked afresh by every start of a visitor's desktop; one that is waiting
       # on the starting page is started again by its next visitor.
       HDW4S_EPHEMERAL_ON_IPTABLES) atstart='yes';;
+      HDW4S_APP_*) app='yes';;
       *) session='yes';;
     esac
   done
@@ -2872,6 +2929,7 @@ set_hint() {
     echo "  Used by the next 'hdw4s template edit'; nothing needs restarting."
   [ -z "${atstart}" ] ||
     echo '  Read by the next start of a visitor'"'"'s desktop; nothing needs restarting.'
+  [ -z "${app}" ] || app_hint "${inst:-<desktop>}"
   [ -z "${firewall}" ] || echo "  Run 'hdw4s firewall --apply' to use it."
   [ -z "${updater}" ] || echo "  Run '/usr/lib/hdw4s/hdw4s-update' to use it."
   [ -z "${atenable}" ] || echo '  Applies to sessions created after this.'
@@ -3620,6 +3678,117 @@ server {
 EOF
 }
 
+# What an installed app's name and icon can be. The settings are described in hdw4s(8),
+# "THE INSTALLED APP"; the designs and the palette belong to hdw4s-app-icon.
+# INST is the desktop, for the reverse proxy's copy of its manifest; none for the pool, whose
+# router answers its manifest itself.
+app_hint() {
+  echo '  Applied now: a page opened from here on shows it. An app installed from this'
+  echo '  desktop asks before it changes (in Chrome, "Review app update" in its menu).'
+  [ -z "${1:-}" ] || {
+    echo '  The name reaches a browser through the reverse proxy'"'"'s /manifest.json. One on'
+    echo "  another machine holds a copy: paste it again from 'hdw4s proxy $1'."
+  }
+}
+
+cmd_icons() {
+  local tool="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon"
+  if [ "$#" -eq 0 ]; then
+    echo 'HDW4S_APP_ICON: upstream (the default), or one of these designs:'
+    "${tool}" designs | sed 's/^/  /'
+    echo
+    echo 'HDW4S_APP_COLOR and HDW4S_APP_ACCENT: #RRGGBB, or one of'
+    echo '  aubergine orange blue teal green ochre red slate sand black white'
+    echo 'HDW4S_APP_LETTERS: up to three characters, drawn into the icon.'
+    echo 'To see them all: hdw4s icons --sheet icons.png'
+    return 0
+  fi
+  [ "$1" = '--pick' ] && { shift; icons_pick "$@"; return; }
+  "${tool}" sheet "$2" ${3:+"$3"} || die "hdw4s: could not draw $2."
+  echo "$2"
+}
+
+# "icons --pick" (owner, 2026-12-18: the administrator should SEE the icon before choosing it).
+# The window is hdw4s-app-icon's, run by "exec -X" AS THE USER of a desktop the administrator
+# names as their own, so nothing on that screen runs as root and nothing there can write a
+# setting: its only output is the choice, on stdout, read back here as data. Never a visitor's
+# desktop, and never one the administrator did not name: a window put on a screen is seen by
+# whoever is at it, and may be somebody else (hdw4s(8), "exec").
+icons_pick() {
+  local who="$1" screen="${2:-}" tool="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon"
+  local label dflt out
+  local -a confs cur
+  [ "$(id -u)" -eq 0 ] || die 'hdw4s: only root may choose a desktop'"'"'s icon'
+  if [ "${who}" = '--pool' ]; then
+    [ -n "${screen}" ] || die 'hdw4s: icons --pick --pool needs a desktop of yours to show the picker on:' \
+      '    hdw4s icons --pick --pool <your desktop>'
+    confs=("${CONF}" "$(pool_conf)"); label='the pool'; dflt='Desktop'
+  else
+    refuse_internal_slot "${who}" set || fail
+    split_instance "${who}" || fail
+    confs=("${CONF}" "$(config_file "${who}")"); label="${who}"; dflt="Desktop: ${who}"
+    screen="${screen:-${who}}"
+  fi
+  ! ephemeral_shaped "$(type_of "${screen}")" ||
+    die "hdw4s: ${screen} is a visitor's desktop or the template's; show the picker on one of your own."
+  mapfile -t cur < <("${tool}" current "${confs[@]}")
+  echo "hdw4s: the picker opens on the screen of ${screen}; choose there. This waits for it." >&2
+  out="$("$0" exec -X "${screen}" -- "${tool}" pick "${label}" "${dflt}" "${cur[@]}")" ||
+    { echo 'hdw4s: nothing was chosen, and nothing changed.' >&2; return 1; }
+  icons_take_choice "${who}" "${out}" "${cur[@]}" </dev/tty
+}
+
+# Apply the picker's CHOICE (KEY=VALUE lines; empty means the default) to WHO, a desktop or
+# --pool, after showing what changes and asking on stdin. The lines come from a program that
+# ran as a desktop's user, so they are data: only the five keys, each value checked here.
+icons_take_choice() {
+  local who="$1" choice="$2" line key value answer tool="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon"
+  shift 2
+  local -A was=()
+  local -a sets=() unsets=()
+  for line in "$@"; do was["${line%%=*}"]="${line#*=}"; done
+  while IFS= read -r line; do
+    [ -n "${line}" ] || continue
+    key="${line%%=*}"; value="${line#*=}"
+    case "${key}" in
+      HDW4S_APP_NAME|HDW4S_APP_ICON|HDW4S_APP_COLOR|HDW4S_APP_ACCENT|HDW4S_APP_LETTERS) ;;
+      *) die "hdw4s: the picker answered something that is not an app setting; nothing changed." ;;
+    esac
+    [ "${line}" != "${key}" ] || die "hdw4s: the picker answered '${key}' without a value; nothing changed."
+    [ "${value}" != "${was[${key}]:-}" ] || continue
+    if [ -z "${value}" ]; then
+      unsets+=("${key}")
+    else
+      "${tool}" check "${key}" "${value}" || die 'hdw4s: nothing changed.'
+      sets+=("${key}=${value}")
+    fi
+  done <<<"${choice}"
+  if [ "${#sets[@]}" -eq 0 ] && [ "${#unsets[@]}" -eq 0 ]; then
+    echo 'hdw4s: that is what is set already; nothing changed.'
+    return 0
+  fi
+  echo "For ${who/#--pool/the pool}:"
+  for line in "${sets[@]}"; do printf '  %s\n' "${line}"; done
+  for key in "${unsets[@]}"; do printf '  %s back to its default\n' "${key}"; done
+  read -r -p 'Apply? [y/N] ' answer || answer=''
+  case "${answer}" in
+    y|Y|yes) ;;
+    *) echo 'hdw4s: nothing changed.'; return 1 ;;
+  esac
+  if [ "${who}" = '--pool' ]; then
+    [ "${#sets[@]}" -eq 0 ] || ( pool_set "${sets[@]}" ) || return 1
+    for key in "${unsets[@]}"; do ( pool_unset "${key}" ) || return 1; done
+  else
+    [ "${#sets[@]}" -eq 0 ] || ( cmd_set "${who}" "${sets[@]}" ) || return 1
+    for key in "${unsets[@]}"; do ( cmd_unset "${who}" "${key}" ) || return 1; done
+  fi
+  # A default chosen for one desktop cannot undo what the machine-wide file sets for all.
+  for key in "${unsets[@]}"; do
+    ! grep -q "^${key}=" "${CONF}" 2>/dev/null ||
+      echo "  ${key} is still set for every desktop, in ${CONF}."
+  done
+}
+
 cmd_proxy() {
   local inst="$1" idx port cred user pw
   refuse_internal_slot "${inst}" proxy || fail
@@ -3668,6 +3837,24 @@ cmd_proxy() {
     }
   fi
 
+  # The manifest: the file, for nginx on this machine; a copy of it for nginx on another one,
+  # which has to be printed again after each change (app_hint says so). A copy is escaped by
+  # hdw4s-app-icon, because nginx reads backslashes and "$" in a quoted string itself.
+  local mfile manifest literal
+  mfile="${HDW4S_WEBROOT_DIR:-/usr/share/hdw4s/webroot}/${inst}/manifest.json"
+  manifest="        alias ${mfile};"
+  if literal="$("${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon" nginx "${mfile}" 2>/dev/null)"; then
+    manifest+="
+        # nginx on ANOTHER machine: this line instead of the alias, a copy of
+        # the file as it is now. Print this block again after each change.
+        # return 200 ${literal};"
+  else
+    manifest+="
+        # nginx on ANOTHER machine needs a copy of that file in place of the
+        # alias line. There is none yet: start ${inst} once, then run
+        # \"hdw4s proxy ${inst}\" again."
+  fi
+
   cat <<EOF
 # nginx configuration for the hdw4s session "${inst}".
 #
@@ -3684,14 +3871,21 @@ server {
 
     # ... your own authentication here: auth_request, OIDC, client certs ...
 
-    # Give this desktop its own name in the browser tab and in an installed
-    # app. The page's title keeper (hdw4s-title.js) names the tab from the
-    # "name" in manifest.json, and a browser names an installed app from it,
-    # so serving a manifest here is the supported way to tell two desktops
-    # apart. The exact match wins over the "location /" below.
+    # THE DESKTOP'S NAME, in the browser tab and in an installed app. Keep
+    # this. The streaming server answers /manifest.json itself and calls every
+    # desktop "Desktop" there; this hands the browser the manifest hdw4s
+    # writes for ${inst} instead, with the name and icon set by
+    # "hdw4s set ${inst} HDW4S_APP_NAME=..." or "hdw4s icons --pick ${inst}".
+    # Without it the app and the tab read "Desktop". A block printed before
+    # 2.9 answered with a fixed copy here: replace that location with this.
+    #
+    # With nginx on the machine that runs hdw4s, it reads the file itself on
+    # every request, so a later change needs no edit and no reload here.
     location = /manifest.json {
-        default_type application/json;
-        return 200 '{"name":"Desktop: ${inst}","short_name":"${inst}","display":"fullscreen","background_color":"#000000","theme_color":"#000000","icons":[{"src":"icon-512.png","type":"image/png","sizes":"512x512"}],"start_url":"."}';
+${manifest}
+        types { }
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache" always;
     }
 
     location / {
@@ -4606,6 +4800,7 @@ pool_set() {
     config_write "${file}" "${key}" "$(quote_value "${value}")"
     echo "${file}: ${key}=${value}"
   done
+  app_apply_now ':pool' "$@"
   pool_hint "$@"
 }
 
@@ -4632,6 +4827,7 @@ pool_unset() {
     return 0
   fi
   config_comment_out "${file}" "${key}"
+  app_apply_now ':pool' "${key}="
   pool_hint "${key}="
 }
 
@@ -4639,9 +4835,11 @@ pool_unset() {
 pool_hint() {
   local pair machine=() desk=''
   for pair in "$@"; do
+    case "${pair%%=*}" in HDW4S_APP_*) continue;; esac
     if [ -n "${POOL_MACHINE[${pair%%=*}]+set}" ]; then machine+=("${pair}"); else desk='yes'; fi
   done
   [ "${#machine[@]}" -eq 0 ] || set_hint '' "${machine[@]}"
+  case " $* " in *' HDW4S_APP_'*) app_hint;; esac
   # NOT "restart": every running desktop of the pool is a visitor's, and ending
   # it is not a configuration step. The unit reads the file as it starts.
   [ -z "${desk}" ] ||
@@ -4671,7 +4869,8 @@ pool_show_all() {
   for sk in "${SESSION_SETTINGS[@]}" 'HDW4S_LANG:' \
             'HDW4S_EPHEMERAL_HOME_SIZE:' 'HDW4S_EPHEMERAL_PROFILE_SIZE:' \
             'HDW4S_EPHEMERAL_SHM_SIZE:' 'HDW4S_EPHEMERAL_BACKGROUND:' \
-            'HDW4S_EPHEMERAL_URL:'; do
+            'HDW4S_EPHEMERAL_URL:' 'HDW4S_APP_NAME:Desktop' 'HDW4S_APP_ICON:upstream' \
+            'HDW4S_APP_COLOR:' 'HDW4S_APP_ACCENT:' 'HDW4S_APP_LETTERS:'; do
     skey="${sk%%:*}"; sdef="${sk#*:}"
     [ -z "${POOL_FIXED[${skey}]+set}" ] || continue
     r="$(pool_setting_with_source "${skey}" "${sdef}")"
@@ -4811,6 +5010,12 @@ cmd_complete() {
         echo "${key}"
       done | sort;;
     values:2)
+      case "$2" in
+        HDW4S_APP_ICON) echo upstream
+                        "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-app-icon" designs 2>/dev/null | cut -d' ' -f1;;
+        HDW4S_APP_COLOR|HDW4S_APP_ACCENT)
+          printf '%s\n' aubergine orange blue teal green ochre red slate sand black white;;
+      esac
       case "${SETTABLE[$2]:-}" in *'|'*) tr '|' '\n' <<<"${SETTABLE[$2]}";; esac;;
     exec:1)
       # What "exec" can enter: the RUNNING desktops by name, and -- to root,
@@ -4848,6 +5053,9 @@ case "${1:-}" in
   noauth)   shift; [ $# -eq 1 ] || usage_error; cmd_noauth "$@";;
   transport) shift; [ $# -eq 2 ] || usage_error; cmd_transport "$@";;
   proxy)    shift; [ $# -eq 1 ] || usage_error; cmd_proxy "$@";;
+  icons)    shift
+            case "$#:${1:-}" in 0:|2:--sheet|3:--sheet|2:--pick|3:--pick) ;; *) usage_error;; esac
+            cmd_icons "$@";;
   set)      shift; cmd_set "$@";;
   unset)    shift; cmd_unset "$@";;
   release)  shift
