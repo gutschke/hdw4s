@@ -8672,6 +8672,7 @@ echo '== the reverse proxy hands a browser the manifest hdw4s writes, name intac
   # The hard name: a quote of each kind, a "$" that nginx would expand, a backslash and
   # letters outside ASCII.
   write() { python3 -c 'import json,os,sys; p=sys.argv[1]; open(p+".t","w").write(json.dumps({"name":sys.argv[2],"short_name":"z","icons":[{"src":"icon-512.png","sizes":"512x512"}]})); os.replace(p+".t",p)' "${SB}/web/${me}/manifest.json" "$1"; }
+  # shellcheck disable=SC2016  # the "$host" is the point: nginx would expand it
   hard='Zoë'"'"'s "$host" \n desk ☕'
   write "${hard}"
   out="$( ( cmd_proxy "${me}" ) 2>&1 )"; rc=$?
