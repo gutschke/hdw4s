@@ -1670,8 +1670,9 @@ therefore open every desktop on the machine, so a session refuses to start as on
   * `/usr/lib/hdw4s/gnome50/`:
     What only GNOME 50 desktops use: the settings of their units, the log out
     button's GNOME Shell extension, and what a named desktop's portal needs: the
-    session bus's guard, the portal backends it may use, and Flatpak's sandbox
-    wrapper (see LIMITATIONS). `hdw4s-gnome50-generator`, a systemd generator,
+    session bus's guard, the portal backends it may use, Flatpak's sandbox
+    wrapper, and the document portal's mount helper and `fusermount3` stand-in
+    (see LIMITATIONS). `hdw4s-gnome50-generator`, a systemd generator,
     puts the settings in force at boot and at every `systemctl daemon-reload` where
     the installed GNOME is 49 or newer, and nowhere else. Do not copy them to `/etc`.
 
@@ -1924,11 +1925,26 @@ style themselves, and plain GTK 4 programs stay light.
 Flatpak starts its sandbox through `/usr/lib/hdw4s/gnome50/hdw4s-bwrap`, because a
 container's `/proc` cannot be mounted again. The sandbox gets the desktop's `/proc`,
 read-only, instead of a new one, and bubblewrap does not switch off user namespaces
-inside it; Flatpak's own seccomp filter still refuses them. A Flatpak application's
-file dialog opens, but the file chosen in it did not reach the application in our
-tests: the document portal needs FUSE, which no desktop has. AppImages unpack
-themselves into the desktop's `/tmp` instead of mounting, for the same reason
-(`APPIMAGE_EXTRACT_AND_RUN=1`).
+inside it; Flatpak's own seccomp filter still refuses them.
+
+A file chosen in a Flatpak application's file dialog reaches it through the
+document portal, a FUSE file system that the application sees at
+`/run/user/<uid>/doc`. The desktop has no `/dev/fuse` and cannot mount, so a
+root helper, `hdw4s-docmount.socket`, makes that one mount in the desktop's own
+`/run/user`, which no other desktop and no login of the same person sees. It
+takes nothing from the caller: the account, the desktop and the namespace are
+read from the calling process, which must be a named desktop's own. Visitors get
+no mount. Only the account itself can read the mount, not root and not other
+accounts. It is detached when the portal ends, and is gone with the desktop.
+Inside a desktop, `fusermount3` is a stand-in that makes this mount and refuses
+every other. On a machine without FUSE (a Proxmox container needs its `fuse=1`
+feature, and a restart), the desktop's journal says so once at start, and
+Flatpak applications run without receiving picked files. What the person
+allows an application through the portal is kept in the home,
+`~/.local/share/flatpak/db`, which each machine the person is logged in to
+reads once and then rewrites whole: while two of them run, the grants one makes
+are lost when the other next writes. Nothing else is lost. AppImages unpack themselves into the desktop's `/tmp` instead of mounting,
+since they would need FUSE in the desktop itself (`APPIMAGE_EXTRACT_AND_RUN=1`).
 
 Snap packages do not run in any desktop: `snap-confine` needs capabilities the
 unit does not grant. The Firefox and Thunderbird wrappers say so instead of
@@ -1936,8 +1952,9 @@ failing silently. Flatpak applications do not see the wrappers or the
 environment used to isolate a session, so they may still share state between
 desktops, in `~/.var/app`.
 
-A session runs with `CAP_NET_RAW` in its capability bounding set and nothing
-else, which is what lets `ping(8)` work. Nothing is granted by that: a program
+A session's capability bounding set holds `CAP_NET_RAW`, which is what lets
+`ping(8)` work, and `CAP_SETUID` and `CAP_SETGID`, which `sudo` needs (see
+RUNNING SOMETHING AS ROOT), and nothing else. Nothing is granted by that: a program
 still needs the capability on its own file, and marking a file needs
 `CAP_SETFCAP`, which the session does not have. Tools that capture packets are
 a different matter and do not work in a session at all, whatever capabilities

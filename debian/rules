@@ -54,6 +54,10 @@ override_dh_installsystemd:
 # boot competing for the same port.
 	dh_installsystemd -phdw4s --no-stop-on-upgrade --no-restart-after-upgrade hdw4s-demux.socket
 	dh_installsystemd -phdw4s --no-enable --no-start --no-stop-on-upgrade hdw4s-demux.service
+# The document portal's mount helper: the socket is enabled, one service per
+# connection; a connection held is a desktop's mount, so an upgrade stops neither.
+	dh_installsystemd -phdw4s --no-stop-on-upgrade --no-restart-after-upgrade hdw4s-docmount.socket
+	dh_installsystemd -phdw4s --no-enable --no-start --no-stop-on-upgrade hdw4s-docmount@.service
 # Named here although neither can be enabled and neither is ever started by
 # hand: the incarnation publisher is pulled in by Wants= on the session, and the
 # refusal responder by OnFailure= on the relay. The reason to name them is that

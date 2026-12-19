@@ -1,0 +1,116 @@
+#!/usr/bin/python3 -I
+# fusermount3 as a named GNOME 50 desktop has it: gnome50/hdw4s-gnome50.conf binds
+# this file over /usr/bin/fusermount3 inside the desktop's unit, and nowhere else.
+# It is not setuid and mounts nothing itself: it asks gnome50/hdw4s-docmount,
+# root's, which says why, and it does so for one mount only, the document
+# portal's at /run/user/UID/doc.
+#
+# How it is reached. The document portal is started with FUSE_KERN_DEVICE=/dev/null
+# (hdw4s-session). libfuse opens that instead of /dev/fuse, which the unit does not
+# have, and its own mount(2) then fails with EPERM (no CAP_SYS_ADMIN here); on
+# EPERM, and only then, libfuse runs /usr/bin/fusermount3 and takes the /dev/fuse fd
+# back over the socket in _FUSE_COMMFD (libfuse 3.18 lib/mount.c fuse_kern_mount,
+# fuse_mount_fusermount). That is this program, so the portal needs no change and
+# nothing is loaded into it.
+#
+# Every other use of FUSE in the desktop meets this file too, and is refused with a
+# line that says so. Before it, they failed for want of /dev/fuse; nothing that
+# worked stops working.
+#
+#   fusermount3 -o OPTS -- /run/user/UID/doc     the portal's mount; OPTS must have
+#                                                auto_unmount (the portal's always do)
+#   fusermount3 -u [-q] [-z] [--] /run/user/UID/doc
+#   fusermount3 --prepare                        hdw4s-session, at start: makes
+#                                                /run/user/UID; "1" if FUSE is there
+#
+# With auto_unmount, libfuse keeps its end of _FUSE_COMMFD open for the portal's
+# life and expects fusermount3 to stay until it closes (lib/mount.c). This stays,
+# holding the helper's connection too; the portal's end closing, crash included,
+# closes both, and the helper detaches the mount.
+import os
+import socket
+import sys
+
+SOCKET = os.environ.get("HDW4S_DOCMOUNT_SOCKET", "/run/hdw4s/docmount.sock")
+
+
+def say(msg):
+    print(f"hdw4s fusermount3: {msg}", file=sys.stderr, flush=True)
+
+
+def ask(verb):
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(20)
+    conn.connect(SOCKET)
+    conn.sendall(verb)
+    return conn
+
+
+def parse(argv):
+    """(unmount, options, mountpoint), or None for anything else."""
+    unmount, opts, point, rest = False, "", None, list(argv)
+    while rest:
+        a = rest.pop(0)
+        if a in ("-u", "--unmount"):
+            unmount = True
+        elif a in ("-z", "--lazy", "-q", "--quiet"):
+            pass
+        elif a == "-o" and rest:
+            opts = rest.pop(0)
+        elif a == "--":
+            if len(rest) != 1:
+                return None
+            point = rest.pop(0)
+        elif not a.startswith("-") and point is None and not rest:
+            point = a
+        else:
+            return None
+    return (unmount, opts, point) if point else None
+
+
+def main(argv):
+    if argv == ["--prepare"]:
+        try:
+            print(ask(b"D").recv(8).decode().strip() or "NO")
+        except OSError:
+            print("NO")                      # no helper: not the same as no FUSE
+        return 0
+    parsed = parse(argv)
+    want = f"/run/user/{os.getuid()}/doc"
+    if parsed is None or os.path.normpath(parsed[2]) != want:
+        say(f"refused: in an hdw4s desktop only the document portal's mount at {want} is made")
+        return 1
+    unmount, opts, _ = parsed
+    if unmount:
+        reply = ask(b"U").recv(8)
+        return 0 if reply.startswith(b"OK") else 1
+    if "auto_unmount" not in opts.split(","):
+        say("refused: the document portal's mount is made with auto_unmount only")
+        return 1
+    try:
+        commfd = int(os.environ["_FUSE_COMMFD"])
+    except (KeyError, ValueError):
+        say("refused: not started by libfuse (no _FUSE_COMMFD)")
+        return 1
+    try:
+        helper = ask(b"M")
+        msg, fds, _, _ = socket.recv_fds(helper, 8, 1)
+    except OSError as e:
+        say(f"the mount helper did not answer: {e}")
+        return 1
+    if not msg.startswith(b"OK") or not fds:
+        say("the mount helper refused; its reason is in the system journal (hdw4s-docmount)")
+        return 1
+    comm = socket.socket(fileno=commfd)
+    socket.send_fds(comm, [b"\0"], fds)
+    os.close(fds[0])
+    helper.settimeout(None)
+    comm.settimeout(None)
+    while comm.recv(64):                      # the portal's end: open while it lives
+        pass
+    helper.close()                            # the helper detaches the mount
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

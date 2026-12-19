@@ -43,6 +43,7 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          gnome50/proc1/cgroup
          gnome50/hdw4s-gnome50.conf hdw4s-gnome50-generator
          gnome50/dbus-session.conf gnome50/hdw4s-bwrap
+         gnome50/hdw4s-docmount gnome50/hdw4s-fusermount hdw4s-docmount.socket hdw4s-docmount@.service
          chrome-policies/hdw4s-ephemeral.json chrome-policies/hdw4s-author.json
          chrome-author-policy.json
          hdw4s-updater.{service,timer} hdw4s-reaper.{service,timer}
@@ -194,7 +195,8 @@ chmod 0755 "${dst}"/hdw4s "${dst}"/hdw4s-{session,run-session,firewall,netns,upd
            "${dst}"/hdw4s-gate-index "${dst}"/hdw4s-selkies-client "${dst}"/hdw4s-refuse "${dst}"/hdw4s-ledger \
            "${dst}"/hdw4s-incarnation "${dst}"/hdw4s-stream-dir \
            "${dst}"/hdw4s-shared-expose "${dst}"/hdw4s-gnome50-generator \
-           "${dst}"/{install,uninstall}.sh "${dst}"/wrappers/* "${dst}"/gnome50/hdw4s-bwrap
+           "${dst}"/{install,uninstall}.sh "${dst}"/wrappers/* "${dst}"/gnome50/hdw4s-bwrap \
+           "${dst}"/gnome50/hdw4s-docmount "${dst}"/gnome50/hdw4s-fusermount
 # The backend descriptions a named GNOME 50 desktop's portal reads (hdw4s-session,
 # "THE PORTAL"); the same links debian/links makes.
 for f in gtk.portal gnome-keyring.portal; do
@@ -383,6 +385,8 @@ systemctl enable --now hdw4s-ephemeral-slots.service
 # the first connection and must not also be enabled, or a second copy races for
 # the port at boot.
 systemctl enable --now hdw4s-demux.socket
+# The document portal's mount helper (gnome50/hdw4s-docmount): the socket only.
+systemctl enable --now hdw4s-docmount.socket
 
 # And any ephemeral slot this machine already has comes off TCP, because the
 # code change alone does not repair a deployment: the listener drop-in is

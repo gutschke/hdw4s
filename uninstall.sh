@@ -89,6 +89,7 @@ systemctl disable --now hdw4s-check.timer >/dev/null 2>&1 || :
 systemctl disable --now hdw4s-firewall.service >/dev/null 2>&1 || :
 systemctl disable --now hdw4s-ephemeral-slots.service >/dev/null 2>&1 || :
 systemctl disable --now hdw4s-demux.socket >/dev/null 2>&1 || :
+systemctl disable --now hdw4s-docmount.socket >/dev/null 2>&1 || :
 # The router itself is socket-activated and never enabled, so there is nothing
 # to disable -- but it may be RUNNING, and leaving it holding the port would
 # outlive the uninstall.

@@ -1,0 +1,315 @@
+#!/usr/bin/python3 -I
+# The document portal's mount, made by root for a named GNOME 50 desktop: one
+# connection of hdw4s-docmount.socket (Accept=yes), on standard input.
+#
+# WHY. A Flatpak app is handed the files picked in its file dialog through
+# xdg-document-portal, a FUSE file system the app sees at /run/user/UID/doc. The
+# desktop's unit has no /dev/fuse (PrivateDevices=yes) and no CAP_SYS_ADMIN, so
+# the portal cannot mount it there, and the app got "No file selected" (measured
+# 2026-12-18, CT 100). Giving the unit either would weaken every desktop; this
+# does the one mount instead, in the desktop's own mount namespace, and nothing
+# else.
+#
+# WHAT IT TAKES FROM THE CALLER: NOTHING BUT ONE LETTER.
+#   M  mount, and hold the connection: when it closes, the mount is detached
+#   U  detach it now (the portal does this to a mount its crashed self left)
+#   D  make /run/user/UID for the desktop (hdw4s-session asks, before the portal
+#      can start: the portal creates doc in it itself, and /run/user is root's);
+#      "1", or "0" where /dev/fuse cannot be opened, or "NO" when refused
+# Which user, which desktop and which namespace are read from the connection's
+# peer, never from what it sends: the peer's process (SO_PEERPIDFD) must sit in
+# the control group of hdw4s@<user>.service -- the FIRST service in its path, so
+# a group the person made inside their own desktop cannot pose as another's --
+# not in a visitor's hdw4s-ephemeral@, run as that user's uid, and share the mount
+# namespace of the unit's main process: not a Flatpak sandbox, not an "unshare".
+#
+# WHAT IT MAKES, and where. Only /run/user/UID/doc, in the desktop's namespace,
+# where gnome50/hdw4s-gnome50.conf puts a /run/user of the unit's own (an empty
+# tmpfs, root's): the host's /run/user/UID belongs to logind, which removes it at
+# the last logout, and a login of the same person may already have its own
+# document portal mounted there (CT 101, measured). So the helper refuses unless
+# /run/user there is a tmpfs mounted on /run/user, root's, and not the host's.
+# It makes UID (0700, the user's; the portal makes doc in it itself), opens each
+# without following a symbolic link, refuses a doc that is not the user's or
+# already a mount, and
+# mounts on the directory it opened (through /proc/self/fd, as fusermount3 does,
+# so the path is not looked up twice). Fixed options: nosuid, nodev, noexec, the
+# user's uid and gid, and NOT allow_other: anybody else, root included, gets
+# EACCES from the kernel without the portal being asked.
+#
+# THE FD. /dev/fuse is opened HERE, before entering the namespace (the desktop's
+# has none), handed to the caller, and closed here: a copy kept would keep a dead
+# portal's mount answering nobody, and every reader of it would hang.
+#
+# CLEAN UP. The caller (gnome50/hdw4s-fusermount, as libfuse's fusermount3) keeps
+# the connection while the portal lives; the portal's end, crash included, closes
+# it, and the mount is detached then. The namespace and anything left in it go
+# with the unit anyway. While it waits it keeps the namespace open, nothing more.
+# It detaches only the mount it made (by mount id): a portal restarted after a
+# crash clears the dead mount itself and mounts anew, before this one may have
+# noticed the end (measured: without the id, a late helper took the new mount).
+import ctypes
+import os
+import pwd
+import re
+import signal
+import socket
+import struct
+import subprocess
+import sys
+
+DEV_FUSE = os.environ.get("HDW4S_DEV_FUSE", "/dev/fuse")
+SO_PEERPIDFD = 77
+CLONE_NEWNS = 0x00020000
+MS_NOSUID, MS_NODEV, MS_NOEXEC = 2, 4, 8
+MNT_DETACH, UMOUNT_NOFOLLOW = 2, 8
+UNIT = re.compile(r"^hdw4s@([a-z_][a-z0-9_.-]*)\.service$")
+libc = ctypes.CDLL(None, use_errno=True)
+
+
+def say(msg):
+    print(f"hdw4s-docmount: {msg}", file=sys.stderr, flush=True)
+
+
+def unit_of(cgroup_line):
+    """The user whose named desktop a cgroup path is in, or None.
+
+    The FIRST component that names a service decides: everything below it is the
+    desktop's own to name, a user@UID.service or a group called hdw4s@other.service
+    included."""
+    if not cgroup_line.startswith("0::/"):
+        return None
+    for part in cgroup_line[4:].split("/"):
+        if part.endswith(".service"):
+            m = UNIT.match(part)
+            return m.group(1) if m else None
+    return None
+
+
+def peer(conn):
+    """(pidfd, pid, uid, gid) of the process at the other end."""
+    try:
+        pidfd = conn.getsockopt(socket.SOL_SOCKET, SO_PEERPIDFD)
+    except OSError:
+        pid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        pidfd = os.pidfd_open(pid)
+    with open(f"/proc/self/fdinfo/{pidfd}") as f:
+        info = dict(line.rstrip("\n").split(":\t", 1) for line in f if ":\t" in line)
+    pid = int(info["Pid"])
+    if pid <= 0:
+        raise PermissionError("the caller has gone")
+    _, ruid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    return pidfd, pid, ruid, gid
+
+
+def alive(pidfd):
+    """Still the process we were handed? Signal 0 says ESRCH once it has gone; EPERM
+    (no CAP_KILL here, another account's process) means it is there."""
+    try:
+        signal.pidfd_send_signal(pidfd, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def namespace_of(conn):
+    """(ns fd, uid, gid) of a caller allowed a mount, or raise PermissionError."""
+    pidfd, pid, uid, gid = peer(conn)
+    with open(f"/proc/{pid}/cgroup") as f:
+        user = unit_of(f.readline().strip())
+    if user is None:
+        raise PermissionError("not a named desktop")
+    try:
+        account = pwd.getpwnam(user)
+    except KeyError:
+        raise PermissionError(f"no account {user}") from None
+    if account.pw_uid != uid or uid == 0:
+        raise PermissionError(f"uid {uid} is not {user}'s")
+    main = subprocess.run(["systemctl", "show", "-P", "MainPID", f"hdw4s@{user}.service"],
+                          capture_output=True, text=True, timeout=10).stdout.strip()
+    if not main.isdigit() or main == "0":
+        raise PermissionError(f"hdw4s@{user}.service is not running")
+    nsfd = os.open(f"/proc/{pid}/ns/mnt", os.O_RDONLY | os.O_CLOEXEC)
+    theirs = os.fstat(nsfd)
+    if not alive(pidfd):                      # the pid was not reused under us
+        raise PermissionError("the caller has gone")
+    if (os.stat(f"/proc/{main}/ns/mnt").st_ino != theirs.st_ino
+            or os.stat("/proc/self/ns/mnt").st_ino == theirs.st_ino
+            or os.stat("/proc/1/ns/mnt").st_ino == theirs.st_ino):
+        raise PermissionError("not the desktop's own mount namespace")
+    return nsfd, uid, account.pw_gid
+
+
+def top_mount(point, with_id=False):
+    """fstype of the mount on top at a mount point in this namespace, or None;
+    with_id, (fstype, mount id). Read from mountinfo: asks nothing of FUSE."""
+    found = (None, None)
+    with open("/proc/self/mountinfo") as f:
+        for line in f:
+            fields = line.split()
+            sep = fields.index("-")
+            if fields[4] == point:
+                found = (fields[sep + 1], fields[0])
+    return found if with_id else found[0]
+
+
+def portal_mounts():
+    """{mount id: mount point} of every document portal mount in this namespace."""
+    found = {}
+    with open("/proc/self/mountinfo") as f:
+        for line in f:
+            fields = line.split()
+            if fields[fields.index("-") + 1] == "fuse.portal":
+                found[fields[0]] = fields[4]
+    return found
+
+
+def user_dir(uid, gid, host_dev, make):
+    """fd of /run/user/UID, refusing anything but our own tmpfs."""
+    if top_mount("/run/user") != "tmpfs":
+        raise PermissionError("/run/user is not the desktop's own tmpfs")
+    nf = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    run = os.open("/run", nf)
+    try:
+        user = os.open("user", nf, dir_fd=run)
+    finally:
+        os.close(run)
+    try:
+        st = os.fstat(user)
+        if st.st_uid != 0 or st.st_mode & 0o022 or st.st_dev == host_dev:
+            raise PermissionError("/run/user is not root's own, or is the host's")
+        made = False
+        if make:
+            try:
+                os.mkdir(str(uid), 0o700, dir_fd=user)
+                made = True
+            except FileExistsError:
+                pass
+        mine = os.open(str(uid), nf, dir_fd=user)
+    finally:
+        os.close(user)
+    if made:
+        os.fchown(mine, uid, gid)
+    st = os.fstat(mine)
+    if st.st_uid != uid or st.st_mode & 0o077:
+        os.close(mine)
+        raise PermissionError(f"/run/user/{uid} is not the user's alone")
+    return mine
+
+
+def mount(conn, report, nsfd, uid, gid, host_dev):
+    fuse = os.open(DEV_FUSE, os.O_RDWR | os.O_CLOEXEC)     # before setns: the desktop has none
+    os.setns(nsfd, CLONE_NEWNS)
+    mine = user_dir(uid, gid, host_dev, False)      # made by "D"; doc by the portal itself
+    doc = os.open("doc", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=mine)
+    st, parent = os.fstat(doc), os.fstat(mine)
+    if st.st_uid != uid or st.st_dev != parent.st_dev:
+        raise PermissionError(f"/run/user/{uid}/doc is not the user's, or is already mounted")
+    opts = f"fd={fuse},rootmode=40000,user_id={uid},group_id={gid}"
+    before = set(portal_mounts())
+    if libc.mount(b"portal", f"/proc/self/fd/{doc}".encode(), b"fuse.portal",
+                  MS_NOSUID | MS_NODEV | MS_NOEXEC, opts.encode()) != 0:
+        raise OSError(ctypes.get_errno(), "mount")
+    # Which mount is ours is read from mountinfo, not from the path: if anything
+    # below fails, or it is not where it was meant to be, it is undone, and no
+    # mount is left that nobody holds (seen, with a guard taken out on purpose).
+    new = {i: p for i, p in portal_mounts().items() if i not in before}
+    try:
+        if list(new.values()) != [f"/run/user/{uid}/doc"]:
+            raise PermissionError(f"the mount did not land at /run/user/{uid}/doc: {sorted(new.values())}")
+        os.write(report, next(iter(new)).encode())
+        socket.send_fds(conn, [b"OK\n"], [fuse])
+    except BaseException:
+        for point in new.values():
+            libc.umount2(point.encode(), MNT_DETACH | UMOUNT_NOFOLLOW)
+        raise
+    os.close(fuse)
+
+
+def prepare(nsfd, uid, gid, host_dev):
+    os.setns(nsfd, CLONE_NEWNS)
+    os.close(user_dir(uid, gid, host_dev, True))
+
+
+def detach(nsfd, uid, host_dev, only=None):
+    """Detach the portal's mount; with only, just the mount of that id: the one
+    this connection made. A portal started again after a crash has detached the
+    dead mount itself ("U") and mounted anew; that one is not ours to take."""
+    os.setns(nsfd, CLONE_NEWNS)
+    point = f"/run/user/{uid}/doc"
+    os.close(user_dir(uid, -1, host_dev, False))
+    fstype, mid = top_mount(point, True)
+    if fstype != "fuse.portal" or (only is not None and mid != only):
+        return False
+    if libc.umount2(point.encode(), MNT_DETACH | UMOUNT_NOFOLLOW) != 0:
+        raise OSError(ctypes.get_errno(), "umount")
+    return True
+
+
+def in_child(fn, *args):
+    """Run fn in a forked child (setns wants one thread and must not touch us)."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            fn(*args)
+            os._exit(0)
+        except PermissionError as e:
+            say(f"refused: {e}")
+            os._exit(3)
+        except Exception as e:                # noqa: BLE001 -- reported, never raised past fork
+            say(f"failed: {e!r}")
+            os._exit(4)
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+
+
+def main():
+    conn = socket.socket(fileno=0)
+    conn.settimeout(10)
+    verb = conn.recv(1)
+    if verb not in (b"M", b"U", b"D"):
+        return 2
+    if verb == b"D":
+        try:
+            os.close(os.open(DEV_FUSE, os.O_RDWR | os.O_CLOEXEC))
+        except OSError:
+            conn.sendall(b"0\n")
+            return 0
+    try:
+        nsfd, uid, gid = namespace_of(conn)
+    except (PermissionError, OSError) as e:
+        say(f"refused: {e}")
+        conn.sendall(b"NO\n")
+        return 3
+    try:
+        host_dev = os.stat("/run/user").st_dev
+    except FileNotFoundError:
+        host_dev = -1
+    if verb == b"D":
+        rc = in_child(prepare, nsfd, uid, gid, host_dev)
+        conn.sendall(b"1\n" if rc == 0 else b"NO\n")
+        return rc
+    if verb == b"U":
+        rc = in_child(detach, nsfd, uid, host_dev)
+        conn.sendall(b"OK\n" if rc == 0 else b"NO\n")
+        return rc
+    r, w = os.pipe()
+    rc = in_child(mount, conn, w, nsfd, uid, gid, host_dev)
+    os.close(w)
+    ours = os.read(r, 32).decode()
+    os.close(r)
+    if rc != 0 or not ours.isdigit():
+        conn.sendall(b"NO\n")
+        return rc or 4
+    say(f"mounted /run/user/{uid}/doc (mount {ours}) in hdw4s desktop of uid {uid}")
+    conn.settimeout(None)
+    while conn.recv(64):                       # held until the portal's side closes
+        pass
+    rc = in_child(detach, nsfd, uid, host_dev, ours)
+    say(f"done with mount {ours} of uid {uid}" if rc == 0 else f"could not detach mount {ours} (uid {uid})")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

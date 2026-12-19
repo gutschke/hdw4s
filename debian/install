@@ -70,6 +70,9 @@ gnome50/hdw4s-gnome50.conf usr/lib/hdw4s/gnome50
 # "THE PORTAL"). The backend descriptions it reads are links: debian/links.
 gnome50/dbus-session.conf usr/lib/hdw4s/gnome50
 gnome50/hdw4s-bwrap       usr/lib/hdw4s/gnome50
+# The document portal's mount (root's helper) and the fusermount3 a desktop has.
+gnome50/hdw4s-docmount    usr/lib/hdw4s/gnome50
+gnome50/hdw4s-fusermount  usr/lib/hdw4s/gnome50
 hdw4s-gnome50-generator  usr/lib/systemd/system-generators
 chrome-policies/hdw4s-ephemeral.json  etc/hdw4s/chrome-policies
 chrome-policies/hdw4s-author.json     etc/hdw4s/chrome-policies

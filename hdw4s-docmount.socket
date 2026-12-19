@@ -1,0 +1,16 @@
+[Unit]
+Description=Document portal mounts for HDW4S desktops
+Documentation=man:hdw4s(8)
+
+[Socket]
+# Every local account may connect: who gets a mount is decided by the helper
+# from the caller's own process (gnome50/hdw4s-docmount), never by what it sends
+# or by who can reach this file. One connection per mount, held for the mount's
+# life, so a desktop holds one; the cap is for a caller that opens many.
+ListenStream=/run/hdw4s/docmount.sock
+SocketMode=0666
+Accept=yes
+MaxConnections=64
+
+[Install]
+WantedBy=sockets.target

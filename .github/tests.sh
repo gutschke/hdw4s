@@ -10465,14 +10465,30 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   # shellcheck disable=SC2016  # the text searched for, not an expansion
   span="$(sed -n '/^if \[ -n "${portal}" \]; then$/,/^fi$/p' "${ROOT}/hdw4s-session")"
   has 'the span that acts on it is found' "${span}" 'hdw4s-portal-guard.conf'
+  printf '#!/bin/sh\necho 1\n' > "${T}/probe1"; printf '#!/bin/sh\necho 0\n' > "${T}/probe0"; chmod +x "${T}"/probe[01]
   # shellcheck disable=SC2016  # expands in the probe's shell
-  act() { rm -rf "${T}/u"; mkdir "${T}/u"; env -i PATH="${PATH}" units="${T}/u" HDW4S_LIBDIR=/L bus_line='ExecStart=/B' "$@" \
+  act() { rm -rf "${T}/u"; mkdir "${T}/u"; env -i PATH="${PATH}" units="${T}/u" HDW4S_LIBDIR=/L bus_line='ExecStart=/B' \
+          HDW4S_DOCMOUNT_PROBE="${T}/probe1" "$@" \
           bash -c "${span}"$'\n''echo "adw=${ADW_DISABLE_PORTAL-unset} bwrap=${FLATPAK_BWRAP-unset}"'; }
   is 'offered: Flatpak gets its sandbox wrapper, and libadwaita keeps the portal' "$(act portal=1)" 'adw=unset bwrap=/L/gnome50/hdw4s-bwrap'
   is 'the bus starts with the guard' "$(cat "${T}/u/dbus.service.d/hdw4s-portal-guard.conf" | paste -sd' ')" '[Service] ExecStart= ExecStart=/B'
   is 'the portal reads only our backends, and starts only behind the guard' \
      "$(cat "${T}/u/xdg-desktop-portal.service.d/hdw4s.conf" | paste -sd' ')" \
      '[Service] Environment=XDG_DESKTOP_PORTAL_DIR=/L/gnome50/portals ExecStartPre=/L/hdw4s-session --bus-guarded'
+  # The document portal (gnome50/hdw4s-docmount): told where its mount is, and
+  # sent to our fusermount3; where the machine has no FUSE, masked, and said once.
+  is 'the document portal mounts at /run/user/UID/doc, through fusermount3' \
+     "$(act portal=1 >/dev/null; cat "${T}/u/xdg-document-portal.service.d/hdw4s.conf" | paste -sd' ')" \
+     "[Service] Environment=XDG_RUNTIME_DIR=/run/user/$(id -u) FUSE_KERN_DEVICE=/dev/null"
+  # Not masked: the desktop portal refuses to start without a document portal unit.
+  is 'RED ARM: no FUSE: one line, no drop-in, and the portal NOT masked' \
+     "$(act portal=1 HDW4S_DOCMOUNT_PROBE="${T}/probe0" 2>&1 >/dev/null | grep -c 'fuse=1'; [ -e "${T}/u/xdg-document-portal.service.d" ] && echo drop-in || echo none; [ -e "${T}/u/xdg-document-portal.service" ] && echo masked || echo unmasked)" \
+     '1
+none
+unmasked'
+  is 'no answer from the helper: said to be the helper, not FUSE; no drop-in' \
+     "$(act portal=1 HDW4S_DOCMOUNT_PROBE="${T}/none" 2>&1 >/dev/null | grep -c 'mount helper did not agree'; [ -e "${T}/u/xdg-document-portal.service.d" ] && echo drop-in || echo none)" '1
+none'
   is 'not offered: libadwaita reads the setting itself, and nothing is written' \
      "$(act portal=; find "${T}/u" -mindepth 1 | wc -l)" 'adw=1 bwrap=unset
 0'
@@ -10541,6 +10557,42 @@ PY_BWRAP
   is 'and the same inside --args, on the same descriptor' "$(sed -n 's/^args //p' "${T}/bw")" \
      "--args $(sed -n 's/^args --args \([0-9]*\) .*/\1/p' "${T}/bw") sh | --ro-bind /proc /proc --ro-bind /a /b"
   is 'an option without its value is left for bwrap to refuse' "$(sed -n 's/^bad //p' "${T}/bw")" '--proc'
+
+  # The document portal's mount helper decides by the caller's control group: the
+  # FIRST service in the path, so a group made inside a desktop cannot pose as
+  # another's, and never a visitor's. And the fusermount3 stand-in takes only the
+  # portal's own mount and unmount.
+  python3 -I - "${ROOT}/gnome50/hdw4s-docmount" "${ROOT}/gnome50/hdw4s-fusermount" <<'PY_DOC' > "${T}/dm" 2>&1
+import importlib.machinery, importlib.util, os, sys
+def load(n, p):
+    l = importlib.machinery.SourceFileLoader(n, p); s = importlib.util.spec_from_loader(n, l)
+    m = importlib.util.module_from_spec(s); l.exec_module(m); return m
+d, f = load("dm", sys.argv[1]), load("fm", sys.argv[2])
+for c in ["0::/hdw4s.slice/hdw4s-alice.slice/hdw4s@alice.service/user@1001.service/app.slice/xdg-document-portal.service",
+          "0::/hdw4s.slice/hdw4s-alice.slice/hdw4s@alice.service/session",
+          "0::/hdw4s.slice/hdw4s-eph.slice/hdw4s-ephemeral@eph1.service/user@2001.service/app.slice/x.service",
+          "0::/hdw4s.slice/hdw4s-eph.slice/hdw4s-ephemeral@eph1.service/user@2001.service/app.slice/hdw4s@alice.service",
+          "0::/user.slice/user-1001.slice/user@1001.service/app.slice/hdw4s@alice.service",
+          "0::/system.slice/ssh.service", "1:name=x:/hdw4s@alice.service", "0::/hdw4s@ALICE.service"]:
+    print("cg", d.unit_of(c))
+u = os.getuid()
+for a in [["-o", "rw,auto_unmount,subtype=portal", "--", f"/run/user/{u}/doc"], ["-u", "-z", f"/run/user/{u}/doc"],
+          ["--unmount", "--quiet", "--lazy", "--", f"/run/user/{u}/doc/"], ["-o", "x", "--", "/home/x/mnt"],
+          ["-o", "x", "--", f"/run/user/{u}/doc", "extra"], ["--auto-unmount", "--", f"/run/user/{u}/doc"]]:
+    print("arg", f.parse(a))
+print("main", f.main(["-o", "rw", "--", "/tmp/elsewhere"]), f.main(["-o", "rw", "--", f"/run/user/{u}/doc"]))
+PY_DOC
+  is 'a named desktop'"'"'s portal is its own user'"'"'s; its own services count for nothing' \
+     "$(sed -n 's/^cg //p' "${T}/dm" | paste -sd' ')" 'alice alice None None None None None None'
+  is 'the stand-in reads the portal'"'"'s mount and both of its unmounts, and nothing else' \
+     "$(sed -n 's/^arg //p' "${T}/dm" | sed "s|/run/user/$(id -u)/|/R/|" | paste -sd'|')" \
+     "(False, 'rw,auto_unmount,subtype=portal', '/R/doc')|(True, '', '/R/doc')|(True, '', '/R/doc/')|(False, 'x', '/home/x/mnt')|None|None"
+  is 'RED ARM: another mount point, and a mount without auto_unmount, are refused' "$(sed -n 's/^main //p' "${T}/dm")" '1 1'
+  has 'and the refusal says why' "$(cat "${T}/dm")" 'only the document portal'"'"'s mount'
+  is 'the helper and the stand-in are installed with the package' \
+     "$(grep -cE '^gnome50/hdw4s-(docmount|fusermount) +usr/lib/hdw4s/gnome50$' "${ROOT}/debian/install")" '2'
+  is 'the desktop gets a /run/user of its own and the stand-in as fusermount3' \
+     "$(grep -cxE 'TemporaryFileSystem=/run/user:mode=0755,nosuid,nodev,noexec|BindReadOnlyPaths=-/usr/lib/hdw4s/gnome50/hdw4s-fusermount:/usr/bin/fusermount3' "${ROOT}/gnome50/hdw4s-gnome50.conf")" '2'
 
   # systemd's own generator, on the directory the manager is given.
   gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
@@ -11984,7 +12036,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2502  # update when tests are added; a wrong number is the point
+EXPECTED=2511  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

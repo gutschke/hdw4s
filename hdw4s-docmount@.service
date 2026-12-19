@@ -1,0 +1,36 @@
+[Unit]
+Description=Document portal mount for an HDW4S desktop
+Documentation=man:hdw4s(8)
+# One per connection of hdw4s-docmount.socket. Root, because only root may open
+# /dev/fuse here and mount in a desktop's namespace; everything else is taken
+# away. gnome50/hdw4s-docmount says what it refuses and why.
+
+[Service]
+ExecStart=/usr/lib/hdw4s/gnome50/hdw4s-docmount
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# SYS_ADMIN and SYS_CHROOT to enter the desktop's mount namespace and mount;
+# SYS_PTRACE to read another account's /proc/PID/ns/mnt; CHOWN for /run/user/UID;
+# DAC_READ_SEARCH to open that directory, the user's and 0700, again (to read only).
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_PTRACE CAP_CHOWN CAP_DAC_READ_SEARCH
+DevicePolicy=closed
+DeviceAllow=/dev/fuse rw
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=mnt
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount setns
