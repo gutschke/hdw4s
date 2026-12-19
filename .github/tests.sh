@@ -4517,6 +4517,7 @@ rc=0"
 rc=0'
     printf '#!/bin/sh\nexec /snap/bin/%s "$@"\n' "${w}" > "${T}/bin/ff"
     is  "${w}: a snap is refused, with a reason" "$(wrun HDW4S_ISOLATION=profile HDW4S_LOCAL_DATA=/L)" 'rc=1'
+    is  "${w}: and in a desktop that is not isolated too, where it cannot run" "$(wrun XDG_DATA_HOME=/H)" 'rc=1'
     printf '#!/bin/sh\necho "ran $*"\n' > "${T}/bin/ff"
     # RED ARM: without the fail-closed check the shared profile comes back.
     grep -v 'exit 1' "${T}/w-${w}" > "${T}/w-${w}-bad"
@@ -10408,12 +10409,13 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   # (Files, 2026-12-18): it must be told to read the setting itself, before the
   # manager starts, or no program in the desktop inherits it.
   has 'the portal is among them' "${fn}" 'xdg-desktop-portal.service'
-  order() { awk '/^export ADW_DISABLE_PORTAL=1$/ { a = NR } /^  exec \/usr\/lib\/systemd\/systemd --user$/ { m = NR }
+  order() { awk -v l="$2" '$0 ~ "^ *" l "$" { a = NR } /^  exec \/usr\/lib\/systemd\/systemd --user$/ { m = NR }
                END { print (a && m && a < m) ? "before" : "not before" }' "$1"; }
-  is 'libadwaita is told the portal is absent, before the manager starts' "$(order "${ROOT}/hdw4s-session")" 'before'
+  is 'libadwaita is told the portal is absent, before the manager starts' \
+     "$(order "${ROOT}/hdw4s-session" 'export ADW_DISABLE_PORTAL=1')" 'before'
   # RED ARM: the same line moved past the manager's start is seen.
-  { grep -vx 'export ADW_DISABLE_PORTAL=1' "${ROOT}/hdw4s-session"; echo 'export ADW_DISABLE_PORTAL=1'; } > "${T}/late"
-  is 'RED ARM: told after the manager started is caught' "$(order "${T}/late")" 'not before'
+  { grep -vx '  export ADW_DISABLE_PORTAL=1' "${ROOT}/hdw4s-session"; echo 'export ADW_DISABLE_PORTAL=1'; } > "${T}/late"
+  is 'RED ARM: told after the manager started is caught' "$(order "${T}/late" 'export ADW_DISABLE_PORTAL=1')" 'not before'
   is "and \"hdw4s exec\" hands it on" "$(grep -cx 'ADW_DISABLE_PORTAL' "${ROOT}/hdw4s-session-environment")" '1'
 
   # What the bus starts itself must have the person's configuration, not the
@@ -10426,6 +10428,119 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   is 'without isolation: units and the bus both get the home'"'"'s' "$(cfg "${span}")" 'units XDG_CONFIG_HOME=/h/.config bus /h/.config'
   is 'with a profile: units and the bus both get the profile'"'"'s' "$(cfg "${span}" XDG_CONFIG_HOME=/p/config)" 'units XDG_CONFIG_HOME=/p/config bus /p/config'
   is "and hdw4s-run-session hands it to the bus" "$(grep -cx 'XDG_CONFIG_HOME' "${ROOT}/hdw4s-session-environment")" '1'
+
+  # THE PORTAL, for named desktops only, and only behind a bus that refuses its
+  # screen and input interfaces (2026-12-18): Flatpak apps need it, and GTK 4
+  # takes its colour scheme from it alone.
+  ofn="$(sed -n '/^portal_offered() {/,/^}/p' "${ROOT}/hdw4s-session")"
+  has 'the test that offers the portal is found' "${ofn}" 'dbus-session.conf'
+  mkdir -p "${T}/lib/gnome50/portals" "${T}/etc-u" "${T}/usr-u"
+  : > "${T}/lib/gnome50/dbus-session.conf"; : > "${T}/session.conf"
+  stock='ExecStart=/usr/bin/dbus-daemon --session --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only'
+  printf '[Service]\n%s\n' "${stock}" > "${T}/usr-u/dbus.service"
+  printf '[Service]\nExecStart=/usr/bin/dbus-broker-launch --scope user\n' > "${T}/broker.service"
+  off() { env -i PATH="${PATH}" HDW4S_LIBDIR="${T}/lib" HDW4S_DBUS_SESSION_CONF="${T}/session.conf" \
+          HDW4S_USER_UNITS="${T}/etc-u ${T}/usr-u" "$@" bash -c "${ofn}"$'\n''portal_offered; echo "rc=$?"' | paste -sd' '; }
+  is 'a named desktop: offered, its bus started with the guard instead of --session' "$(off HDW4S_SESSION_TYPE=desktop)" \
+     "ExecStart=/usr/bin/dbus-daemon --config-file=${T}/lib/gnome50/dbus-session.conf --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only rc=0"
+  is 'a visitor: not offered' "$(off HDW4S_SESSION_TYPE=ephemeral)" 'rc=1'
+  is 'no guard installed: not offered' "$(off HDW4S_SESSION_TYPE=desktop HDW4S_LIBDIR="${T}/none")" 'rc=1'
+  is 'no stock bus configuration for the guard to include: not offered' \
+     "$(off HDW4S_SESSION_TYPE=desktop HDW4S_DBUS_SESSION_CONF="${T}/none")" 'rc=1'
+  ln -s "${T}/broker.service" "${T}/etc-u/dbus.service"
+  is 'the machine'"'"'s own unit comes first, and dbus-broker is not guarded: not offered' \
+     "$(off HDW4S_SESSION_TYPE=desktop)" 'rc=1'
+  rm "${T}/etc-u/dbus.service"
+  printf '[Service]\n%s\n%s\n' "${stock}" "${stock}" > "${T}/etc-u/dbus.service"
+  is 'RED ARM: a unit with two ExecStart= lines is not rewritten' "$(off HDW4S_SESSION_TYPE=desktop)" 'rc=1'
+  rm "${T}/etc-u/dbus.service"
+
+  mfull() { env -i PATH="${PATH}" "$@" bash -c "${fn}"$'\n''masked_units' | grep '^xdg-desktop-portal' | paste -sd' '; }
+  is 'where it is offered, the portal and its gtk backend run; GNOME'"'"'s backend stays masked' \
+     "$(mfull portal=1)" 'xdg-desktop-portal-gnome.service xdg-desktop-portal-rewrite-launchers.service'
+  is 'and where it is not, all of it stays masked' "$(mfull portal=)" \
+     'xdg-desktop-portal-gnome.service xdg-desktop-portal-rewrite-launchers.service xdg-desktop-portal.service xdg-desktop-portal-gtk.service'
+
+  # What the desktop then gets: the drop-ins, and which of the two variables.
+  # shellcheck disable=SC2016  # the text searched for, not an expansion
+  span="$(sed -n '/^if \[ -n "${portal}" \]; then$/,/^fi$/p' "${ROOT}/hdw4s-session")"
+  has 'the span that acts on it is found' "${span}" 'hdw4s-portal-guard.conf'
+  # shellcheck disable=SC2016  # expands in the probe's shell
+  act() { rm -rf "${T}/u"; mkdir "${T}/u"; env -i PATH="${PATH}" units="${T}/u" HDW4S_LIBDIR=/L bus_line='ExecStart=/B' "$@" \
+          bash -c "${span}"$'\n''echo "adw=${ADW_DISABLE_PORTAL-unset} bwrap=${FLATPAK_BWRAP-unset}"'; }
+  is 'offered: Flatpak gets its sandbox wrapper, and libadwaita keeps the portal' "$(act portal=1)" 'adw=unset bwrap=/L/gnome50/hdw4s-bwrap'
+  is 'the bus starts with the guard' "$(cat "${T}/u/dbus.service.d/hdw4s-portal-guard.conf" | paste -sd' ')" '[Service] ExecStart= ExecStart=/B'
+  is 'the portal reads only our backends, and starts only behind the guard' \
+     "$(cat "${T}/u/xdg-desktop-portal.service.d/hdw4s.conf" | paste -sd' ')" \
+     '[Service] Environment=XDG_DESKTOP_PORTAL_DIR=/L/gnome50/portals ExecStartPre=/L/hdw4s-session --bus-guarded'
+  is 'not offered: libadwaita reads the setting itself, and nothing is written' \
+     "$(act portal=; find "${T}/u" -mindepth 1 | wc -l)" 'adw=1 bwrap=unset
+0'
+  for v in FLATPAK_BWRAP APPIMAGE_EXTRACT_AND_RUN; do
+    is "\"hdw4s exec\" hands on ${v}" "$(grep -cx "${v}" "${ROOT}/hdw4s-session-environment")" '1'
+  done
+  is 'AppImages unpack instead of mounting, before the manager starts' \
+     "$(order "${ROOT}/hdw4s-session" 'export APPIMAGE_EXTRACT_AND_RUN=1')" 'before'
+  # The backends it reads: the package links exactly these two.
+  is 'the package offers the gtk and keyring backends, and nothing else' \
+     "$(grep -o 'gnome50/portals/[^ ]*' "${ROOT}/debian/links" | sort | paste -sd' ')" \
+     'gnome50/portals/gnome-keyring.portal gnome50/portals/gtk.portal'
+
+  # The guard itself: what it refuses, on the portal by any name, and what not.
+  g="${ROOT}/gnome50/dbus-session.conf"
+  for i in ScreenCast RemoteDesktop InputCapture Clipboard Screenshot; do
+    is "the bus refuses the portal's ${i}" \
+       "$(grep -c "<deny send_destination=\"org.freedesktop.portal.Desktop\" send_interface=\"org.freedesktop.portal.${i}\"/>" "${g}")" '1'
+  done
+  is 'it is mandatory policy, which nothing after it can allow again' "$(grep -c '<policy context="mandatory">' "${g}")" '1'
+  is 'and it includes the stock configuration, so the bus is otherwise unchanged' \
+     "$(grep -c '<include>/usr/share/dbus-1/session.conf</include>' "${g}")" '1'
+
+  # --bus-guarded asks the RUNNING bus, through the manager.
+  bfn="$(sed -n '/^bus_guarded() {/,/^}/p' "${ROOT}/hdw4s-session")"
+  python3 -c 'import time; time.sleep(60)' --config-file=/L/gnome50/dbus-session.conf & gp=$!
+  python3 -c 'import time; time.sleep(60)' --session & sp=$!
+  sleep 0.2
+  # shellcheck disable=SC2016  # expands in the probe's shell
+  bg() { env -i PATH="${PATH}" HDW4S_LIBDIR=/L bash -c 'systemctl() { echo "'"$1"'"; }'$'\n'"${bfn}"$'\n''bus_guarded 2>&1; echo "rc=$?"' | paste -sd' '; }
+  is 'a bus started with the guard: the portal may start' "$(bg "${gp}")" 'rc=0'
+  is 'RED ARM: a bus without it: refused, with the reason' "$(bg "${sp}")" \
+     'hdw4s: the portal is not started: the session bus runs without /L/gnome50/dbus-session.conf rc=1'
+  is 'no bus at all: refused' "$(bg 0)" 'hdw4s: the portal is not started: the session bus is not running rc=1'
+  kill "${gp}" "${sp}" 2>/dev/null; wait 2>/dev/null
+
+  # Flatpak's sandbox: only bwrap's OPTIONS are rewritten, also those it passes
+  # through --args, never the command after them.
+  python3 -I - "${ROOT}/gnome50/hdw4s-bwrap" <<'PY_BWRAP' > "${T}/bw" 2>&1
+import importlib.machinery, importlib.util, os, sys
+l = importlib.machinery.SourceFileLoader("hb", sys.argv[1]); s = importlib.util.spec_from_loader("hb", l)
+h = importlib.util.module_from_spec(s); l.exec_module(h)
+helptext = """    --args FD                    Parse NUL-separated args from FD
+    --unshare-pid                Create new pid namespace
+    --disable-userns             Disable further use of user namespaces inside sandbox
+    --assert-userns-disabled     Fail unless further use of user namespace inside sandbox is disabled
+    --setenv VAR VALUE           Set an environment variable
+    --ro-bind SRC DEST           Bind mount the host path SRC readonly on DEST
+    --overlay RWSRC WORKDIR DEST Mount overlayfs on DEST, with RWSRC as the host path for writes and
+    --proc DEST                  Mount new procfs on DEST"""
+t = {}
+for line in helptext.splitlines():
+    m = h.OPTION.match(line)
+    if m: t[m.group(1)] = len(m.group(2).split())
+print("table", " ".join(f"{k}={v}" for k, v in sorted(t.items())))
+print("plain", " ".join(h.rewrite(["--unshare-pid", "--proc", "/proc", "--disable-userns", "--setenv", "--proc", "x",
+                                     "--overlay", "a", "b", "c", "app", "--proc", "/p", "--disable-userns"], t)))
+r, w = os.pipe(); os.write(w, b"--assert-userns-disabled\0--proc\0/proc\0--ro-bind\0/a\0/b\0"); os.close(w)
+print("args", " ".join(h.rewrite(["--args", str(r), "sh"], t)), "|", os.read(r, 4096).decode().replace("\0", " ").strip())
+print("bad", " ".join(h.rewrite(["--proc"], t)))
+PY_BWRAP
+  is 'every option is read with how many values it takes' "$(sed -n 's/^table //p' "${T}/bw")" \
+     '--args=1 --assert-userns-disabled=0 --disable-userns=0 --overlay=3 --proc=1 --ro-bind=2 --setenv=2 --unshare-pid=0'
+  is 'a new /proc becomes the desktop'"'"'s, read-only; the userns flags go; a value and the command are left alone' \
+     "$(sed -n 's/^plain //p' "${T}/bw")" '--unshare-pid --ro-bind /proc /proc --setenv --proc x --overlay a b c app --proc /p --disable-userns'
+  is 'and the same inside --args, on the same descriptor' "$(sed -n 's/^args //p' "${T}/bw")" \
+     "--args $(sed -n 's/^args --args \([0-9]*\) .*/\1/p' "${T}/bw") sh | --ro-bind /proc /proc --ro-bind /a /b"
+  is 'an option without its value is left for bwrap to refuse' "$(sed -n 's/^bad //p' "${T}/bw")" '--proc'
 
   # systemd's own generator, on the directory the manager is given.
   gen=/usr/lib/systemd/user-generators/systemd-xdg-autostart-generator
@@ -11869,7 +11984,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2468  # update when tests are added; a wrong number is the point
+EXPECTED=2502  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

@@ -382,12 +382,12 @@ while read -r name flags; do
   # "exec" as a WORD among the flags: a line "X display exec" must not be
   # uploaded because its flags were read as one string.
   case " ${flags} " in *' exec '*) continue;; esac
-  # GNOME 50 has no DISPLAY or XAUTHORITY, GNOME 46 no IBUS_ADDRESS_FILE or
-  # ADW_DISABLE_PORTAL: publish only what is set, so one missing name cannot fail
-  # the whole upload.
+  # GNOME 50 has no DISPLAY or XAUTHORITY, GNOME 46 no IBUS_ADDRESS_FILE,
+  # ADW_DISABLE_PORTAL or FLATPAK_BWRAP: publish only what is set, so one missing
+  # name cannot fail the whole upload.
   if [ -z "${!name+x}" ] &&
      { [ "${HDW4S_DESKTOP_PATH}" = 'wayland' ] || [ "${name}" = 'IBUS_ADDRESS_FILE' ] ||
-       [ "${name}" = 'ADW_DISABLE_PORTAL' ]; }; then
+       [ "${name}" = 'ADW_DISABLE_PORTAL' ] || [ "${name}" = 'FLATPAK_BWRAP' ]; }; then
     continue
   fi
   activation+=("${name}")

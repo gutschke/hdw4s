@@ -847,7 +847,8 @@ it are kept on this machine instead, each by its own mechanism, in the profile's
     Firefox, Thunderbird  their profiles, through the wrappers, which refuse
                           to start rather than fall back to the shared one,
                           and refuse a snap package, which cannot keep its
-                          profile anywhere but the home
+                          profile anywhere but the home, and cannot run in a
+                          desktop at all (see LIMITATIONS)
 
 The service files that change what the desktop starts -- the indexer switched
 off, the keyring pointed at the profile -- are written into the session's
@@ -1667,8 +1668,10 @@ therefore open every desktop on the machine, so a session refuses to start as on
     `/etc/X11/xorg.conf`, which belongs to the machine's own display.
 
   * `/usr/lib/hdw4s/gnome50/`:
-    What only GNOME 50 desktops use: the settings of their units and the log out
-    button's GNOME Shell extension. `hdw4s-gnome50-generator`, a systemd generator,
+    What only GNOME 50 desktops use: the settings of their units, the log out
+    button's GNOME Shell extension, and what a named desktop's portal needs: the
+    session bus's guard, the portal backends it may use, and Flatpak's sandbox
+    wrapper (see LIMITATIONS). `hdw4s-gnome50-generator`, a systemd generator,
     puts the settings in force at boot and at every `systemctl daemon-reload` where
     the installed GNOME is 49 or newer, and nowhere else. Do not copy them to `/etc`.
 
@@ -1908,8 +1911,30 @@ GNOME 46 sometimes undoes a change of the window's size. The picture is then cro
 out of date or black, often with *Your desktop is starting* over it, until the window
 changes its size again or the desktop is restarted. GNOME 50 does not do this.
 
-Snap and Flatpak applications ignore the wrappers and some of the environment
-used to isolate a session, so they may still share state between desktops.
+**Flatpak, AppImage and snap packages.** A named desktop on GNOME 50 runs the
+desktop portal that Flatpak applications need, with GTK's own backend and the
+keyring's, never GNOME's. Through it GTK 4 and libadwaita programs follow the
+person's light or dark style. It cannot share the screen, take input or read the
+clipboard: the session bus refuses its ScreenCast, RemoteDesktop, InputCapture,
+Clipboard and Screenshot interfaces to every caller, by mandatory policy from
+`/usr/lib/hdw4s/gnome50/dbus-session.conf`, and the portal does not start on a bus
+without it. A visitor's desktop has no portal: there libadwaita programs read the
+style themselves, and plain GTK 4 programs stay light.
+
+Flatpak starts its sandbox through `/usr/lib/hdw4s/gnome50/hdw4s-bwrap`, because a
+container's `/proc` cannot be mounted again. The sandbox gets the desktop's `/proc`,
+read-only, instead of a new one, and bubblewrap does not switch off user namespaces
+inside it; Flatpak's own seccomp filter still refuses them. A Flatpak application's
+file dialog opens, but the file chosen in it did not reach the application in our
+tests: the document portal needs FUSE, which no desktop has. AppImages unpack
+themselves into the desktop's `/tmp` instead of mounting, for the same reason
+(`APPIMAGE_EXTRACT_AND_RUN=1`).
+
+Snap packages do not run in any desktop: `snap-confine` needs capabilities the
+unit does not grant. The Firefox and Thunderbird wrappers say so instead of
+failing silently. Flatpak applications do not see the wrappers or the
+environment used to isolate a session, so they may still share state between
+desktops, in `~/.var/app`.
 
 A session runs with `CAP_NET_RAW` in its capability bounding set and nothing
 else, which is what lets `ping(8)` work. Nothing is granted by that: a program

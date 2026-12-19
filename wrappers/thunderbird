@@ -1,16 +1,17 @@
 #!/bin/sh
 # Same engine as Firefox, same shared-profile and window-handoff problem, and
 # the same rules: this machine's profile, fail closed, no snap. See firefox.
+# A snap is refused in every desktop, with a reason: see firefox.
+case "$(readlink -f /usr/bin/thunderbird)" in /snap/*) snap=1;; *) snap=;; esac
+if [ -n "${snap}" ] || grep -qs /snap/bin/thunderbird /usr/bin/thunderbird; then
+  msg='Thunderbird was not started: this machine has the snap package, and snap packages cannot run in this desktop. The administrator can install a Thunderbird .deb instead.'
+  echo "hdw4s: ${msg}" >&2
+  command -v notify-send >/dev/null && notify-send 'Thunderbird' "${msg}"
+  exit 1
+fi
 if [ "${HDW4S_ISOLATION}" = 'profile' ]; then
   if [ -z "${HDW4S_LOCAL_DATA}" ]; then
     msg='Thunderbird was not started: this desktop keeps its own mail profile, and the program that launched Thunderbird did not say where. Start it from the desktop instead.'
-    echo "hdw4s: ${msg}" >&2
-    command -v notify-send >/dev/null && notify-send 'Thunderbird' "${msg}"
-    exit 1
-  fi
-  case "$(readlink -f /usr/bin/thunderbird)" in /snap/*) snap=1;; *) snap=;; esac
-  if [ -n "${snap}" ] || grep -qs /snap/bin/thunderbird /usr/bin/thunderbird; then
-    msg='Thunderbird was not started: this machine has the snap package, which cannot keep a separate profile for this desktop. The administrator can install a Thunderbird .deb instead.'
     echo "hdw4s: ${msg}" >&2
     command -v notify-send >/dev/null && notify-send 'Thunderbird' "${msg}"
     exit 1

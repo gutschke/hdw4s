@@ -372,7 +372,8 @@ the keyring           two desktops sharing one keyring file lose each
 Firefox, Thunderbird  their profiles, through the wrappers, which refuse
                       to start rather than fall back to the shared one,
                       and refuse a snap package, which cannot keep its
-                      profile anywhere but the home
+                      profile anywhere but the home, and cannot run in a
+                      desktop at all (see LIMITATIONS)
 .fi
 .IP "" 0
 .P
@@ -713,7 +714,7 @@ Where the session's streaming server listens\. Made by \fBhdw4s\-stream@<instanc
 X server configuration for the \fBdummy\fR driver\. Deliberately not \fB/etc/X11/xorg\.conf\fR, which belongs to the machine's own display\.
 .TP
 \fB/usr/lib/hdw4s/gnome50/\fR
-What only GNOME 50 desktops use: the settings of their units and the log out button's GNOME Shell extension\. \fBhdw4s\-gnome50\-generator\fR, a systemd generator, puts the settings in force at boot and at every \fBsystemctl daemon\-reload\fR where the installed GNOME is 49 or newer, and nowhere else\. Do not copy them to \fB/etc\fR\.
+What only GNOME 50 desktops use: the settings of their units, the log out button's GNOME Shell extension, and what a named desktop's portal needs: the session bus's guard, the portal backends it may use, and Flatpak's sandbox wrapper (see LIMITATIONS)\. \fBhdw4s\-gnome50\-generator\fR, a systemd generator, puts the settings in force at boot and at every \fBsystemctl daemon\-reload\fR where the installed GNOME is 49 or newer, and nowhere else\. Do not copy them to \fB/etc\fR\.
 .TP
 \fB/var/lib/hdw4s/<instance>/\fR
 An isolated session's profile\.
@@ -815,7 +816,11 @@ This package is for machines with no screen\. A session for an account that is a
 .P
 GNOME 46 sometimes undoes a change of the window's size\. The picture is then cropped, out of date or black, often with \fIYour desktop is starting\fR over it, until the window changes its size again or the desktop is restarted\. GNOME 50 does not do this\.
 .P
-Snap and Flatpak applications ignore the wrappers and some of the environment used to isolate a session, so they may still share state between desktops\.
+\fBFlatpak, AppImage and snap packages\.\fR A named desktop on GNOME 50 runs the desktop portal that Flatpak applications need, with GTK's own backend and the keyring's, never GNOME's\. Through it GTK 4 and libadwaita programs follow the person's light or dark style\. It cannot share the screen, take input or read the clipboard: the session bus refuses its ScreenCast, RemoteDesktop, InputCapture, Clipboard and Screenshot interfaces to every caller, by mandatory policy from \fB/usr/lib/hdw4s/gnome50/dbus\-session\.conf\fR, and the portal does not start on a bus without it\. A visitor's desktop has no portal: there libadwaita programs read the style themselves, and plain GTK 4 programs stay light\.
+.P
+Flatpak starts its sandbox through \fB/usr/lib/hdw4s/gnome50/hdw4s\-bwrap\fR, because a container's \fB/proc\fR cannot be mounted again\. The sandbox gets the desktop's \fB/proc\fR, read\-only, instead of a new one, and bubblewrap does not switch off user namespaces inside it; Flatpak's own seccomp filter still refuses them\. A Flatpak application's file dialog opens, but the file chosen in it did not reach the application in our tests: the document portal needs FUSE, which no desktop has\. AppImages unpack themselves into the desktop's \fB/tmp\fR instead of mounting, for the same reason (\fBAPPIMAGE_EXTRACT_AND_RUN=1\fR)\.
+.P
+Snap packages do not run in any desktop: \fBsnap\-confine\fR needs capabilities the unit does not grant\. The Firefox and Thunderbird wrappers say so instead of failing silently\. Flatpak applications do not see the wrappers or the environment used to isolate a session, so they may still share state between desktops, in \fB~/\.var/app\fR\.
 .P
 A session runs with \fBCAP_NET_RAW\fR in its capability bounding set and nothing else, which is what lets \fBping(8)\fR work\. Nothing is granted by that: a program still needs the capability on its own file, and marking a file needs \fBCAP_SETFCAP\fR, which the session does not have\. Tools that capture packets are a different matter and do not work in a session at all, whatever capabilities they carry, because \fBAF_PACKET\fR is not among the address families the unit permits\. Run those over \fBssh(1)\fR instead, where none of these restrictions apply\. An empty bounding set was tried first and is a trap worth naming: the distribution ships \fBping\fR with the effective bit set, the kernel refuses to execute a binary whose effective capabilities cannot be granted, and the result is \fBOperation not permitted\fR from \fBexec\fR with nothing said about sockets or capabilities\.
 .SH "EXIT STATUS"

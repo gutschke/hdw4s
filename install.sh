@@ -42,6 +42,7 @@ SOURCES=(hdw4s{,-session,-run-session,-firewall,-netns,-update,-wait,-duration,-
          gnome50/gnome-shell/extensions/logout-button@hdw4s/{extension.js,metadata.json}
          gnome50/proc1/cgroup
          gnome50/hdw4s-gnome50.conf hdw4s-gnome50-generator
+         gnome50/dbus-session.conf gnome50/hdw4s-bwrap
          chrome-policies/hdw4s-ephemeral.json chrome-policies/hdw4s-author.json
          chrome-author-policy.json
          hdw4s-updater.{service,timer} hdw4s-reaper.{service,timer}
@@ -174,7 +175,7 @@ man="${sys}/share/man/man8"
 echo -n 'Installing files...'
 install -d -m0755 "${dst}" "${dst}/wrappers" "${dst}/dconf/locks" \
                   "${dst}/gnome50/gnome-shell/extensions/logout-button@hdw4s" \
-                  "${dst}/gnome50/proc1" \
+                  "${dst}/gnome50/proc1" "${dst}/gnome50/portals" \
                   "${dst}/chrome-policies" "${sys}/sbin" "${man}" /etc/hdw4s
 # Re-running the installed copy and accepting the same path makes src and dst
 # the same directory, and cp then refuses -- with the generic "failed
@@ -193,7 +194,12 @@ chmod 0755 "${dst}"/hdw4s "${dst}"/hdw4s-{session,run-session,firewall,netns,upd
            "${dst}"/hdw4s-gate-index "${dst}"/hdw4s-selkies-client "${dst}"/hdw4s-refuse "${dst}"/hdw4s-ledger \
            "${dst}"/hdw4s-incarnation "${dst}"/hdw4s-stream-dir \
            "${dst}"/hdw4s-shared-expose "${dst}"/hdw4s-gnome50-generator \
-           "${dst}"/{install,uninstall}.sh "${dst}"/wrappers/*
+           "${dst}"/{install,uninstall}.sh "${dst}"/wrappers/* "${dst}"/gnome50/hdw4s-bwrap
+# The backend descriptions a named GNOME 50 desktop's portal reads (hdw4s-session,
+# "THE PORTAL"); the same links debian/links makes.
+for f in gtk.portal gnome-keyring.portal; do
+  ln -sfn "/usr/share/xdg-desktop-portal/portals/${f}" "${dst}/gnome50/portals/${f}"
+done
 # Read, not executed: the systemd units and the rest.
 chmod 0644 "${dst}"/*.service "${dst}"/*.timer "${dst}"/*.slice \
            "${dst}"/*.conf "${dst}"/hdw4s.8* "${dst}"/hdw4s-shared-sweep.8 \

@@ -142,6 +142,26 @@ gnome_ended() {
 }
 if [ "${1:-}" = '--gnome-ended' ]; then gnome_ended "${2:?usage: hdw4s-session --gnome-ended <unit>}"; exit 0; fi
 
+# --- is the session bus guarded? "hdw4s-session --bus-guarded" ----------------
+#
+# GNOME 50, named desktops: ExecStartPre= of the portal, through the drop-in
+# written below. The portal is offered only behind a bus that refuses its screen
+# and input interfaces (gnome50/dbus-session.conf); if the bus was started some
+# other way, the portal does not start. Asked of the running bus, not of the
+# drop-in that should have started it.
+bus_guarded() {
+  local pid conf="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50/dbus-session.conf"
+  pid="$(systemctl --user show -P MainPID dbus.service 2>/dev/null)" || pid=''
+  case "${pid}" in
+    ''|0|*[!0-9]*) echo 'hdw4s: the portal is not started: the session bus is not running' >&2
+                   return 1 ;;
+  esac
+  tr '\0' '\n' < "/proc/${pid}/cmdline" 2>/dev/null | grep -qxF -- "--config-file=${conf}" && return 0
+  echo "hdw4s: the portal is not started: the session bus runs without ${conf}" >&2
+  return 1
+}
+if [ "${1:-}" = '--bus-guarded' ]; then bus_guarded; exit; fi
+
 instance="${1:?usage: hdw4s-session <instance> [--ephemeral]}"
 
 # Which kind of session this is, taken from the command line rather than the
@@ -750,6 +770,15 @@ fi
 # home directory, over NFS. Removing it needs that test, not this reasoning.
 export GVFS_DISABLE_FUSE=1
 
+# AppImages unpack and run instead of mounting themselves. Their runtime mounts
+# the image with FUSE, which no desktop here has: PrivateDevices= leaves no
+# /dev/fuse, and setuid fusermount3 cannot mount without CAP_SYS_ADMIN, which
+# the unit withholds. This variable is the runtime's own switch: it extracts
+# into the desktop's private /tmp and runs from there, which needs nothing the
+# desktop lacks. A slower start, and a copy per run, which can stay in that /tmp
+# until the desktop stops (seen 2026-12-18).
+export APPIMAGE_EXTRACT_AND_RUN=1
+
 export PULSE_RUNTIME_PATH="${XDG_RUNTIME_DIR}/pulse"
 export PULSE_SERVER="unix:${XDG_RUNTIME_DIR}/pulse/native"
 export PIPEWIRE_RUNTIME_DIR="${XDG_RUNTIME_DIR}"
@@ -1055,9 +1084,50 @@ printf '%s\n' '[Service]' \
   "ExecStopPost=-${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-session --gnome-ended %n" \
   > "${units}/gnome-session-manager@.service.d/hdw4s.conf"
 rm -f "${rt}/hdw4s-desktop-crashed"
+# THE PORTAL. Flatpak apps need it for their file dialogs, links, printing,
+# notifications, passwords and light or dark style, and GTK 4 takes its colour
+# scheme from it alone. Its screen and input interfaces are what must stay shut:
+# ScreenCast, RemoteDesktop, InputCapture, Clipboard and Screenshot would hand a
+# sandboxed app, or a remote-control tool, the screen or the input past the gate
+# (rule 2), and any "allow" would be remembered in the home, which the person's
+# other machines share. (Masking the portal never kept the person's own programs
+# from mutter's API, which they can reach directly; it kept these apps and tools
+# out, and that is what is kept.)
+#
+# So a NAMED desktop gets the portal, twice shut:
+#   * it reads only the backend descriptions in gnome50/portals, which offer
+#     none of those interfaces: GNOME's backend is not among them and stays
+#     masked. A portals.conf in the home can choose among these, never add one.
+#   * the session bus refuses them, whoever answers (gnome50/dbus-session.conf),
+#     and the portal starts only behind such a bus (--bus-guarded, above). Bus
+#     policy comes from the machine, never from the home.
+# A visitor's desktop keeps the portal masked, as before, and so does any desktop
+# where the bus cannot be guarded: a dbus.service that is not dbus-daemon, or a
+# guard that is not installed.
+portal_offered() {
+  local lib="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50" dir unit='' line
+  [ "${HDW4S_SESSION_TYPE:-}" = 'desktop' ] || return 1
+  [ -r "${lib}/dbus-session.conf" ] && [ -d "${lib}/portals" ] || return 1
+  [ -r "${HDW4S_DBUS_SESSION_CONF:-/usr/share/dbus-1/session.conf}" ] || return 1   # the guard includes it
+  # The unit the manager will load: the machine's own first, then the package's.
+  # An alias to dbus-broker resolves to a unit that is not dbus-daemon, and fails.
+  for dir in ${HDW4S_USER_UNITS:-/etc/systemd/user /usr/lib/systemd/user}; do
+    [ -e "${dir}/dbus.service" ] && { unit="$(readlink -f "${dir}/dbus.service")"; break; }
+  done
+  [ -n "${unit}" ] && [ "$(grep -c '^ExecStart=' "${unit}" 2>/dev/null)" = 1 ] || return 1
+  line="$(grep '^ExecStart=' "${unit}")"
+  case "${line}" in
+    'ExecStart=/usr/bin/dbus-daemon '*' --session '*|'ExecStart=/usr/bin/dbus-daemon --session '*) ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "${line/ --session / --config-file=${lib}/dbus-session.conf }"
+}
+portal=''
+if bus_line="$(portal_offered)"; then portal=1; fi
+#
 # Masked for this desktop only (a runtime unit directory, gone at stop): any
 # other remote-desktop service would be a way in that the gate does not see
-# (rule 2), and the portal would ask a consent question nobody can answer.
+# (rule 2), and so would the portal where it is not offered, above.
 #
 # And what the autostart entries and D-Bus files above switch off, where GNOME 50
 # starts it as a unit, which they do not reach (all three seen on 26.04):
@@ -1068,8 +1138,10 @@ rm -f "${rt}/hdw4s-desktop-crashed"
 #   and again by D-Bus if it dies.
 masked_units() {
   printf '%s\n' gnome-remote-desktop.service gnome-remote-desktop-headless.service \
-    xdg-desktop-portal.service xdg-desktop-portal-gnome.service \
-    xdg-desktop-portal-gtk.service xdg-desktop-portal-rewrite-launchers.service
+    xdg-desktop-portal-gnome.service xdg-desktop-portal-rewrite-launchers.service
+  if [ -z "${portal:-}" ]; then
+    printf '%s\n' xdg-desktop-portal.service xdg-desktop-portal-gtk.service
+  fi
   if [ "${HDW4S_SESSION_TYPE:-}" = 'ephemeral' ]; then
     printf '%s\n' gnome-initial-setup-first-login.service gnome-initial-setup-upgrade-login.service
   fi
@@ -1085,13 +1157,26 @@ masked_units() {
 while read -r masked; do
   ln -sfn /dev/null "${units}/${masked}"
 done < <(masked_units)
-# Without the portal, libadwaita stops following the person's style: it asks the
-# portal whether to be dark, gets no answer, and is light whatever
-# org.gnome.desktop.interface color-scheme says (Files, 2026-12-18; libadwaita
-# 1.9). Told the portal is not there, it reads that setting itself, and follows
-# it as it changes. Exported before the manager starts, so that every program in
-# the desktop has it, and in hdw4s-session-environment for "hdw4s exec".
-export ADW_DISABLE_PORTAL=1
+if [ -n "${portal}" ]; then
+  install -d -m0700 "${units}/dbus.service.d" "${units}/xdg-desktop-portal.service.d"
+  printf '%s\n' '[Service]' 'ExecStart=' "${bus_line}" > "${units}/dbus.service.d/hdw4s-portal-guard.conf"
+  printf '%s\n' '[Service]' \
+    "Environment=XDG_DESKTOP_PORTAL_DIR=${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50/portals" \
+    "ExecStartPre=${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-session --bus-guarded" \
+    > "${units}/xdg-desktop-portal.service.d/hdw4s.conf"
+  # Flatpak's sandbox, as this desktop can run it: gnome50/hdw4s-bwrap says why.
+  export FLATPAK_BWRAP="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50/hdw4s-bwrap"
+else
+  # Without the portal, libadwaita stops following the person's style: it asks the
+  # portal whether to be dark, gets no answer, and is light whatever
+  # org.gnome.desktop.interface color-scheme says (Files, 2026-12-18; libadwaita
+  # 1.9). Told the portal is not there, it reads that setting itself. NOT where
+  # the portal runs: a Flatpak app inherits it, cannot read the setting from its
+  # sandbox, and was light (measured).
+  export ADW_DISABLE_PORTAL=1
+fi
+# Both exported before the manager starts, so that every program in the desktop
+# has them, and in hdw4s-session-environment for "hdw4s exec".
 # THE ORANGE BUTTON LOGS OUT, and the menu always has Log Out. GNOME shows the
 # button while the screen is shared, which here is always, and its "stop sharing"
 # means nothing. A GNOME Shell extension of ours (gnome50/gnome-shell) makes it ask

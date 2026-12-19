@@ -65,6 +65,11 @@ gnome50/gnome-shell/extensions/logout-button@hdw4s/* usr/lib/hdw4s/gnome50/gnome
 # What a GNOME 50 desktop sees as PID 1's cgroup (gnome50/hdw4s-gnome50.conf).
 gnome50/proc1/cgroup     usr/lib/hdw4s/gnome50/proc1
 gnome50/hdw4s-gnome50.conf usr/lib/hdw4s/gnome50
+# A named GNOME 50 desktop's portal: the bus that refuses its screen and input
+# interfaces, and Flatpak's sandbox as the desktop can run it (hdw4s-session,
+# "THE PORTAL"). The backend descriptions it reads are links: debian/links.
+gnome50/dbus-session.conf usr/lib/hdw4s/gnome50
+gnome50/hdw4s-bwrap       usr/lib/hdw4s/gnome50
 hdw4s-gnome50-generator  usr/lib/systemd/system-generators
 chrome-policies/hdw4s-ephemeral.json  etc/hdw4s/chrome-policies
 chrome-policies/hdw4s-author.json     etc/hdw4s/chrome-policies

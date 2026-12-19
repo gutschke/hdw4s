@@ -7,6 +7,22 @@
 # The profile is this machine's: HDW4S_LOCAL_DATA, not XDG_DATA_HOME, which is
 # the home's own and shared with the person's other machines.
 #
+# A SNAP IS REFUSED, with a reason, in every desktop. snap-confine needs
+# capabilities the desktop's unit does not give it, so a snap fails there with
+# "snap-confine is packaged without necessary permissions" and nothing on screen
+# (measured 2026-12-18 on GNOME 50; GNOME 46 desktops run under the same unit
+# and its limits); in an isolated desktop its confinement would
+# also keep its own profile under ~/snap in the shared home. Owner, 2026-10-14:
+# refuse, but do not fail horribly. The shim stock Ubuntu installs as
+# /usr/bin/firefox runs /snap/bin/firefox.
+case "$(readlink -f /usr/bin/firefox)" in /snap/*) snap=1;; *) snap=;; esac
+if [ -n "${snap}" ] || grep -qs /snap/bin/firefox /usr/bin/firefox; then
+  msg='Firefox was not started: this machine has the snap package, and snap packages cannot run in this desktop. The administrator can install the Firefox .deb from Mozilla instead.'
+  echo "hdw4s: ${msg}" >&2
+  command -v notify-send >/dev/null && notify-send 'Firefox' "${msg}"
+  exit 1
+fi
+#
 # Only act when the session asked to be isolated; otherwise get out of the way.
 if [ "${HDW4S_ISOLATION}" = 'profile' ]; then
   # FAIL CLOSED. Without the per-machine directory the only profile left is
@@ -15,18 +31,6 @@ if [ "${HDW4S_ISOLATION}" = 'profile' ]; then
   # is refused rather than quietly sharing ~/.mozilla with the other machines.
   if [ -z "${HDW4S_LOCAL_DATA}" ]; then
     msg='Firefox was not started: this desktop keeps its own browser profile, and the program that launched Firefox did not say where. Start it from the desktop instead.'
-    echo "hdw4s: ${msg}" >&2
-    command -v notify-send >/dev/null && notify-send 'Firefox' "${msg}"
-    exit 1
-  fi
-  # A SNAP FIREFOX IS REFUSED, with a reason. Its confinement keeps its own
-  # profile under ~/snap in the shared home and may refuse one anywhere else,
-  # and snaps rarely work in a container in any case (owner, 2026-10-14: refuse,
-  # but do not fail horribly). The shim stock Ubuntu installs as /usr/bin/firefox
-  # runs /snap/bin/firefox.
-  case "$(readlink -f /usr/bin/firefox)" in /snap/*) snap=1;; *) snap=;; esac
-  if [ -n "${snap}" ] || grep -qs /snap/bin/firefox /usr/bin/firefox; then
-    msg='Firefox was not started: this machine has the snap package, which cannot keep a separate profile for this desktop. The administrator can install the Firefox .deb from Mozilla instead.'
     echo "hdw4s: ${msg}" >&2
     command -v notify-send >/dev/null && notify-send 'Firefox' "${msg}"
     exit 1

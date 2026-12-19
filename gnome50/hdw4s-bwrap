@@ -1,0 +1,106 @@
+#!/usr/bin/python3 -I
+# Flatpak's bubblewrap, as a GNOME 50 desktop of hdw4s runs it: FLATPAK_BWRAP names this.
+#
+# Inside a desktop, /proc carries the unit's overmounts (ProtectKernelTunables,
+# ProtectKernelLogs, the /proc/1 of gnome50/hdw4s-gnome50.conf) and, in an LXC
+# container, lxcfs's. A user namespace may mount a new proc only where no mount
+# hides part of the one it can already see, so every one of them made bwrap's
+# "--proc" fail, and no Flatpak app started ("Can't mount proc on /newroot/proc",
+# measured 2026-12-18, each overmount alone).
+#
+# So the sandbox is given the desktop's own /proc instead, read-only: "--proc DEST"
+# becomes "--ro-bind /proc DEST". That /proc is mounted hidepid=invisible
+# (ProtectProc=invisible), and from the app's own user namespace no process outside
+# the sandbox can be traced, so it sees its own processes and no others. What it
+# sees that a new proc would not show: the unit's /proc/sys, read-only, and the
+# /proc/1 of the desktop.
+#
+# "--disable-userns" goes: bwrap does it by writing /proc/sys/user/max_user_namespaces,
+# which is read-only here. Flatpak's own seccomp filter still refuses a new user
+# namespace inside the app (EPERM, measured). "--assert-userns-disabled" goes with
+# it, as it would fail on the same file.
+#
+# Flatpak passes most arguments through "--args FD", NUL-separated, so those are
+# rewritten too. Only bwrap's OPTIONS are rewritten, never the command after them:
+# how many values each option takes is read from "bwrap --help" of the bwrap that
+# will run, and the first word that is not a known option ends the options, as in
+# bwrap itself. Where the table cannot be read, nothing is rewritten, and Flatpak
+# fails as it would without this wrapper.
+import os
+import re
+import subprocess
+import sys
+
+BWRAP = "/usr/bin/bwrap"
+DROPPED = {"--disable-userns", "--assert-userns-disabled"}
+OPTION = re.compile(r"^\s+(--[a-z0-9-]+)((?: [A-Z][A-Z0-9_]*(?![^\s]))*)(?:\s|$)")
+
+
+def arities(bwrap=BWRAP):
+    """{option: number of values} from bwrap's own help, or None."""
+    try:
+        text = subprocess.run([bwrap, "--help"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    table = {}
+    for line in text.splitlines():
+        m = OPTION.match(line)
+        if m:
+            table[m.group(1)] = len(m.group(2).split())
+    # The ones this wrapper depends on, as it expects them; else it does nothing.
+    if table.get("--proc") != 1 or table.get("--args") != 1 or table.get("--ro-bind") != 2:
+        return None
+    return table
+
+
+def read_all(fd):
+    chunks = []
+    while True:
+        chunk = os.read(fd, 1 << 16)
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+
+
+def rewrite(args, table):
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--" or a not in table:
+            return out + args[i:]      # the command, and everything after it, as given
+        n = table[a]
+        values = args[i + 1:i + 1 + n]
+        if len(values) < n:
+            return out + args[i:]      # bwrap will say what is wrong
+        if a == "--proc":
+            out += ["--ro-bind", "/proc", values[0]]
+        elif a == "--args":
+            fd = int(values[0])
+            parts = read_all(fd).split(b"\0")
+            if parts and parts[-1] == b"":
+                parts.pop()            # each argument is NUL-terminated
+            inner = [x.decode("utf-8", "surrogateescape") for x in parts]
+            data = b"".join(x.encode("utf-8", "surrogateescape") + b"\0" for x in rewrite(inner, table))
+            new = os.memfd_create("hdw4s-bwrap-args", 0)
+            os.write(new, data)
+            os.lseek(new, 0, os.SEEK_SET)
+            os.dup2(new, fd)           # the same number, so nothing else needs to know
+            os.close(new)
+            out += [a] + values
+        elif a not in DROPPED:
+            out += [a] + values
+        i += 1 + n
+    return out
+
+
+def main():
+    if not os.access(BWRAP, os.X_OK):
+        sys.stderr.write(f"hdw4s-bwrap: {BWRAP} is not installed\n")
+        return 1
+    table = arities()
+    args = sys.argv[1:] if table is None else rewrite(sys.argv[1:], table)
+    os.execv(BWRAP, [BWRAP] + args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
