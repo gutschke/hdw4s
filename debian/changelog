@@ -1,3 +1,41 @@
+hdw4s (2.8.1) unstable; urgency=medium
+
+  * On GNOME 49 and newer the updater installs the temporary Selkies
+    2.3.1+hdw4s3 from the author's fork, checked against recorded digests.
+    Over 2.3.0+hdw4s1 it carries the clipboard, and types composed text
+    (accents, emoji, CJK) whole through the desktop's IBus, never pasted.
+    hdw4s check knows this Selkies can show GNOME 50.
+  * Programs that AppArmor confines, such as Papers and evince, open a
+    window: inside a desktop the runtime directory is /run/user/<uid> and
+    the dconf profile sits where Ubuntu's profiles allow. No AppArmor policy
+    is changed. "hdw4s enable" writes the drop-in; the package writes it for
+    desktops enabled before.
+  * Named GNOME 50 desktops run the desktop portal behind a session bus that
+    refuses its screen-sharing, input and clipboard interfaces, so Flatpak
+    apps get file dialogs, links and the dark style. A file picked in a
+    Flatpak app's dialog reaches the app through a root mount helper,
+    hdw4s-docmount.socket. Visitors keep the portal masked.
+  * GNOME 50 programs follow the dark style without the portal, including
+    those the session bus starts itself.
+  * Each desktop's installed app can have its own name and icon:
+    HDW4S_APP_NAME, HDW4S_APP_ICON, HDW4S_APP_COLOR, HDW4S_APP_ACCENT and
+    HDW4S_APP_LETTERS, per desktop or for the pool. "hdw4s icons" draws the
+    designs; "--pick" chooses one in a window. "hdw4s proxy" prints a
+    manifest location again; the pool's router answers its own.
+  * HDW4S_EPHEMERAL_ON_IPTABLES=yes lets a machine whose backstop uses
+    iptables marks, such as Linux on ChromeOS, offer visitors' desktops. Off
+    by default. A visitor whose desktop fails to start is told so, and the
+    seat is freed.
+  * The microphone and the camera are on by default; the browser asks when a
+    program opens one. HDW4S_MICROPHONE=no and HDW4S_WEBCAM=no keep them off.
+  * Fixed: a desktop stopped while a tab reconnected skipping its stop
+    steps; the router, on a loaded server, recording the wrong desktop for a
+    visitor and refusing the next one.
+  * New dependencies: python3-gi, gir1.2-rsvg-2.0, fonts-dejavu-core;
+    gir1.2-gtk-4.0 recommended.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Sat, 19 Dec 2026 18:00:00 -0800
+
 hdw4s (2.8.0) unstable; urgency=medium
 
   * Runs on Ubuntu 26.04 with GNOME 50 as well as on 24.04 with GNOME 46,
