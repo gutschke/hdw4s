@@ -76,8 +76,9 @@ case "${1:-}:$#" in
   downgrade:1)
     for dir in "${DROPIN}" "${HDW4S_RUN_DROPIN_DIR:-/run/systemd/system}"; do
       for file in "${dir}"/hdw4s{,-ephemeral}@*.service.d/"${NAME}"; do
-        [ -f "${file}" ] && [ "$(head -n 1 "${file}")" = "${HEADER}" ] || continue
-        rm -f "${file}"
+        if [ -f "${file}" ] && [ "$(head -n 1 "${file}")" = "${HEADER}" ]; then
+          rm -f "${file}"
+        fi
       done
     done ;;
   *) echo 'usage: hdw4s-runtime-dropin write <unit> <uid> | upgrade | downgrade' >&2; exit 2 ;;

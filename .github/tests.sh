@@ -10858,9 +10858,9 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
           HDW4S_DOCMOUNT_PROBE="${T}/probe1" "$@" \
           bash -c "${span}"$'\n''echo "adw=${ADW_DISABLE_PORTAL-unset} bwrap=${FLATPAK_BWRAP-unset}"'; }
   is 'offered: Flatpak gets its sandbox wrapper, and libadwaita keeps the portal' "$(act portal=1)" 'adw=unset bwrap=/L/gnome50/hdw4s-bwrap'
-  is 'the bus starts with the guard' "$(cat "${T}/u/dbus.service.d/hdw4s-portal-guard.conf" | paste -sd' ')" '[Service] ExecStart= ExecStart=/B'
+  is 'the bus starts with the guard' "$(paste -sd' ' "${T}/u/dbus.service.d/hdw4s-portal-guard.conf")" '[Service] ExecStart= ExecStart=/B'
   is 'the portal reads only our backends, and starts only behind the guard' \
-     "$(cat "${T}/u/xdg-desktop-portal.service.d/hdw4s.conf" | paste -sd' ')" \
+     "$(paste -sd' ' "${T}/u/xdg-desktop-portal.service.d/hdw4s.conf")" \
      '[Service] Environment=XDG_DESKTOP_PORTAL_DIR=/L/gnome50/portals ExecStartPre=/L/hdw4s-session --bus-guarded'
   # The document portal (gnome50/hdw4s-docmount): told where its mount is, and
   # sent to our fusermount3, found on its PATH; where the machine has no FUSE,
