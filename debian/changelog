@@ -1,3 +1,15 @@
+hdw4s (2.8.2) unstable; urgency=medium
+
+  * The temporary Selkies is 2.3.1+hdw4s4. On a touchscreen or touchpad a
+    pinch zooms instead of often scrolling, scrolling and zooming act where
+    the fingers are, and a drag that a second finger joins ends where it
+    was. The desktop is the size the page asked for.
+  * A desktop someone is watching is no longer stopped as idle on a kernel
+    that does not pair unix sockets (no CONFIG_UNIX_DIAG): a stream with no
+    known peer counts as somebody there.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Mon, 21 Dec 2026 12:29:32 -0800
+
 hdw4s (2.8.1) unstable; urgency=medium
 
   * On GNOME 49 and newer the updater installs the temporary Selkies
