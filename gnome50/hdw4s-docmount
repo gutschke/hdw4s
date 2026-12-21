@@ -266,6 +266,18 @@ def in_child(fn, *args):
     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
 
 
+def reply(conn, answer):
+    """Send the caller its answer; False when it has gone and nobody reads it. A
+    desktop that ends while it asks (its session stopped, the portal killed with
+    it) leaves the connection closed: that is an ordinary end, not a failure of
+    this unit, which systemctl --failed would show until the next reset."""
+    try:
+        conn.sendall(answer)
+        return True
+    except (BrokenPipeError, ConnectionResetError):
+        return False
+
+
 def main():
     conn = socket.socket(fileno=0)
     conn.settimeout(2)  # the verb comes at once; a silent caller holds a place (64)
@@ -276,13 +288,15 @@ def main():
         try:
             os.close(os.open(DEV_FUSE, os.O_RDWR | os.O_CLOEXEC))
         except OSError:
-            conn.sendall(b"0\n")
+            reply(conn, b"0\n")
             return 0
     try:
         nsfd, uid, gid = namespace_of(conn)
     except (PermissionError, OSError) as e:
+        if not reply(conn, b"NO\n"):
+            say(f"the caller went away before its answer ({e})")
+            return 0
         say(f"refused: {e}")
-        conn.sendall(b"NO\n")
         return 3
     try:
         host_dev = os.stat("/run/user").st_dev
@@ -290,11 +304,11 @@ def main():
         host_dev = -1
     if verb == b"D":
         rc = in_child(prepare, nsfd, uid, gid, host_dev)
-        conn.sendall(b"1\n" if rc == 0 else b"NO\n")
+        reply(conn, b"1\n" if rc == 0 else b"NO\n")
         return rc
     if verb == b"U":
         rc = in_child(detach, nsfd, uid, host_dev)
-        conn.sendall(b"OK\n" if rc == 0 else b"NO\n")
+        reply(conn, b"OK\n" if rc == 0 else b"NO\n")
         return rc
     r, w = os.pipe()
     rc = in_child(mount, conn, w, nsfd, uid, gid, host_dev)
@@ -302,7 +316,7 @@ def main():
     ours = os.read(r, 32).decode()
     os.close(r)
     if rc != 0 or not ours.isdigit():
-        conn.sendall(b"NO\n")
+        reply(conn, b"NO\n")
         return rc or 4
     say(f"mounted /run/user/{uid}/doc (mount {ours}) in hdw4s desktop of uid {uid}")
     conn.settimeout(None)

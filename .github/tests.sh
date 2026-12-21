@@ -11018,6 +11018,22 @@ for a in [["-o", "rw,auto_unmount,subtype=portal", "--", f"/run/user/{u}/doc"], 
           ["-o", "x", "--", f"/run/user/{u}/doc", "extra"], ["--auto-unmount", "--", f"/run/user/{u}/doc"]]:
     print("arg", f.parse(a))
 print("main", f.main(["-o", "rw", "--", "/tmp/elsewhere"]), f.main(["-o", "rw", "--", f"/run/user/{u}/doc"]))
+import socket, tempfile
+for verb in (b"M", b"D"):
+    with tempfile.TemporaryDirectory() as td:
+        srv = socket.socket(socket.AF_UNIX); srv.bind(f"{td}/s"); srv.listen(1)
+        pid = os.fork()
+        if pid == 0:
+            c = socket.socket(socket.AF_UNIX); c.connect(f"{td}/s"); c.sendall(verb); os._exit(0)
+        conn, _ = srv.accept(); os.waitpid(pid, 0)
+        saved = os.dup(0); os.dup2(conn.fileno(), 0); conn.close()
+        d.DEV_FUSE = "/dev/null"
+        try:
+            print("gone", verb.decode(), d.main())
+        except BaseException as e:
+            print("gone", verb.decode(), type(e).__name__)
+        finally:
+            os.dup2(saved, 0); os.close(saved)
 PY_DOC
   is 'a named desktop'"'"'s portal is its own user'"'"'s; its own services count for nothing' \
      "$(sed -n 's/^cg //p' "${T}/dm" | paste -sd' ')" 'alice alice None None None None None None'
@@ -11026,6 +11042,8 @@ PY_DOC
      "(False, 'rw,auto_unmount,subtype=portal', '/R/doc')|(True, '', '/R/doc')|(True, '', '/R/doc/')|(False, 'x', '/home/x/mnt')|None|None"
   is 'RED ARM: another mount point, and a mount without auto_unmount, are refused' "$(sed -n 's/^main //p' "${T}/dm")" '1 1'
   has 'and the refusal says why' "$(cat "${T}/dm")" 'only the document portal'"'"'s mount'
+  is 'a caller that has gone before its answer is an ordinary end, not a failed unit' \
+     "$(sed -n 's/^gone //p' "${T}/dm" | paste -sd' ')" 'M 0 D 0'
   is 'the helper and the stand-in are installed with the package' \
      "$(grep -cE '^gnome50/hdw4s-(docmount|fusermount) +usr/lib/hdw4s/gnome50$' "${ROOT}/debian/install")" '2'
   is 'the desktop has no /usr/bin/fusermount3' \
@@ -12599,7 +12617,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2655  # update when tests are added; a wrong number is the point
+EXPECTED=2656  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
