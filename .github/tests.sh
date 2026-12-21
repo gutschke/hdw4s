@@ -6772,6 +6772,41 @@ echo '== the reaper works in seconds, and refuses to guess =='
   has   'but the reaper says it never will be' "${out}" 'never be freed'
 )
 
+echo '== the reaper counts a client it cannot pair as unknown, never 0 =='
+# THE DEFECT: on a kernel built without CONFIG_UNIX_DIAG (the Chromebook kernel
+# CT 100 runs on), ss reads /proc/net/unix and names every socket's path but
+# gives every peer as 0. A browser streaming m1test showed as a row naming the
+# stream path with peer 0, the proxy's end matched no peer, and the count was 0:
+# the reaper stopped the desktop under its user every few minutes.
+( set +e; sandbox; . "${SB}/setup.sh"
+  HDW4S_NETNS_DIR="${SB}/netns"
+  systemctl() { case "$*" in *MainPID*) echo 4242;; esac; }
+  P=/run/hdw4s/stream/dora/s/stream.sock
+  O='users:(("systemd-socket-",pid=4242,fd=9))'
+  # Netid Recv-Q Send-Q Local Inode Peer PeerInode, as "state established" gives them.
+  # Positive control first: a kernel that pairs the ends counts the client.
+  ss() { printf '%s\n' "u_str 0 0 ${P} 51 * 52 users:((\"selkies\",pid=7,fd=3))" \
+                       "u_str 0 0 * 52 * 51 ${O}"; }
+  is 'a client whose ends pair is counted'            "$(clients_of dora)" '1'
+  ss() { printf '%s\n' "u_str 0 0 * 60 * 61 ${O}"; }
+  is 'a proxy with no connection to the stream is 0'  "$(clients_of dora)" '0'
+  ss() { printf '%s\n' "u_str 0 0 ${P} 51 * 0 users:((\"selkies\",pid=7,fd=3))" \
+                       "u_str 0 0 * 52 * 0 ${O}"; }
+  is 'a client whose peer the kernel hides is unknown' "$(clients_of dora)" 'unknown'
+  # The updater asks the same question with its own copy of the count, and must
+  # reach the same answer: a session somebody may be on is not restarted. Its
+  # program is read out of the updater, so the copy that runs is the one tested.
+  prog="$(sed -n "/^            \/users:\/ { owners = 1 }/,/^            }' || echo 1)\"\$/p" \
+          "${ROOT}/hdw4s-update" | sed '$s/}.*/}/')"
+  upd() { ss -Hxp state established | awk -v path="${P}" -v who='pid=4242,' "${prog}"; }
+  ss() { printf '%s\n' "u_str 0 0 ${P} 51 * 52 x" "u_str 0 0 * 52 * 51 ${O}"; }
+  is 'the updater pairs the same client'              "$(upd)" '1'
+  ss() { printf '%s\n' "u_str 0 0 * 60 * 61 ${O}"; }
+  is 'and sees nobody where nobody is'                "$(upd)" '0'
+  ss() { printf '%s\n' "u_str 0 0 ${P} 51 * 0 x" "u_str 0 0 * 52 * 0 ${O}"; }
+  is 'and counts a hidden peer as somebody there'     "$(upd)" '1'
+)
+
 echo '== the router is a second witness to idleness, and may only ever extend a life =='
 # The reaper's own stamp comes from a poll every few minutes, so a visitor who
 # connects, works and leaves inside one gap is invisible to every sample taken.
@@ -12564,7 +12599,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2649  # update when tests are added; a wrong number is the point
+EXPECTED=2655  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

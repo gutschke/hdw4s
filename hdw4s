@@ -3266,6 +3266,10 @@ clients_of() {
   # unprivileged caller 'unknown' before the owners test below, which on its
   # own misfires for one (LOOSE-ENDS: the owners guard). Do not drop it alone.
   # list_clients_preload counts the same rows by path alone, without owners.
+  # A row naming the stream with peer 0 is a connection whose other end the
+  # kernel will not say: one built without CONFIG_UNIX_DIAG (the Chromebook
+  # kernel, measured 2026-12-21) gives every unix peer as 0, so nothing pairs
+  # and the count read 0 under a browser streaming the desktop. 'unknown'.
   local rows ns="${HDW4S_NETNS_DIR:-/run/netns}/hdw4s-${inst}"
   rows="$(ss -Hxp state established 2>/dev/null)" || { echo 'unknown'; return 0; }
   if [ -e "${ns}" ]; then
@@ -3277,10 +3281,10 @@ $(nsenter --net="${ns}" ss -Hxp state established 2>/dev/null)" ||
     awk -v path="/run/hdw4s/stream/${inst}/s/stream.sock" -v who="pid=${pid}," '
       # Netid Recv-Q Send-Q Local Inode Peer PeerInode [users:(...)]
       /users:/ { owners = 1 }
-      $4 == path { peer[$7] = 1; served++ }
+      $4 == path { peer[$7] = 1; served++; if ($7 == 0) blind = 1 }
       index($0, who) { mine[$5] = 1 }
       END {
-        if (served && !owners) { print "unknown" } else {
+        if (served && (!owners || blind)) { print "unknown" } else {
           n = 0
           for (i in mine) if (i in peer) n++
           print n

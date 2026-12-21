@@ -281,6 +281,8 @@ A bare number means days, and a unit letter overrides that: \fBs\fR seconds, \fB
 .IP
 A value this cannot read is an error, and nothing falls back to a default\. A session whose setting cannot be read is left running and \fBreap\fR says so every time it looks, rather than being stopped on a number nobody wrote\.
 .IP
+Connections that cannot be attributed count as somebody being there\. A kernel built without \fBCONFIG_UNIX_DIAG\fR shows a session's connections but not who holds them, so there \fBreap\fR never stops a session that has one\.
+.IP
 The shortest window is 120 seconds\. An ephemeral session takes up to 91 seconds to shut down, because several of the desktop's helpers have to be killed rather than asked, so a window shorter than that cannot free a slot inside itself\. Connections are sampled every five minutes in any case, so a window near the floor is noticed at the next sample rather than on time\.
 .IP
 Set it to 0 to never reap\. That is a choice for a named session, where stopping one is a nap: its files and settings stay and the next connection starts it again\.

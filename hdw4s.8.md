@@ -571,6 +571,10 @@ belongs to the copy of the streaming server, of which there is one.
     A session whose setting cannot be read is left running and `reap` says so
     every time it looks, rather than being stopped on a number nobody wrote.
 
+    Connections that cannot be attributed count as somebody being there. A
+    kernel built without `CONFIG_UNIX_DIAG` shows a session's connections but
+    not who holds them, so there `reap` never stops a session that has one.
+
     The shortest window is 120 seconds. An ephemeral session takes up to 91
     seconds to shut down, because several of the desktop's helpers have to be
     killed rather than asked, so a window shorter than that cannot free a slot
