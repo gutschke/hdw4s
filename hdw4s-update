@@ -102,16 +102,17 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 # test server; the hashes below decide what is installed, wherever it came from.
 # To remove it: raise KNOWN_GOOD; delete this block and every "STOPGAP" below. A
 # machine that runs it then moves to the release by itself.
-# The hashes are of the bytes built 2026-12-19 by upstream's release recipe from
+# The hashes are of the bytes built 2026-12-21 by upstream's release recipe from
 # upstream main 2ad0c330 (after 2.3.1) with the changes GNOME 50 still needs from the
 # fork: the capture of a headless Mutter through its own session (upstream issue 792),
-# the clipboard over that session, and composed text through the desktop's IBus,
-# never pasted. Taken before they were published: the release on the fork has to
-# carry exactly these files.
-STOPGAP='2.3.1+hdw4s3'
-STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s3}"
-STOPGAP_SHA256_DEB='59dba105959dff14d03f392e46bf5d5f07137daa43e9b0f3d69c14ed1233bcab'
-STOPGAP_SHA256_SDIST='34b861e01713424179e7cbfe2fe0e3ad9f50edddea7f0253129a15800bffe419'
+# the clipboard over that session, composed text through the desktop's IBus, never
+# pasted, and touch: the display size the page asked for, a pinch that zooms, and
+# scrolling and zooming where the fingers are. Taken before they were published: the
+# release on the fork has to carry exactly these files.
+STOPGAP='2.3.1+hdw4s4'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s4}"
+STOPGAP_SHA256_DEB='1dbe7ec2d8269bf805af17ec2d56729a050940c3587cd6059489135080ed1261'
+STOPGAP_SHA256_SDIST='877c99fdbeb8963017466584ceeb2e6638a2bd794a4baa117d48886e92251856'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
