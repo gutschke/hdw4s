@@ -1176,6 +1176,12 @@ if bus_line="$(portal_offered)"; then portal=1; fi
 #   a second keyring daemon, in a named desktop. It would open the home's keyring,
 #   which is the person's other machines'. Ours is started by hdw4s-run-session,
 #   and again by D-Bus if it dies.
+#   And in a visitor's desktop, where the data directory is the same and so was
+#   once left alone: the manager's gnome-keyring-daemon.socket listens on the
+#   control socket before hdw4s-run-session starts ours, ours connects to it to
+#   look for a running daemon, and that starts a second one, which keeps the
+#   control and pkcs11 sockets (measured 2026-12-22, with and without the portal).
+#   D-Bus still restarts ours: the keyring's service files name no systemd unit.
 masked_units() {
   printf '%s\n' gnome-remote-desktop.service gnome-remote-desktop-headless.service \
     xdg-desktop-portal-gnome.service xdg-desktop-portal-rewrite-launchers.service
@@ -1189,7 +1195,8 @@ masked_units() {
     if [ "${HDW4S_INDEXING:-off}" = 'off' ]; then
       printf '%s\n' localsearch-3.service localsearch-control-3.service
     fi
-    if [ "${HDW4S_LOCAL_DATA:-}" != "${XDG_DATA_HOME:-}" ]; then
+    if [ "${HDW4S_LOCAL_DATA:-}" != "${XDG_DATA_HOME:-}" ] ||
+       [ "${HDW4S_SESSION_TYPE:-}" = 'ephemeral' ]; then
       printf '%s\n' gnome-keyring-daemon.service gnome-keyring-daemon.socket
     fi
   fi

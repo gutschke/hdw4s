@@ -10816,9 +10816,14 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   has 'the list of masked units is found' "${fn}" 'gnome-remote-desktop.service'
   # shellcheck disable=SC2086
   m() { env -i PATH="${PATH}" "$@" bash -c "${fn}"$'\n''masked_units' | grep -vE '^(gnome-remote-desktop|xdg-desktop-portal)' | tr '\n' ' '; }
-  is 'a visitor: no welcome window, no indexer, its own keyring left alone' \
+  # Its keyring daemon is hdw4s-run-session's; the manager's socket started a second
+  # one beside it, holding the control and pkcs11 sockets (2026-12-22).
+  is 'a visitor: no welcome window, no indexer, and no second keyring daemon' \
      "$(m HDW4S_SESSION_TYPE=ephemeral HDW4S_ISOLATION=profile HDW4S_LOCAL_DATA=/h/d XDG_DATA_HOME=/h/d)" \
-     'gnome-initial-setup-first-login.service gnome-initial-setup-upgrade-login.service localsearch-3.service localsearch-control-3.service '
+     'gnome-initial-setup-first-login.service gnome-initial-setup-upgrade-login.service localsearch-3.service localsearch-control-3.service gnome-keyring-daemon.service gnome-keyring-daemon.socket '
+  is 'RED ARM: a named desktop whose data is the home'"'"'s keeps the stock daemon, its only one' \
+     "$(m HDW4S_SESSION_TYPE=desktop HDW4S_ISOLATION=profile HDW4S_LOCAL_DATA=/h/d XDG_DATA_HOME=/h/d)" \
+     'localsearch-3.service localsearch-control-3.service '
   is 'a named desktop: no second keyring daemon on the home'"'"'s data; its first-run window stays' \
      "$(m HDW4S_SESSION_TYPE=persistent HDW4S_ISOLATION=profile HDW4S_LOCAL_DATA=/p/data XDG_DATA_HOME=/h/d)" \
      'localsearch-3.service localsearch-control-3.service gnome-keyring-daemon.service gnome-keyring-daemon.socket '
@@ -12632,7 +12637,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2659  # update when tests are added; a wrong number is the point
+EXPECTED=2660  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
