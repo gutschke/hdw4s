@@ -1,3 +1,14 @@
+hdw4s (2.8.3) unstable; urgency=medium
+
+  * The temporary Selkies is 2.3.1+hdw4s5. A Control held through a pinch
+    stays held when the pinch ends, and a key or a scroll right after a
+    pinch is sent without the pinch's Control. A drag that a second finger
+    joins keeps going until the fingers scroll or pinch.
+  * A desktop that ends while its document portal asks for the mount no
+    longer leaves hdw4s-docmount failed in systemctl --failed.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Mon, 21 Dec 2026 23:38:57 -0800
+
 hdw4s (2.8.2) unstable; urgency=medium
 
   * The temporary Selkies is 2.3.1+hdw4s4. On a touchscreen or touchpad a
