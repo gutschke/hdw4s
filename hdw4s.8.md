@@ -2049,15 +2049,16 @@ GNOME 46 sometimes undoes a change of the window's size. The picture is then cro
 out of date or black, often with *Your desktop is starting* over it, until the window
 changes its size again or the desktop is restarted. GNOME 50 does not do this.
 
-**Flatpak, AppImage and snap packages.** A named desktop on GNOME 50 runs the
-desktop portal that Flatpak applications need, with GTK's own backend and the
-keyring's, never GNOME's. Through it GTK 4 and libadwaita programs follow the
-person's light or dark style. It cannot share the screen, take input or read the
-clipboard: the session bus refuses its ScreenCast, RemoteDesktop, InputCapture,
-Clipboard and Screenshot interfaces to every caller, by mandatory policy from
-`/usr/lib/hdw4s/gnome50/dbus-session.conf`, and the portal does not start on a bus
-without it. A visitor's desktop has no portal: there libadwaita programs read the
-style themselves, and plain GTK 4 programs stay light.
+**Flatpak, AppImage and snap packages.** A desktop on GNOME 50, a visitor's as
+well as a named one, runs the desktop portal that Flatpak applications need, with
+GTK's own backend and the keyring's, never GNOME's. Through it Chrome, GTK 4 and
+libadwaita programs follow the person's light or dark style. It cannot share the
+screen, take input or read the clipboard: the session bus refuses its ScreenCast,
+RemoteDesktop, InputCapture, Clipboard and Screenshot interfaces to every caller,
+by mandatory policy from `/usr/lib/hdw4s/gnome50/dbus-session.conf`, and the
+portal does not start on a bus without it. A visitor's desktop has no document
+portal mount, so a file picked in a Flatpak application's dialog does not reach it
+there.
 
 Flatpak starts its sandbox through `/usr/lib/hdw4s/gnome50/hdw4s-bwrap`, because a
 container's `/proc` cannot be mounted again. The sandbox gets the desktop's `/proc`,

@@ -10851,9 +10851,10 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   is 'with a profile: units and the bus both get the profile'"'"'s' "$(cfg "${span}" XDG_CONFIG_HOME=/p/config)" 'units XDG_CONFIG_HOME=/p/config bus /p/config'
   is "and hdw4s-run-session hands it to the bus" "$(grep -cx 'XDG_CONFIG_HOME' "${ROOT}/hdw4s-session-environment")" '1'
 
-  # THE PORTAL, for named desktops only, and only behind a bus that refuses its
-  # screen and input interfaces (2026-12-18): Flatpak apps need it, and GTK 4
-  # takes its colour scheme from it alone.
+  # THE PORTAL, only behind a bus that refuses its screen and input interfaces
+  # (2026-12-18): Flatpak apps need it, and GTK 4 takes its colour scheme from it
+  # alone. Visitors too (2026-12-22): Chrome takes light or dark from it alone, and
+  # every visitor's Chrome was light without it.
   ofn="$(sed -n '/^portal_offered() {/,/^}/p' "${ROOT}/hdw4s-session")"
   has 'the test that offers the portal is found' "${ofn}" 'dbus-session.conf'
   mkdir -p "${T}/lib/gnome50/portals" "${T}/etc-u" "${T}/usr-u"
@@ -10865,7 +10866,9 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
           HDW4S_USER_UNITS="${T}/etc-u ${T}/usr-u" "$@" bash -c "${ofn}"$'\n''portal_offered; echo "rc=$?"' | paste -sd' '; }
   is 'a named desktop: offered, its bus started with the guard instead of --session' "$(off HDW4S_SESSION_TYPE=desktop)" \
      "ExecStart=/usr/bin/dbus-daemon --config-file=${T}/lib/gnome50/dbus-session.conf --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only rc=0"
-  is 'a visitor: not offered' "$(off HDW4S_SESSION_TYPE=ephemeral)" 'rc=1'
+  is 'a visitor: offered, behind the same guard' "$(off HDW4S_SESSION_TYPE=ephemeral)" \
+     "ExecStart=/usr/bin/dbus-daemon --config-file=${T}/lib/gnome50/dbus-session.conf --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only rc=0"
+  is 'RED ARM: a session of no known type: not offered' "$(off HDW4S_SESSION_TYPE=other)" 'rc=1'
   is 'no guard installed: not offered' "$(off HDW4S_SESSION_TYPE=desktop HDW4S_LIBDIR="${T}/none")" 'rc=1'
   is 'no stock bus configuration for the guard to include: not offered' \
      "$(off HDW4S_SESSION_TYPE=desktop HDW4S_DBUS_SESSION_CONF="${T}/none")" 'rc=1'
@@ -10926,6 +10929,18 @@ unmasked'
   is 'no answer from the helper: said to be the helper, not FUSE; no drop-in' \
      "$(act portal=1 HDW4S_DOCMOUNT_PROBE="${T}/none" 2>&1 >/dev/null | grep -c 'mount helper did not agree'; [ -e "${T}/u/xdg-document-portal.service.d" ] && echo drop-in || echo none)" '1
 none'
+  # A visitor's desktop never asks the mount helper (it refuses a seat, whose
+  # socket is hidden) and says nothing about it; the portal itself is the same.
+  printf '#!/bin/sh\ntouch "%s/asked"; echo 1\n' "${T}" > "${T}/probe-asked"; chmod +x "${T}/probe-asked"
+  rm -f "${T}/asked"
+  is 'a visitor: the same portal, no mount asked for, nothing said, no drop-in' \
+     "$(act portal=1 HDW4S_SESSION_TYPE=ephemeral HDW4S_DOCMOUNT_PROBE="${T}/probe-asked" 2>&1; [ -e "${T}/asked" ] && echo asked || echo not-asked; [ -e "${T}/u/xdg-document-portal.service.d" ] && echo drop-in || echo none; [ -e "${T}/u/xdg-desktop-portal.service.d/hdw4s.conf" ] && echo guarded || echo unguarded)" \
+     'adw=unset bwrap=/L/gnome50/hdw4s-bwrap
+not-asked
+none
+guarded'
+  is 'RED ARM: a named desktop does ask' \
+     "$(rm -f "${T}/asked"; act portal=1 HDW4S_SESSION_TYPE=desktop HDW4S_DOCMOUNT_PROBE="${T}/probe-asked" >/dev/null 2>&1; [ -e "${T}/asked" ] && echo asked || echo not-asked)" 'asked'
   is 'not offered: libadwaita reads the setting itself, and nothing is written' \
      "$(act portal=; find "${T}/u" -mindepth 1 | wc -l)" 'adw=1 bwrap=unset
 0'
@@ -12617,7 +12632,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2656  # update when tests are added; a wrong number is the point
+EXPECTED=2659  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

@@ -1127,19 +1127,26 @@ rm -f "${rt}/hdw4s-desktop-crashed"
 # from mutter's API, which they can reach directly; it kept these apps and tools
 # out, and that is what is kept.)
 #
-# So a NAMED desktop gets the portal, twice shut:
+# So a desktop, named or a visitor's, gets the portal, twice shut:
 #   * it reads only the backend descriptions in gnome50/portals, which offer
 #     none of those interfaces: GNOME's backend is not among them and stays
 #     masked. A portals.conf in the home can choose among these, never add one.
 #   * the session bus refuses them, whoever answers (gnome50/dbus-session.conf),
 #     and the portal starts only behind such a bus (--bus-guarded, above). Bus
 #     policy comes from the machine, never from the home.
-# A visitor's desktop keeps the portal masked, as before, and so does any desktop
-# where the bus cannot be guarded: a dbus.service that is not dbus-daemon, or a
-# guard that is not installed.
+# Any desktop where the bus cannot be guarded keeps it masked: a dbus.service
+# that is not dbus-daemon, or a guard that is not installed.
+#
+# VISITORS TOO, since 2.8.4. They were left without it "as before" when named
+# desktops got it (2.8.1), and that turned Chrome light in every visitor's
+# desktop: Chrome takes light or dark from the portal alone, and a dark GTK theme
+# does not change it (Chrome 159, measured 2026-12-22; on GNOME 46 the
+# visitor's portal ran and Chrome was dark). The guard is the same, and the
+# backends are the same; what a visitor does not get is a document portal mount
+# (below).
 portal_offered() {
   local lib="${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50" dir unit='' line
-  [ "${HDW4S_SESSION_TYPE:-}" = 'desktop' ] || return 1
+  case "${HDW4S_SESSION_TYPE:-}" in desktop|ephemeral) ;; *) return 1 ;; esac
   [ -r "${lib}/dbus-session.conf" ] && [ -d "${lib}/portals" ] || return 1
   [ -r "${HDW4S_DBUS_SESSION_CONF:-/usr/share/dbus-1/session.conf}" ] || return 1   # the guard includes it
   # The unit the manager will load: the machine's own first, then the package's.
@@ -1223,8 +1230,18 @@ if [ -n "${portal}" ]; then
   # The helper also makes /run/user/UID now, the user's: the portal creates its
   # doc directory there itself, before it mounts, and /run/user is root's.
   # (HDW4S_DOCMOUNT_PROBE: the tests' stand-in for this call.)
-  docmount="$("${HDW4S_DOCMOUNT_PROBE:-${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50/hdw4s-fusermount}" --prepare 2>/dev/null)" || :
-  if [ "${docmount}" = 1 ]; then
+  # A VISITOR'S DESKTOP DOES NOT ASK: the helper refuses a seat, and its socket
+  # is hidden from one (hdw4s-ephemeral@.service). Its document portal finds no
+  # FUSE and exits, which the desktop portal tolerates, and nothing is said each
+  # time a visitor arrives.
+  if [ "${HDW4S_SESSION_TYPE:-}" = 'ephemeral' ]; then
+    docmount=seat
+  else
+    docmount="$("${HDW4S_DOCMOUNT_PROBE:-${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50/hdw4s-fusermount}" --prepare 2>/dev/null)" || :
+  fi
+  if [ "${docmount}" = seat ]; then
+    :
+  elif [ "${docmount}" = 1 ]; then
     install -d -m0700 "${units}/xdg-document-portal.service.d"
     printf '%s\n' '[Service]' "Environment=XDG_RUNTIME_DIR=/run/user/$(id -u) FUSE_KERN_DEVICE=/dev/null" \
       "Environment=PATH=${HDW4S_LIBDIR:-/usr/lib/hdw4s}/gnome50/fuse:${PATH}" \
