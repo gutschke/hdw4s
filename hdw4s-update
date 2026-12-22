@@ -106,13 +106,14 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 # upstream main 2ad0c330 (after 2.3.1) with the changes GNOME 50 still needs from the
 # fork: the capture of a headless Mutter through its own session (upstream issue 792),
 # the clipboard over that session, composed text through the desktop's IBus, never
-# pasted, and touch: the display size the page asked for, a pinch that zooms, and
-# scrolling and zooming where the fingers are. Taken before they were published: the
-# release on the fork has to carry exactly these files.
-STOPGAP='2.3.1+hdw4s4'
-STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s4}"
-STOPGAP_SHA256_DEB='1dbe7ec2d8269bf805af17ec2d56729a050940c3587cd6059489135080ed1261'
-STOPGAP_SHA256_SDIST='877c99fdbeb8963017466584ceeb2e6638a2bd794a4baa117d48886e92251856'
+# pasted, and touch: the display size the page asked for, a pinch that zooms and
+# keeps the user's own Control, scrolling and zooming where the fingers are, and a
+# drag that a second finger joins. Taken before they were published: the release on
+# the fork has to carry exactly these files.
+STOPGAP='2.3.1+hdw4s5'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s5}"
+STOPGAP_SHA256_DEB='70f67c92be00ebccd40f79d00faa11199fbdb9fc73e8983df4c4c300f985c71c'
+STOPGAP_SHA256_SDIST='82c22b1b6dbd605d8c63930e7b5ba2b0f5c67a747cfb4428b0f9d3e0b6896797'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
