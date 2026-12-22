@@ -1,3 +1,10 @@
+hdw4s (2.8.5) unstable; urgency=medium
+
+  * A visitor's desktop on GNOME 50 no longer runs a second keyring
+    daemon, started by its user manager beside the desktop's own.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Tue, 22 Dec 2026 15:34:55 -0800
+
 hdw4s (2.8.4) unstable; urgency=medium
 
   * Chrome follows the light or dark style in a visitor's desktop on GNOME
