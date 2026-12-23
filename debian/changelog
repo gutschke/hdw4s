@@ -1,3 +1,13 @@
+hdw4s (2.8.6) unstable; urgency=medium
+
+  * The temporary Selkies is 2.3.1+hdw4s6, on upstream's main of 22
+    December. A display at a fractional scale on GNOME 50 keeps the size
+    the page asked for. A touchscreen laptop's browser gets the touch
+    gestures, and a pinch, a two-finger scroll or a multi-finger tap no
+    longer ends in a left click when the fingers lift one at a time.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Wed, 23 Dec 2026 15:41:36 -0800
+
 hdw4s (2.8.5) unstable; urgency=medium
 
   * A visitor's desktop on GNOME 50 no longer runs a second keyring
