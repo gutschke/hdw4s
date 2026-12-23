@@ -110,10 +110,10 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 # keeps the user's own Control, scrolling and zooming where the fingers are, and a
 # drag that a second finger joins. Taken before they were published: the release on
 # the fork has to carry exactly these files.
-STOPGAP='2.3.1+hdw4s5'
-STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s5}"
-STOPGAP_SHA256_DEB='70f67c92be00ebccd40f79d00faa11199fbdb9fc73e8983df4c4c300f985c71c'
-STOPGAP_SHA256_SDIST='82c22b1b6dbd605d8c63930e7b5ba2b0f5c67a747cfb4428b0f9d3e0b6896797'
+STOPGAP='2.3.1+hdw4s6'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s6}"
+STOPGAP_SHA256_DEB='391ad15d6f059b26ac89a9eaa7dee9a467c9d7ead70f8bfeddc8b74d53dcb1ca'
+STOPGAP_SHA256_SDIST='4b25750e87467b36ba6344b143ee44825997ba0704db732f9a683e54e907598c'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
