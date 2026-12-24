@@ -6788,8 +6788,19 @@ def forward_request(instance, method, rest, query, headers, rf, wf, sock,
                 respond(wf, 400, page("Bad request", "That was not HTTP."), extra)
                 return False
     except OSError as e:
-        why = "dropped the request before taking it (%s)" % \
-            errno.errorcode.get(e.errno, e.errno)
+        why = "dropped the request before taking it (%s)" % (
+            errno.errorcode.get(e.errno, e.errno) if e.errno
+            else type(e).__name__)
+        # A body left unread on the downstream connection would be read as the
+        # next request on it, so a request with one ends that connection here.
+        if body[0] != "none":
+            up.close()
+            log("%s %s (%s%s %s)" % (instance, why, who + ", " if who else "",
+                method.decode("ascii", "replace"),
+                rest[:60].decode("ascii", "replace")))
+            respond(wf, 502, page("That desktop closed the connection",
+                                  "Try again."), extra)
+            return False
 
     # A PAGE THE DESKTOP HAS NOT ANSWERED IN TIME is answered by us. The request
     # has already been sent, so the start it triggers goes on; only the reply is

@@ -799,7 +799,7 @@ echo '== the router answers a request the relay dropped, with a page =='
   # then, and closes when it cannot. The write of the request then fails, and that
   # killed the request thread and left the reverse proxy's 502 (CT 101, 2026-12-23).
   # touch_slot() runs between connect() and the write, so it waits for the close.
-  for nav in True False; do
+  for nav in True False body; do
     got="$(python3 - "${ROOT}/hdw4s-demux" "${nav}" <<'PY2'
 import importlib.machinery, importlib.util, io, os, socket, sys, tempfile, threading
 sys.dont_write_bytecode = True
@@ -815,20 +815,25 @@ def relay():
 threading.Thread(target=relay, daemon=True).start()
 m.socket_path = lambda inst: path
 m.touch_slot = lambda inst: closed.wait(5)
-m.log = lambda *a: None
+said = []
+m.log = lambda *a: said.append(a[0])
 wf = io.BytesIO()
+body = ("length", 35) if sys.argv[2] == "body" else ("none", None)
+rf = io.BytesIO(b"GET /smuggled HTTP/1.1\r\nHost: x\r\n\r\n")
 try:
     r = m.forward_request("_hdw4s_0", b"GET", b"/", b"", [b"Host: x"] * 2000,
-                          io.BytesIO(), wf, None, navigation=sys.argv[2] == "True")
+                          rf, wf, None, navigation=sys.argv[2] != "False", body=body)
 except Exception as e:
     print("raised", type(e).__name__); sys.exit()
 head = wf.getvalue().split(b"\r\n", 1)[0].decode()
-print(r == m.STARTING, head)
+print(r == m.STARTING, head, any("dropped the request" in x for x in said))
 PY2
 )"
     case "${nav}" in
-      True)  is 'a page the relay dropped gets the starting page' "${got}" 'True HTTP/1.1 200 OK' ;;
-      False) is 'anything else gets the router'"'"'s own 502' "${got}" 'False HTTP/1.1 502 Bad Gateway' ;;
+      True)  is 'a page the relay dropped gets the starting page' "${got}" 'True HTTP/1.1 200 OK True' ;;
+      False) is 'anything else gets the router'"'"'s own 502' "${got}" 'False HTTP/1.1 502 Bad Gateway True' ;;
+      # A page with a body ends its connection: the body, unread, would be the next request.
+      body)  is 'a page with a body the relay dropped ends its connection' "${got}" 'False HTTP/1.1 502 Bad Gateway True' ;;
     esac
   done
 )
@@ -12802,7 +12807,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2704  # update when tests are added; a wrong number is the point
+EXPECTED=2705  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
