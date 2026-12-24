@@ -666,7 +666,8 @@ belongs to the copy of the streaming server, of which there is one.
     sound server or input method meant for another session (Crostini does, for
     its own): in `environment.d` and environment generators, which a desktop's
     own user manager reads, or in `/etc/profile.d`, which reaches it through the
-    login shell gnome-session runs. Those a desktop's manager has when it starts
+    user's login shell (hdw4s runs that shell, then gnome-session from it, for a
+    shell listed in `/etc/shells`). Those a desktop's manager has when it starts
     are named in its log. Whatever their source, every program a desktop runs
     gets the desktop's own `PULSE_SERVER` and no `PIPEWIRE_REMOTE`; a
     `WAYLAND_DISPLAY` or `XAUTHORITY` outside the desktop at start is taken out,

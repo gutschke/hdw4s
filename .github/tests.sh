@@ -10945,6 +10945,36 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   has 'which is the runtime directory'"'"'s' "$(grep '^export PULSE_SERVER=' "${ROOT}/hdw4s-session")" 'unix:${XDG_RUNTIME_DIR}/pulse/native'
   has 'an administrator can name what to keep' "$(grep -n 'HDW4S_KEEP_ENVIRONMENT' "${ROOT}/hdw4s.8.md")" 'HDW4S_KEEP_ENVIRONMENT'
 
+  # THE LOGIN SHELL, run by hdw4s-run-session (measured 2026-12-23): gnome-session's
+  # own handed a planted profile.d PIPEWIRE_REMOTE to the session bus, which started
+  # the calendar server, goa and ibus-portal with it. Real: the function, and a real
+  # sh running the command it builds. Stood in for: getent and /etc/shells.
+  scfn="$(sed -n '/^session_command() {/,/^}/p' "${ROOT}/hdw4s-run-session")"
+  has 'the launch builder is found' "${scfn}" 'no-reexec'
+  printf '%s\n' /bin/sh /bin/bash > "${T}/shells"
+  # shellcheck disable=SC2016  # expands in the probe's shell
+  sc() { env -i PATH="${PATH}" HDW4S_SHELLS="${T}/shells" SC_SHELL="${SC_SHELL:-/bin/sh}" HDW4S_DESKTOP_PATH="${SC_PATH:-wayland}" \
+           HDW4S_SESSION="$1" PULSE_SERVER=unix:/run/user/1000/pulse/native HDW4S_KEEP_ENVIRONMENT="${SC_KEEP:-}" bash -c \
+           'getent() { echo "u:x:1000:1000::/home/u:${SC_SHELL}"; }'$'\n'"${scfn}"$'\n''session_command; printf "<%s>" "${session_cmd[@]}"'; }
+  is 'GNOME 50: the login shell runs gnome-session with the two names put back' "$(sc gnome-session)" \
+     "</bin/sh><-l><-c><exec env -u PIPEWIRE_REMOTE 'PULSE_SERVER=unix:/run/user/1000/pulse/native' 'gnome-session' '--no-reexec'>"
+  # What the desktop then gets: run the command a login shell is given, after a
+  # profile that sets the machine's values for another session.
+  cmd="$(sc "gnome-session --x=it's" | sed 's/^<[^>]*><-l><-c><//; s/>$//')"
+  plain="$(sc gnome-session | sed 's/^<[^>]*><-l><-c><//; s/>$//')"
+  got="$(env -i PATH="${PATH}" PIPEWIRE_REMOTE=/mnt/x/pipewire-0 PULSE_SERVER=unix:/mnt/x/pulse \
+         sh -c "${plain/\'gnome-session\' \'--no-reexec\'/printenv}" 2>&1)"
+  is 'RED ARM inverted: after the profile, the session has the desktop'"'"'s own sound and no other PipeWire' \
+     "$(printf '%s\n' "${got}" | grep -E '^(PIPEWIRE_REMOTE|PULSE_SERVER)=')" 'PULSE_SERVER=unix:/run/user/1000/pulse/native'
+  is 'a word with a quote in it arrives whole' "$(sh -c "${cmd//\'gnome-session\'/printf '[%s]'}")" "[--x=it's][--no-reexec]"
+  is 'GNOME 46 is left as it was' "$(SC_PATH=x11 sc gnome-session)" '<gnome-session>'
+  is 'so is another desktop' "$(sc 'startxfce4 --replace')" '<startxfce4><--replace>'
+  is 'and a visitor, whose nologin is no shell' "$(SC_SHELL=/usr/sbin/nologin sc gnome-session)" '<gnome-session>'
+  is 'an administrator can keep both names' "$(SC_KEEP='PULSE_SERVER PIPEWIRE_REMOTE' sc gnome-session)" \
+     "</bin/sh><-l><-c><exec env 'gnome-session' '--no-reexec'>"
+  # shellcheck disable=SC2016  # matched as literal text in hdw4s-run-session
+  has 'and the desktop is started with it' "$(grep -c '"${session_cmd\[@\]}" ' "${ROOT}/hdw4s-run-session")" '2'
+
   # THE PORTAL, only behind a bus that refuses its screen and input interfaces
   # (2026-12-18): Flatpak apps need it, and GTK 4 takes its colour scheme from it
   # alone. Visitors too (2026-12-22): Chrome takes light or dark from it alone, and
@@ -12726,7 +12756,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2692  # update when tests are added; a wrong number is the point
+EXPECTED=2701  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

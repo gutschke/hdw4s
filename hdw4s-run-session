@@ -1071,14 +1071,46 @@ if [ "${HDW4S_SESSION_TYPE:-}" = 'ephemeral' ] || [ "${HDW4S_PRINTING}" != 'mach
   export CUPS_SERVER="${XDG_RUNTIME_DIR}/selkies-cups/cups.sock"
 fi
 
+# THE LOGIN SHELL, RUN HERE AND NOT BY GNOME-SESSION (GNOME 50). gnome-session
+# re-executes itself through the user's login shell, so /etc/profile.d and
+# ~/.profile reach the desktop -- and then hands everything that shell set to the
+# manager and to the session bus, which starts services with it. A machine that
+# sets PIPEWIRE_REMOTE or PULSE_SERVER there for another session (Crostini did, for
+# uid 1000) so reached the calendar server, goa and ibus-portal, which the bus
+# starts itself, past the drop-in hdw4s-session writes for every unit (measured
+# with a planted profile.d file, 2026-12-23). So the login shell runs here, the
+# desktop's own PULSE_SERVER and no PIPEWIRE_REMOTE are put back after it, and
+# gnome-session is told not to run it again. Everything else the shell sets still
+# reaches the desktop, as before.
+#
+# Only for gnome-session on GNOME 50, and only for a shell listed in /etc/shells:
+# a visitor's nologin is not one, and gnome-session runs no shell for it either.
+# The command is quoted for a POSIX shell. HDW4S_KEEP_ENVIRONMENT leaves either
+# name as the shell set it.
+session_command() {
+  local shell q='' w keep=" ${HDW4S_KEEP_ENVIRONMENT:-} " pins=''
+  local -a words
+  read -r -a words <<< "${HDW4S_SESSION}"
+  session_cmd=("${words[@]}")
+  [ "${HDW4S_DESKTOP_PATH:-}" = 'wayland' ] && [ "${words[0]##*/}" = 'gnome-session' ] || return 0
+  shell="$(getent passwd "$(id -u)" | cut -d: -f7)"
+  [ -n "${shell}" ] && grep -qxF -- "${shell}" "${HDW4S_SHELLS:-/etc/shells}" 2>/dev/null || return 0
+  [ "${keep#* PIPEWIRE_REMOTE }" != "${keep}" ] || pins=' -u PIPEWIRE_REMOTE'
+  [ "${keep#* PULSE_SERVER }" != "${keep}" ] || [ -z "${PULSE_SERVER:-}" ] ||
+    pins="${pins} 'PULSE_SERVER=${PULSE_SERVER//\'/\'\\\'\'}'"
+  for w in "${words[@]}" --no-reexec; do q="${q} '${w//\'/\'\\\'\'}'"; done
+  session_cmd=("${shell}" -l -c "exec env${pins}${q}")
+}
+session_command
+
 # The watcher's pipe is closed in the desktop, so nothing started under it
 # inherits the descriptor or can read the verdict meant for this script.
 if [ -n "${stage_fd}" ]; then
   # shellcheck disable=SC2086
-  ${webcam_preload} ${HDW4S_SESSION} {stage_fd}<&- &
+  ${webcam_preload} "${session_cmd[@]}" {stage_fd}<&- &
 else
   # shellcheck disable=SC2086
-  ${webcam_preload} ${HDW4S_SESSION} &
+  ${webcam_preload} "${session_cmd[@]}" &
 fi
 children+=($!)
 session_pid="$!"
