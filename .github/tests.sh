@@ -10891,13 +10891,15 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   # hdw4s-session. Stood in for: the manager (show-environment, daemon-reload).
   fefn="$(sed -n '/^foreign_environment() {/,/^}/p' "${ROOT}/hdw4s-session")"
   has 'the check of the machine'"'"'s environment is found' "${fefn}" 'show-environment'
+  own='unix:/run/user/1000/pulse/native'
   # shellcheck disable=SC2016  # expands in the probe's shell
   fe() { local out="$1"; shift; printf '%s\n' "$@" > "${T}/fe-env"
          env -i PATH="${PATH}" FE="${T}/fe-env" HDW4S_KEEP_ENVIRONMENT="${FE_KEEP:-}" bash -c \
-           'systemctl() { case "$*" in "--user show-environment") cat "${FE}" ;; *) echo "manager: $*" ;; esac; }'$'\n'"${fefn}"$'\n''foreign_environment /run/user/1000 "$1" 2>&1; echo "rc=$?"' _ "${out}"; }
+           'systemctl() { case "$*" in "--user show-environment") cat "${FE}" ;; *) echo "manager: $*" ;; esac; }'$'\n'"${fefn}"$'\n''foreign_environment /run/user/1000 "$1" "$2" 2>&1; echo "rc=$?"' _ "${out}" "${own}"; }
   crostini=(DISPLAY=:0 WAYLAND_DISPLAY=/mnt/crostini/run/wayland-0 PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0
             PULSE_SERVER=unix:/mnt/crostini/run/pulse/native XDG_SESSION_TYPE=wayland GTK_IM_MODULE=cros
             XAUTHORITY=/tmp/.Xauthority-1000 http_proxy=http://proxy:3128 LANG=en_US.UTF-8)
+  pins="$(printf '%s\n' "Environment=\"PULSE_SERVER=${own}\"" 'UnsetEnvironment="PIPEWIRE_REMOTE"')"
   out="$(fe "${T}/fe1/service.d/x.conf" "${crostini[@]}")"
   has 'Crostini'"'"'s PipeWire is named, and taken out' "${out}" 'PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0 for this desktop, outside it; taken out'
   has 'so is its pulse' "${out}" 'PULSE_SERVER=unix:/mnt/crostini/run/pulse/native for this desktop, outside it; taken out'
@@ -10908,22 +10910,27 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   hasnt 'a proxy is not touched' "${out}" 'http_proxy'
   hasnt 'nor the language' "${out}" 'LANG'
   has 'the manager reloads, so the units see it' "${out}" 'manager: --user daemon-reload'
-  is 'every service loses exactly those assignments, and only them' "$(cat "${T}/fe1/service.d/x.conf")" \
+  is 'every service: the two values seen at start by value, and the two names pinned' "$(cat "${T}/fe1/service.d/x.conf")" \
      "$(printf '%s\n' '[Service]' 'UnsetEnvironment="WAYLAND_DISPLAY=/mnt/crostini/run/wayland-0"' \
-        'UnsetEnvironment="PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0"' \
-        'UnsetEnvironment="PULSE_SERVER=unix:/mnt/crostini/run/pulse/native"' 'UnsetEnvironment="XAUTHORITY=/tmp/.Xauthority-1000"')"
+        'UnsetEnvironment="XAUTHORITY=/tmp/.Xauthority-1000"' "${pins}")"
+  # gnome-session's login shell pushes /etc/profile.d's values AFTER this runs, and
+  # before GNOME Shell starts (measured 2026-12-23): only a pin by NAME reaches them.
   out="$(fe "${T}/fe2/service.d/x.conf" WAYLAND_DISPLAY=wayland-0 PULSE_SERVER=unix:/run/user/1000/pulse/native \
          PIPEWIRE_REMOTE=/run/user/1000/pipewire-0 XAUTHORITY=/run/user/1000/.mutter-Xwaylandauth.X LANG=C)"
-  is 'RED ARM: the desktop'"'"'s own values: nothing said, nothing written, no reload' "${out}" 'rc=0'
-  is 'and no drop-in' "$(if [ -e "${T}/fe2" ]; then echo written; else echo none; fi)" 'none'
+  is 'RED ARM: the desktop'"'"'s own values: nothing said' "${out}" "$(printf '%s\n' 'manager: --user daemon-reload' 'rc=0')"
+  is 'and the names are pinned all the same, for what arrives later' "$(cat "${T}/fe2/service.d/x.conf")" \
+     "$(printf '%s\n' '[Service]' "${pins}")"
   out="$(fe "${T}/fe3/service.d/x.conf" PULSE_SERVER=tcp:sound.lan:4713)"
   has 'a sound server on the network is outside it too' "${out}" 'PULSE_SERVER=tcp:sound.lan:4713 for this desktop, outside it; taken out'
   out="$(FE_KEEP='PULSE_SERVER XAUTHORITY' fe "${T}/fe4/service.d/x.conf" "${crostini[@]}")"
   has 'an administrator can keep one, and it is still named' "${out}" 'PULSE_SERVER=unix:/mnt/crostini/run/pulse/native for this desktop; kept (HDW4S_KEEP_ENVIRONMENT)'
-  is 'and it stays in the units'"'"' environment' "$(grep -c 'PULSE_SERVER\|XAUTHORITY' "${T}/fe4/service.d/x.conf")" '0'
-  fe "${T}/fe5/service.d/x.conf" 'PIPEWIRE_REMOTE=/srv/a b"c%d' >/dev/null
+  is 'and it is neither pinned nor taken out' "$(grep -c 'PULSE_SERVER\|XAUTHORITY' "${T}/fe4/service.d/x.conf")" '0'
+  out="$(FE_KEEP='PULSE_SERVER PIPEWIRE_REMOTE' fe "${T}/fe6/service.d/x.conf" LANG=C)"
+  is 'both kept and nothing found: no drop-in, no reload' \
+     "${out} $(if [ -e "${T}/fe6" ]; then echo written; else echo none; fi)" 'rc=0 none'
+  fe "${T}/fe5/service.d/x.conf" 'WAYLAND_DISPLAY=/srv/a b"c%d' >/dev/null
   is 'a value with a space, a quote and a percent is quoted as a unit file needs' \
-     "$(sed -n 2p "${T}/fe5/service.d/x.conf")" 'UnsetEnvironment="PIPEWIRE_REMOTE=/srv/a b\"c%%d"'
+     "$(sed -n 2p "${T}/fe5/service.d/x.conf")" 'UnsetEnvironment="WAYLAND_DISPLAY=/srv/a b\"c%%d"'
   # It must run before the bus and PipeWire start, or they keep the machine's values.
   # shellcheck disable=SC2016  # an awk program, matched against the script's text
   feorder() { awk '/^foreign_environment "\$\{rt\}"/ { a = NR } /^systemctl --user start dbus.socket/ { m = NR }
@@ -10932,6 +10939,10 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   # shellcheck disable=SC2016  # a fixed string, matched as text
   grep -v -F 'foreign_environment "${rt}"' "${ROOT}/hdw4s-session" > "${T}/fe-gone"
   is 'RED ARM: a session without the call is caught' "$(feorder "${T}/fe-gone")" 'not before'
+  # shellcheck disable=SC2016  # matched as literal text in hdw4s-session
+  has 'it is handed the desktop'"'"'s own sound server' "$(grep '^foreign_environment "\${rt}"' "${ROOT}/hdw4s-session")" '"${PULSE_SERVER:-}"'
+  # shellcheck disable=SC2016  # matched as literal text in hdw4s-session
+  has 'which is the runtime directory'"'"'s' "$(grep '^export PULSE_SERVER=' "${ROOT}/hdw4s-session")" 'unix:${XDG_RUNTIME_DIR}/pulse/native'
   has 'an administrator can name what to keep' "$(grep -n 'HDW4S_KEEP_ENVIRONMENT' "${ROOT}/hdw4s.8.md")" 'HDW4S_KEEP_ENVIRONMENT'
 
   # THE PORTAL, only behind a bus that refuses its screen and input interfaces
@@ -12715,7 +12726,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2689  # update when tests are added; a wrong number is the point
+EXPECTED=2692  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

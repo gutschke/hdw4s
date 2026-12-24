@@ -662,16 +662,18 @@ belongs to the copy of the streaming server, of which there is one.
     to be a UTF-8 locale: some terminals refuse to start otherwise.
 
   * `HDW4S_KEEP_ENVIRONMENT`:
-    On GNOME 50 a desktop's own user manager reads the machine's
-    `environment.d` and environment generators, and a machine can set there a
-    display, sound server or input method meant for another session (Crostini
-    does, for its own). Each such variable is named in the desktop's log when it
-    starts. `PIPEWIRE_REMOTE`, `PULSE_SERVER`, `WAYLAND_DISPLAY` and `XAUTHORITY`
-    that point outside the desktop are also taken out of every program it runs;
-    `DISPLAY`, `GTK_IM_MODULE`, `QT_IM_MODULE`, `XMODIFIERS` and `BROWSER` are
-    only named. This setting lists, space-separated, the ones to leave in, for a
-    machine that means them, such as a sound server on the network. Empty by
-    default.
+    On GNOME 50 a machine can set, for every session of a user, a display,
+    sound server or input method meant for another session (Crostini does, for
+    its own): in `environment.d` and environment generators, which a desktop's
+    own user manager reads, or in `/etc/profile.d`, which reaches it through the
+    login shell gnome-session runs. Those a desktop's manager has when it starts
+    are named in its log. Whatever their source, every program a desktop runs
+    gets the desktop's own `PULSE_SERVER` and no `PIPEWIRE_REMOTE`; a
+    `WAYLAND_DISPLAY` or `XAUTHORITY` outside the desktop at start is taken out,
+    and GNOME Shell then sets its own. `DISPLAY`, `GTK_IM_MODULE`,
+    `QT_IM_MODULE`, `XMODIFIERS` and `BROWSER` are only named. This setting
+    lists, space-separated, the ones to leave alone, for a machine that means
+    them, such as a sound server on the network. Empty by default.
 
   * `HDW4S_FRAMERATE`:
     Where a session starts, and how far a client may move it from the video
