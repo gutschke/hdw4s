@@ -1403,6 +1403,72 @@ fi
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
 systemctl --user set-environment XDG_CONFIG_HOME="${XDG_CONFIG_HOME}"
 
+# THE MACHINE CAN POINT THIS DESKTOP AT ANOTHER DISPLAY STACK, and nothing would
+# say so. The manager reads the machine's environment.d and environment
+# generators (not the home's: see XDG_CONFIG_HOME above), and every unit, the
+# bus and so every program it starts inherit what they set. Crostini's setup
+# sets PIPEWIRE_REMOTE, PULSE_SERVER, WAYLAND_DISPLAY and more for uid 1000,
+# meant for its own session. In a desktop here GNOME Shell sent its screen to
+# ChromeOS's PipeWire and the page waited on a picture that never came, with no
+# line in any log (CT 101, 2026-12-18 and again 2026-12-23, when its guard
+# stopped telling this desktop apart).
+#
+# So the manager's environment is read once, before the bus and PipeWire start,
+# and what addresses a display, sound or input method outside this desktop is
+# NAMED in this desktop's log. Where it is a path or address outside the runtime
+# directory, the exact assignment is also taken from every unit
+# (UnsetEnvironment=NAME=VALUE in a drop-in for all services, the bus included).
+# The exact assignment and not the name: GNOME Shell later sets DISPLAY and
+# WAYLAND_DISPLAY of its own, and those must reach its units. DISPLAY and the
+# input-method names are only named: the desktop's own X display is ":0" too,
+# and an input method the machine installed (fcitx, ibus) is legitimate.
+# HDW4S_KEEP_ENVIRONMENT names variables to leave alone, still named.
+#
+# A login shell can bring the same values back later: gnome-session re-executes
+# itself through one, which reads /etc/profile.d. The drop-in removes those too
+# when they are the same values; "hdw4s check" names any that reach GNOME Shell.
+# And this holds only while this manager is NOT in user.slice: the Crostini
+# guide's own test now keys on that (crostini-docs, 2026-12-23).
+foreign_environment() {
+  local rt="$1" dropin="$2" line name value path keep=" ${HDW4S_KEEP_ENVIRONMENT:-} " esc
+  local -a unset=()
+  while IFS= read -r line; do
+    name="${line%%=*}"; value="${line#*=}"
+    [ "${name}" != "${line}" ] || continue
+    case "${name}" in
+      PIPEWIRE_REMOTE|PULSE_SERVER|WAYLAND_DISPLAY|XAUTHORITY)
+        path="${value#unix:}"
+        case "${path}" in
+          "${rt}"/*) continue ;;                    # this desktop's own
+          /*) ;;                                    # a path elsewhere
+          *[/:]*) ;;                                # an address (tcp:host...)
+          *) [ "${name}" = 'PULSE_SERVER' ] || continue ;;    # a bare socket name is the runtime dir's; a bare host is not
+        esac
+        if [ "${keep#* "${name}" }" != "${keep}" ]; then
+          echo "hdw4s: the machine sets ${name}=${value} for this desktop; kept (HDW4S_KEEP_ENVIRONMENT)" >&2
+        else
+          echo "hdw4s: the machine sets ${name}=${value} for this desktop, outside it; taken out" >&2
+          unset+=("${line}")
+        fi ;;
+      DISPLAY|GTK_IM_MODULE|QT_IM_MODULE|XMODIFIERS|BROWSER)
+        echo "hdw4s: the machine sets ${name}=${value} for this desktop; left as it is" >&2 ;;
+    esac
+  done < <(systemctl --user show-environment)
+  [ "${#unset[@]}" -gt 0 ] || return 0
+  mkdir -p "${dropin%/*}"
+  {
+    echo '[Service]'
+    for line in "${unset[@]}"; do
+      # A unit file's own quoting: \ and " escaped, % doubled.
+      esc="${line//\\/\\\\}"; esc="${esc//\"/\\\"}"; esc="${esc//%/%%}"
+      printf 'UnsetEnvironment="%s"\n' "${esc}"
+    done
+  } > "${dropin}"
+  systemctl --user daemon-reload
+}
+foreign_environment "${rt}" "${units}/service.d/hdw4s-foreign-environment.conf" ||
+  echo "hdw4s: the machine's environment for this desktop could not be checked" >&2
+
 systemctl --user start dbus.socket pipewire.socket pipewire-pulse.socket
 export DBUS_SESSION_BUS_ADDRESS="unix:path=${rt}/bus"
 [ -S "${rt}/bus" ] || {

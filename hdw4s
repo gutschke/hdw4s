@@ -1266,6 +1266,49 @@ check_gnome() {
     echo "hdw4s: left over from a test, and overriding the package's own settings:${stale}" >&2
     echo '  Delete it and run "systemctl daemon-reload".' >&2
   }
+  check_foreign_environment
+}
+
+# A desktop's GNOME Shell holding the machine's display or sound for ANOTHER session
+# starts, reports healthy, and shows nothing: its screen goes to that PipeWire (CT 101,
+# 2026-12-23, found only by reading /proc/<pid>/environ by hand). hdw4s-session takes
+# these out when the desktop starts and names them in its log; this names any that
+# reached GNOME Shell anyway, e.g. through the login shell gnome-session runs, which
+# reads /etc/profile.d. Paths are judged as GNOME Shell sees them, where its runtime
+# directory is /run/user/<uid>. HDW4S_KEEP_ENVIRONMENT, the same as at start.
+check_foreign_environment() {
+  local proc="${HDW4S_PROC:-/proc}" f pid cg inst uid line name value path keep
+  for f in "${proc}"/[0-9]*/comm; do
+    [ "$(cat "${f}" 2>/dev/null)" = 'gnome-shell' ] || continue
+    pid="${f%/comm}"
+    cg="$(cat "${pid}/cgroup" 2>/dev/null)" || continue
+    case "${cg}" in
+      */hdw4s@*.service/*) inst="${cg#*/hdw4s@}" ;;
+      */hdw4s-ephemeral@*.service/*) inst="${cg#*/hdw4s-ephemeral@}" ;;
+      *) continue ;;
+    esac
+    inst="${inst%%.service/*}"
+    uid="$(awk '$1 == "Uid:" { print $2 }' "${pid}/status" 2>/dev/null)"
+    [ -n "${uid}" ] || continue
+    keep=" $(setting_of "${inst}" HDW4S_KEEP_ENVIRONMENT '') "
+    while IFS= read -r -d '' line; do
+      name="${line%%=*}"; value="${line#*=}"
+      case "${name}" in PIPEWIRE_REMOTE|PULSE_SERVER|WAYLAND_DISPLAY|XAUTHORITY) ;; *) continue ;; esac
+      path="${value#unix:}"
+      case "${path}" in
+        "/run/user/${uid}/"*) continue ;;
+        /*|*[/:]*) ;;
+        *) [ "${name}" = 'PULSE_SERVER' ] || continue ;;
+      esac
+      [ "${keep#* "${name}" }" = "${keep}" ] || continue
+      GNOME_BAD=$(( GNOME_BAD + 1 ))
+      printf '%s\n' \
+        "hdw4s: the desktop ${inst} runs with ${name}=${value}, outside it: it may show" \
+        '  no picture or play no sound. The machine sets it for another session (in' \
+        '  environment.d, an environment generator or /etc/profile.d). Make that apply' \
+        '  only there, or name it in HDW4S_KEEP_ENVIRONMENT if this desktop means it.' >&2
+    done < "${pid}/environ"
+  done
 }
 
 cmd_check() {
@@ -2359,6 +2402,7 @@ declare -A SETTABLE=(
   [HDW4S_THUMBNAILS]='off|on'
   [HDW4S_HIDPI]='scale|native'
   [HDW4S_LANG]='any'
+  [HDW4S_KEEP_ENVIRONMENT]='any'
   [HDW4S_IDLE_DAYS]='duration'
   [HDW4S_MEDIA_PORTS]='proxied|direct'
   [HDW4S_BACKSTOP]='auto|nft|iptables'

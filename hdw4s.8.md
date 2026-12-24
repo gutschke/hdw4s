@@ -72,7 +72,9 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
   * `check`:
     Report any running session that is not publishing the identity a returning
     browser tab compares itself against, whether the machine can hand anybody a
-    desktop at all, whether its GNOME is one that can start here, and whether the
+    desktop at all, whether its GNOME is one that can start here, whether a
+    running GNOME 50 desktop holds a display or sound server the machine set for
+    another session (see `HDW4S_KEEP_ENVIRONMENT`), and whether the
     memory limit on the desktop slice is a number this machine can actually
     reach -- and, with `/shared` on, whether desktops
     are being given a table and anybody is sweeping it. Exit non-zero if any of
@@ -658,6 +660,18 @@ belongs to the copy of the streaming server, of which there is one.
     The locale the session runs in. Unset, the machine's own `LANG` from
     `/etc/default/locale` is used, and `C.UTF-8` only if that is absent. It has
     to be a UTF-8 locale: some terminals refuse to start otherwise.
+
+  * `HDW4S_KEEP_ENVIRONMENT`:
+    On GNOME 50 a desktop's own user manager reads the machine's
+    `environment.d` and environment generators, and a machine can set there a
+    display, sound server or input method meant for another session (Crostini
+    does, for its own). Each such variable is named in the desktop's log when it
+    starts. `PIPEWIRE_REMOTE`, `PULSE_SERVER`, `WAYLAND_DISPLAY` and `XAUTHORITY`
+    that point outside the desktop are also taken out of every program it runs;
+    `DISPLAY`, `GTK_IM_MODULE`, `QT_IM_MODULE`, `XMODIFIERS` and `BROWSER` are
+    only named. This setting lists, space-separated, the ones to leave in, for a
+    machine that means them, such as a sound server on the network. Empty by
+    default.
 
   * `HDW4S_FRAMERATE`:
     Where a session starts, and how far a client may move it from the video

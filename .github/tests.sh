@@ -4643,6 +4643,7 @@ echo '== hdw4s check names a GNOME that cannot start here =='
   HDW4S_LIBDIR="${SB}/lib"; mkdir -p "${HDW4S_LIBDIR}" "${SB}/cwd"
   printf '#!/bin/sh\n' > "${HDW4S_LIBDIR}/hdw4s-netns"
   cp "${HDW4S_LIBDIR}/hdw4s-netns" "${HDW4S_LIBDIR}/hdw4s-ephemeral-slots"; chmod +x "${HDW4S_LIBDIR}"/*
+  HDW4S_PROC="${SB}/proc"; mkdir -p "${HDW4S_PROC}"  # never this machine's own desktops
   chk() { ( cd "${SB}/cwd" && check_gnome; echo "bad=${GNOME_BAD}" ) 2>&1; }
   said='no GNOME desktop can start here: this machine has GNOME 50.1'
   HDW4S_SELKIES="${SB}/selkies"
@@ -4674,6 +4675,30 @@ echo '== hdw4s check names a GNOME that cannot start here =='
   is  'a machine that runs another desktop is not accused' "$(chk)" 'bad=0'
   printf '%s\n' '# rows' '0 alice desktop' '1 bob desktop' > "${SLOTS}"
   is  'nor are its slots' "$(chk)" 'bad=0'
+  # A running desktop's GNOME Shell with the machine's PipeWire for another session
+  # shows nothing (CT 101, 2026-12-23). Stood in for: /proc of one such Shell.
+  shell() {  # $1 pid, $2 its unit's cgroup, then its environment
+    local d="${HDW4S_PROC}/$1"; mkdir -p "${d}"; echo gnome-shell > "${d}/comm"
+    echo "0::$2/user@1001.service/session.slice/org.gnome.Shell@wayland.service" > "${d}/cgroup"
+    printf 'Name:\tgnome-shell\nUid:\t1001\t1001\t1001\t1001\n' > "${d}/status"
+    shift 2; printf '%s\0' "$@" > "${d}/environ"; }
+  bobcg=/hdw4s.slice/hdw4s-bob.slice/hdw4s@bob.service
+  shell 4242 "${bobcg}" PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0 PULSE_SERVER=unix:/run/user/1001/pulse/native \
+        WAYLAND_DISPLAY=wayland-0 XAUTHORITY=/run/user/1001/.mutter-Xwaylandauth.A http_proxy=http://p:3128
+  out="$(chk)"
+  has "a desktop's Shell on the machine's PipeWire is named, by desktop" "${out}" \
+      'the desktop bob runs with PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0, outside it'
+  has 'and counted, once' "${out}" 'bad=1'
+  hasnt 'its own sound server is not' "${out}" 'PULSE_SERVER'
+  echo 'HDW4S_KEEP_ENVIRONMENT="PIPEWIRE_REMOTE"' > "${ETCDIR}/bob.conf"
+  is  'one the administrator keeps is not' "$(chk)" 'bad=0'; rm "${ETCDIR}/bob.conf"
+  shell 4242 "${bobcg}" PIPEWIRE_REMOTE=/run/user/1001/pipewire-0 WAYLAND_DISPLAY=wayland-0
+  is  'RED ARM: a Shell with only its own is not' "$(chk)" 'bad=0'
+  shell 4242 /user.slice/user-1000.slice PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0
+  is  "nor is the machine's own session, whose PipeWire that is" "$(chk)" 'bad=0'
+  shell 4242 /hdw4s.slice/hdw4s-ephemeral.slice/hdw4s-ephemeral@_hdw4s_1.service PULSE_SERVER=tcp:sound.lan
+  has "a visitor's desktop is named by its slot" "$(chk)" 'the desktop _hdw4s_1 runs with PULSE_SERVER=tcp:sound.lan'
+  rm -r "${HDW4S_PROC:?}/4242"
   echo 'HDW4S_SESSION=gnome-session' > "${ETCDIR}/bob.conf"; : > "${SB}/asked"
   has 'the one slot that asks for GNOME is counted' "$(chk)" 'bad=1'
   has 'by its own unit' "$(cat "${SB}/asked")" 'hdw4s@bob.service'
@@ -10857,6 +10882,53 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   is 'with a profile: units and the bus both get the profile'"'"'s' "$(cfg "${span}" XDG_CONFIG_HOME=/p/config)" 'units XDG_CONFIG_HOME=/p/config bus /p/config'
   is "and hdw4s-run-session hands it to the bus" "$(grep -cx 'XDG_CONFIG_HOME' "${ROOT}/hdw4s-session-environment")" '1'
 
+  # THE MACHINE'S DISPLAY VARIABLES (CT 101, 2026-12-18 and 2026-12-23): Crostini's
+  # environment generator pointed GNOME Shell's screen at ChromeOS's PipeWire, and
+  # the page waited for a picture with nothing in any log. Real: the function from
+  # hdw4s-session. Stood in for: the manager (show-environment, daemon-reload).
+  fefn="$(sed -n '/^foreign_environment() {/,/^}/p' "${ROOT}/hdw4s-session")"
+  has 'the check of the machine'"'"'s environment is found' "${fefn}" 'show-environment'
+  # shellcheck disable=SC2016  # expands in the probe's shell
+  fe() { local out="$1"; shift; printf '%s\n' "$@" > "${T}/fe-env"
+         env -i PATH="${PATH}" FE="${T}/fe-env" HDW4S_KEEP_ENVIRONMENT="${FE_KEEP:-}" bash -c \
+           'systemctl() { case "$*" in "--user show-environment") cat "${FE}" ;; *) echo "manager: $*" ;; esac; }'$'\n'"${fefn}"$'\n''foreign_environment /run/user/1000 "$1" 2>&1; echo "rc=$?"' _ "${out}"; }
+  crostini=(DISPLAY=:0 WAYLAND_DISPLAY=/mnt/crostini/run/wayland-0 PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0
+            PULSE_SERVER=unix:/mnt/crostini/run/pulse/native XDG_SESSION_TYPE=wayland GTK_IM_MODULE=cros
+            XAUTHORITY=/tmp/.Xauthority-1000 http_proxy=http://proxy:3128 LANG=en_US.UTF-8)
+  out="$(fe "${T}/fe1/service.d/x.conf" "${crostini[@]}")"
+  has 'Crostini'"'"'s PipeWire is named, and taken out' "${out}" 'PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0 for this desktop, outside it; taken out'
+  has 'so is its pulse' "${out}" 'PULSE_SERVER=unix:/mnt/crostini/run/pulse/native for this desktop, outside it; taken out'
+  has 'its Wayland display' "${out}" 'WAYLAND_DISPLAY=/mnt/crostini/run/wayland-0 for this desktop, outside it; taken out'
+  has 'its X authority' "${out}" 'XAUTHORITY=/tmp/.Xauthority-1000 for this desktop, outside it; taken out'
+  has 'DISPLAY is only named: the desktop'"'"'s own is :0 too' "${out}" 'DISPLAY=:0 for this desktop; left as it is'
+  has 'an input method is only named' "${out}" 'GTK_IM_MODULE=cros for this desktop; left as it is'
+  hasnt 'a proxy is not touched' "${out}" 'http_proxy'
+  hasnt 'nor the language' "${out}" 'LANG'
+  has 'the manager reloads, so the units see it' "${out}" 'manager: --user daemon-reload'
+  is 'every service loses exactly those assignments, and only them' "$(cat "${T}/fe1/service.d/x.conf")" \
+     "$(printf '%s\n' '[Service]' 'UnsetEnvironment="WAYLAND_DISPLAY=/mnt/crostini/run/wayland-0"' \
+        'UnsetEnvironment="PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0"' \
+        'UnsetEnvironment="PULSE_SERVER=unix:/mnt/crostini/run/pulse/native"' 'UnsetEnvironment="XAUTHORITY=/tmp/.Xauthority-1000"')"
+  out="$(fe "${T}/fe2/service.d/x.conf" WAYLAND_DISPLAY=wayland-0 PULSE_SERVER=unix:/run/user/1000/pulse/native \
+         PIPEWIRE_REMOTE=/run/user/1000/pipewire-0 XAUTHORITY=/run/user/1000/.mutter-Xwaylandauth.X LANG=C)"
+  is 'RED ARM: the desktop'"'"'s own values: nothing said, nothing written, no reload' "${out}" 'rc=0'
+  is 'and no drop-in' "$(if [ -e "${T}/fe2" ]; then echo written; else echo none; fi)" 'none'
+  out="$(fe "${T}/fe3/service.d/x.conf" PULSE_SERVER=tcp:sound.lan:4713)"
+  has 'a sound server on the network is outside it too' "${out}" 'PULSE_SERVER=tcp:sound.lan:4713 for this desktop, outside it; taken out'
+  out="$(FE_KEEP='PULSE_SERVER XAUTHORITY' fe "${T}/fe4/service.d/x.conf" "${crostini[@]}")"
+  has 'an administrator can keep one, and it is still named' "${out}" 'PULSE_SERVER=unix:/mnt/crostini/run/pulse/native for this desktop; kept (HDW4S_KEEP_ENVIRONMENT)'
+  is 'and it stays in the units'"'"' environment' "$(grep -c 'PULSE_SERVER\|XAUTHORITY' "${T}/fe4/service.d/x.conf")" '0'
+  fe "${T}/fe5/service.d/x.conf" 'PIPEWIRE_REMOTE=/srv/a b"c%d' >/dev/null
+  is 'a value with a space, a quote and a percent is quoted as a unit file needs' \
+     "$(sed -n 2p "${T}/fe5/service.d/x.conf")" 'UnsetEnvironment="PIPEWIRE_REMOTE=/srv/a b\"c%%d"'
+  # It must run before the bus and PipeWire start, or they keep the machine's values.
+  feorder() { awk '/^foreign_environment "\$\{rt\}"/ { a = NR } /^systemctl --user start dbus.socket/ { m = NR }
+                   END { print (a && m && a < m) ? "before" : "not before" }' "$1"; }
+  is 'it runs before the bus and PipeWire start' "$(feorder "${ROOT}/hdw4s-session")" 'before'
+  grep -v '^foreign_environment "\${rt}"' "${ROOT}/hdw4s-session" > "${T}/fe-gone"
+  is 'RED ARM: a session without the call is caught' "$(feorder "${T}/fe-gone")" 'not before'
+  has 'an administrator can name what to keep' "$(grep -n 'HDW4S_KEEP_ENVIRONMENT' "${ROOT}/hdw4s.8.md")" 'HDW4S_KEEP_ENVIRONMENT'
+
   # THE PORTAL, only behind a bus that refuses its screen and input interfaces
   # (2026-12-18): Flatpak apps need it, and GTK 4 takes its colour scheme from it
   # alone. Visitors too (2026-12-22): Chrome takes light or dark from it alone, and
@@ -12638,7 +12710,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2661  # update when tests are added; a wrong number is the point
+EXPECTED=2689  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
