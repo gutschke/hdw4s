@@ -1,3 +1,17 @@
+hdw4s (2.8.7) unstable; urgency=medium
+
+  * A machine that sets a display, sound server or input method for
+    another session, as Crostini does, no longer sends a GNOME 50
+    desktop's screen or sound there. Every program in the desktop gets its
+    own PULSE_SERVER and no PIPEWIRE_REMOTE, whether the values came from
+    environment.d, an environment generator or /etc/profile.d. hdw4s runs
+    the user's login shell itself and gnome-session after it, so the rest
+    of what the shell sets still arrives. A desktop's log names what it
+    found; HDW4S_KEEP_ENVIRONMENT keeps what the machine means, and
+    "hdw4s check" names a desktop whose GNOME Shell still has one.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Wed, 23 Dec 2026 20:49:02 -0800
+
 hdw4s (2.8.6) unstable; urgency=medium
 
   * The temporary Selkies is 2.3.1+hdw4s6, on upstream's main of 22
