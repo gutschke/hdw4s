@@ -2105,11 +2105,12 @@ enable_slot() {
   # goes with it, so a relay started while that start is still activating waits
   # for it instead of failing.
   #
-  # The relay then outlives its session, which is what the table above warns
-  # about -- and it is harmless now, because the next desktop in the slot is
-  # started on purpose and listens at the same path (the relay sees the slot's
-  # stream directory, which outlives each session; see hdw4s-proxy@.service),
-  # and the router waits for that listener before it connects.
+  # The relay used to outlive its session, on the reasoning that the next desktop
+  # listens at the same path and the router waits for that listener. It was not
+  # harmless: the router's wait is for LISTEN, the socket is let in a moment later,
+  # and a leftover relay connected in between and failed with EACCES (2026-12-23).
+  # hdw4s-ephemeral@.service now stops the relay when the desktop ends
+  # (PropagatesStopTo=), so each desktop gets a relay whose hdw4s-wait ran for it.
   #
   # A NAMED desktop is reached at its own hostname, and coming back on connect is
   # its whole design; but not for a tab that was left open after a logout, so a

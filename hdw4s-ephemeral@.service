@@ -7,6 +7,16 @@ Documentation=man:hdw4s(8)
 # is past the wait. The network unit's failure, which keeps this unit from
 # running at all, is told by hdw4s-netns itself.
 OnFailure=hdw4s-start-failed@%i.service
+# THE SEAT'S RELAY ENDS WITH THIS DESKTOP, however it ends. Its guard against
+# connecting too early -- hdw4s-wait, until the stream socket accepts -- runs only
+# when the relay starts; one left over from the last desktop connected to the next
+# one's socket in the instant between listen() and the chmod that lets it in, got
+# EACCES, and the visitor got the reverse proxy's 502 (measured on CT 101,
+# 2026-12-23: a desktop that ended by itself left its relay running for hours).
+# Here and not in the relay's drop-in, so the seats enabled by an older release
+# get it too. Only the stop: a connection still starts nothing (see Requisite= in
+# "hdw4s enable"), and the socket stays, so the next one starts a fresh relay.
+PropagatesStopTo=hdw4s-proxy@%i.service
 # An ephemeral session is a desktop that keeps nothing. It starts from a fresh
 # profile, and when the connection ends the profile goes with it. What that
 # promises is narrow and deliberate: no artefact of a previous session is left

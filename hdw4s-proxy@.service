@@ -103,7 +103,8 @@ SupplementaryGroups=hdw4s-relay
 # desktops. The barrier above is about /run, where the other desktops' streams are.
 #
 # <instance>, not <instance>/s: "s" is removed at every stop and remade at every
-# start, and a pool relay outlives its session, so a bind of "s" would go on showing
+# start, and a pool relay may outlive its session (see hdw4s-stream-dir), so a bind
+# of "s" would go on showing
 # the removed one. <instance> is root's and permanent.
 #
 # /run/systemd/notify is bound back for Type=notify. /run/hdw4s/proxy needs no line:

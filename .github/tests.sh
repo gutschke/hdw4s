@@ -785,6 +785,52 @@ echo '== a named desktop'"'"'s web root is built when it is enabled, before its 
      "$(cat "${DROPIN}/hdw4s-proxy@alice.service.d/30-session.conf")" "$("${ROOT}/hdw4s-relay-dropin" print alice)"
   is 'a pool seat'"'"'s relay requires a running one and starts none' \
      "$(dep _hdw4s_0)" 'Requisite=hdw4s-ephemeral@_hdw4s_0.service'
+  # And ends with it: a relay left from the last desktop skips hdw4s-wait and meets
+  # the next one's socket before it is let in (EACCES, a 502; 2026-12-23). In the
+  # static unit, so the seats of an older release have it without a new drop-in.
+  is 'a pool seat'"'"'s desktop stops its relay when it ends' \
+     "$(command grep -E '^PropagatesStopTo=' "${ROOT}/hdw4s-ephemeral@.service")" \
+     'PropagatesStopTo=hdw4s-proxy@%i.service'
+)
+
+echo '== the router answers a request the relay dropped, with a page =='
+( set +e
+  # The relay's socket always accepts; the relay connects on to the desktop only
+  # then, and closes when it cannot. The write of the request then fails, and that
+  # killed the request thread and left the reverse proxy's 502 (CT 101, 2026-12-23).
+  # touch_slot() runs between connect() and the write, so it waits for the close.
+  for nav in True False; do
+    got="$(python3 - "${ROOT}/hdw4s-demux" "${nav}" <<'PY2'
+import importlib.machinery, importlib.util, io, os, socket, sys, tempfile, threading
+sys.dont_write_bytecode = True
+l = importlib.machinery.SourceFileLoader("demux", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("demux", l))
+l.exec_module(m)
+d = tempfile.mkdtemp()
+path = os.path.join(d, "relay.sock")
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); srv.bind(path); srv.listen(1)
+closed = threading.Event()
+def relay():
+    c, _ = srv.accept(); c.close(); closed.set()
+threading.Thread(target=relay, daemon=True).start()
+m.socket_path = lambda inst: path
+m.touch_slot = lambda inst: closed.wait(5)
+m.log = lambda *a: None
+wf = io.BytesIO()
+try:
+    r = m.forward_request("_hdw4s_0", b"GET", b"/", b"", [b"Host: x"] * 2000,
+                          io.BytesIO(), wf, None, navigation=sys.argv[2] == "True")
+except Exception as e:
+    print("raised", type(e).__name__); sys.exit()
+head = wf.getvalue().split(b"\r\n", 1)[0].decode()
+print(r == m.STARTING, head)
+PY2
+)"
+    case "${nav}" in
+      True)  is 'a page the relay dropped gets the starting page' "${got}" 'True HTTP/1.1 200 OK' ;;
+      False) is 'anything else gets the router'"'"'s own 502' "${got}" 'False HTTP/1.1 502 Bad Gateway' ;;
+    esac
+  done
 )
 
 echo '== a pool seat or the authoring slot is not a person'"'"'s desktop =='
@@ -12756,7 +12802,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2701  # update when tests are added; a wrong number is the point
+EXPECTED=2704  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

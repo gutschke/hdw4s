@@ -31,7 +31,9 @@ set -o nounset -o pipefail
 #
 # WHY TWO LEVELS. The relay sees ONLY <instance> (hdw4s-proxy@.service binds it into
 # an otherwise empty /run), and it must go on seeing the NEXT session's socket after
-# this one stops, because a pool relay outlives its session. A bind of "s" itself
+# this one stops, because a pool relay may outlive its session (it always did until
+# hdw4s-ephemeral@.service stopped it, and a stop that is not propagated -- with the
+# desktop's slice, say -- still leaves one). A bind of "s" itself
 # would pin the directory this script deletes at stop, and the relay would go on
 # looking into a removed inode. <instance> is root's and never goes away, so the
 # relay's view of it stays live while "s" beneath it is replaced.

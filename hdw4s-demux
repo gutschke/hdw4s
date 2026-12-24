@@ -6751,39 +6751,52 @@ def forward_request(instance, method, rest, query, headers, rf, wf, sock,
         # at upgrade time, long after the page looked fine.
         out.append(h)
     out.append(b"\r\n")
-    up.sendall(b"".join(out))
 
     upf = up.makefile("rb")
 
-    # Request body, if any, as request_framing() read it in serve(). Chunks
-    # are decoded and written again with our sizes, like a response's.
-    kind, left = body
-    if kind == "length":
-        while left > 0:
-            chunk = rf.read(min(left, 65536))
-            if not chunk:
-                break
-            up.sendall(chunk)
-            left -= len(chunk)
-    elif kind == "chunked":
-        upw = up.makefile("wb")
-        try:
-            whole = relay_chunked(rf, upw, True)
-        except (Unrelayable, Closed) as e:
-            whole = False
-            log("refused a chunked request body for %s: %s"
-                % (instance, e if isinstance(e, Unrelayable) else "cut short"))
-        if not whole:
-            up.close()
-            respond(wf, 400, page("Bad request", "That was not HTTP."), extra)
-            return False
+    # THE RELAY MAY DROP THE REQUEST BEFORE TAKING IT. connect() above reaches
+    # the relay's socket, which systemd always accepts; the relay connects on to
+    # the desktop only then, and when that fails it closes, so the write below
+    # fails with EPIPE or ECONNRESET. That used to escape as an exception, end the
+    # request thread with a traceback, and leave the reverse proxy to show its own
+    # 502 -- measured 2026-12-23, on a guest's first page. It is the same fault as
+    # a desktop closing before it answers, and is answered the same way below.
+    why = None
+    try:
+        up.sendall(b"".join(out))
+
+        # Request body, if any, as request_framing() read it in serve(). Chunks
+        # are decoded and written again with our sizes, like a response's.
+        kind, left = body
+        if kind == "length":
+            while left > 0:
+                chunk = rf.read(min(left, 65536))
+                if not chunk:
+                    break
+                up.sendall(chunk)
+                left -= len(chunk)
+        elif kind == "chunked":
+            upw = up.makefile("wb")
+            try:
+                whole = relay_chunked(rf, upw, True)
+            except (Unrelayable, Closed) as e:
+                whole = False
+                log("refused a chunked request body for %s: %s"
+                    % (instance, e if isinstance(e, Unrelayable) else "cut short"))
+            if not whole:
+                up.close()
+                respond(wf, 400, page("Bad request", "That was not HTTP."), extra)
+                return False
+    except OSError as e:
+        why = "dropped the request before taking it (%s)" % \
+            errno.errorcode.get(e.errno, e.errno)
 
     # A PAGE THE DESKTOP HAS NOT ANSWERED IN TIME is answered by us. The request
     # has already been sent, so the start it triggers goes on; only the reply is
     # given up, and the page we send asks for it again (starting_page()). The
     # upstream connection is simply closed: the relay, once it starts, finds a
     # request whose sender has gone, which costs nothing.
-    if navigation:
+    if navigation and why is None:
         try:
             ready, _, _ = select.select([up], [], [], STARTING_PAGE_AFTER)
         except (OSError, ValueError):
@@ -6805,9 +6818,10 @@ def forward_request(instance, method, rest, query, headers, rf, wf, sock,
     # visitor's page reload failed SIX seconds after the mint, the relay's
     # connection breaking while the desktop came up, and the line sent the
     # diagnosis looking for a request that had waited half a minute.
-    why = None
+    answered = None
     try:
-        answered = upf.peek(1)
+        if why is None:
+            answered = upf.peek(1)
     except socket.timeout:
         answered, why = None, "did not answer within %d s" % up.gettimeout()
     except OSError as e:
