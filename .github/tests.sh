@@ -4698,6 +4698,9 @@ echo '== hdw4s check names a GNOME that cannot start here =='
   is  "nor is the machine's own session, whose PipeWire that is" "$(chk)" 'bad=0'
   shell 4242 /hdw4s.slice/hdw4s-ephemeral.slice/hdw4s-ephemeral@_hdw4s_1.service PULSE_SERVER=tcp:sound.lan
   has "a visitor's desktop is named by its slot" "$(chk)" 'the desktop _hdw4s_1 runs with PULSE_SERVER=tcp:sound.lan'
+  shell 4242 "${bobcg}" PIPEWIRE_REMOTE=/mnt/crostini/run/pipewire-0; chmod 000 "${HDW4S_PROC}/4242/environ"
+  out="$(set -e; chk)"   # as hdw4s runs: under -e, an unreadable file would end it
+  has 'an environment that cannot be read is passed over, not the end of the check' "${out}" 'bad='
   rm -r "${HDW4S_PROC:?}/4242"
   echo 'HDW4S_SESSION=gnome-session' > "${ETCDIR}/bob.conf"; : > "${SB}/asked"
   has 'the one slot that asks for GNOME is counted' "$(chk)" 'bad=1'
@@ -10922,10 +10925,12 @@ echo '== what is switched off stays off on GNOME 50, and what a person set to st
   is 'a value with a space, a quote and a percent is quoted as a unit file needs' \
      "$(sed -n 2p "${T}/fe5/service.d/x.conf")" 'UnsetEnvironment="PIPEWIRE_REMOTE=/srv/a b\"c%%d"'
   # It must run before the bus and PipeWire start, or they keep the machine's values.
+  # shellcheck disable=SC2016  # an awk program, matched against the script's text
   feorder() { awk '/^foreign_environment "\$\{rt\}"/ { a = NR } /^systemctl --user start dbus.socket/ { m = NR }
                    END { print (a && m && a < m) ? "before" : "not before" }' "$1"; }
   is 'it runs before the bus and PipeWire start' "$(feorder "${ROOT}/hdw4s-session")" 'before'
-  grep -v '^foreign_environment "\${rt}"' "${ROOT}/hdw4s-session" > "${T}/fe-gone"
+  # shellcheck disable=SC2016  # a fixed string, matched as text
+  grep -v -F 'foreign_environment "${rt}"' "${ROOT}/hdw4s-session" > "${T}/fe-gone"
   is 'RED ARM: a session without the call is caught' "$(feorder "${T}/fe-gone")" 'not before'
   has 'an administrator can name what to keep' "$(grep -n 'HDW4S_KEEP_ENVIRONMENT' "${ROOT}/hdw4s.8.md")" 'HDW4S_KEEP_ENVIRONMENT'
 

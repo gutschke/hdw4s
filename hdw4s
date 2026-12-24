@@ -1291,6 +1291,7 @@ check_foreign_environment() {
     uid="$(awk '$1 == "Uid:" { print $2 }' "${pid}/status" 2>/dev/null)"
     [ -n "${uid}" ] || continue
     keep=" $(setting_of "${inst}" HDW4S_KEEP_ENVIRONMENT '') "
+    [ -r "${pid}/environ" ] || continue   # not root, or it ended: nothing to say
     while IFS= read -r -d '' line; do
       name="${line%%=*}"; value="${line#*=}"
       case "${name}" in PIPEWIRE_REMOTE|PULSE_SERVER|WAYLAND_DISPLAY|XAUTHORITY) ;; *) continue ;; esac
