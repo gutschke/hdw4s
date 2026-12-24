@@ -1,3 +1,13 @@
+hdw4s (2.8.8) unstable; urgency=medium
+
+  * A guest's first page no longer ends in the reverse proxy's 502 when
+    the seat's last desktop ended by itself. The seat's relay now ends
+    with its desktop, so each desktop gets one that waited for it, and
+    the router answers a request the relay drops with the starting page
+    instead of closing the connection.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Thu, 24 Dec 2026 00:06:43 -0800
+
 hdw4s (2.8.7) unstable; urgency=medium
 
   * A machine that sets a display, sound server or input method for
