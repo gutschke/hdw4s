@@ -7085,10 +7085,13 @@ EOF221
   out="$(cat "${d}/out.html" 2>/dev/null)"
   hasnt 'and no module script is left to load before the gate' \
         "$(grep -oE '<script[^>]*(type="module"[^>]*src=|src=[^>]*type="module")' "${d}/out.html")" 'script'
-  has 'both modules are deferred, in page order' "${out}" 'var SRCS = ["./assets/index-BD8uW1M7.js", "selkies-core.js"], DEFER = true;'
+  has 'both modules are deferred, in page order' "${out}" 'var SRCS = ["./assets/index-BD8uW1M7.js", "selkies-core.js"], BOOT = '
   has 'each path stays in a comment the web-root check reads' "${out}" 'deferred behind the boot gate: selkies-core.js -->'
   has 'the defer flag stays in the page' "${out}" 'window.__SELKIES_DEFER_INITIALIZATION=!0</script>'
   has 'and boot sets it again before loading anything' "${out}" 'if (DEFER) window.__SELKIES_DEFER_INITIALIZATION = true;'
+  has 'no async module: boot keeps page order and asks for no status' "${out}" \
+      'BOOT = ["./assets/index-BD8uW1M7.js", "selkies-core.js"], DEFER = true, STATUS = false;'
+  has 'and the title keeper watches the module loaded last, as before' "${out}" 'hdw4sTitle.install("Desktop", "selkies-core.js")'
 
   # And the page the KNOWN_GOOD release serves now: Selkies 2.3.0's index.html,
   # verbatim from selkies-2.3.0.tar.gz dist/web (sha256 8b0b36ab...0080da), which
@@ -7099,7 +7102,8 @@ EOF230
   gen "${d}/230.html"; rc=$?
   is  "Selkies 2.3.0's own page builds" "${rc}" '0'
   has 'and both of its modules are deferred, in page order' "$(cat "${d}/out.html")" \
-      'var SRCS = ["./assets/main-DQQxVplc.js", "selkies-core.js"], DEFER = true;'
+      'var SRCS = ["./assets/main-DQQxVplc.js", "selkies-core.js"], BOOT = ["./assets/main-DQQxVplc.js", "selkies-core.js"], DEFER = true, STATUS = false;'
+  has 'and its title keeper still watches the core' "$(cat "${d}/out.html")" 'hdw4sTitle.install("Desktop", "selkies-core.js")'
 
   # Upstream main as of 2026-12 (2.3.1+hdw4s7, dist/web/index.html, sha256 d4670720...):
   # two inline scripts more -- a reload after a failed load (#880), and the defer flag
@@ -7110,8 +7114,24 @@ EOF230
 EOF231
   gen "${d}/231.html"; rc=$?
   is  "Selkies 2.3.1+hdw4s7's own page builds" "${rc}" '0'
-  has 'and all six of its modules are deferred, in page order, behind the flag' "$(cat "${d}/out.html")" \
-      'var SRCS = ["./assets/rolldown-runtime-Dl_DZoUm.js", "./assets/base-ui-BC68Ng1v.js", "./assets/vendor-DLO3PAm1.js", "./assets/src-sjtPqo3E.js", "./assets/main-nV_dyDxe.js", "selkies-core.js"], DEFER = true;'
+  out="$(cat "${d}/out.html")"
+  has 'and all six of its modules are deferred, in page order' "${out}" \
+      'var SRCS = ["./assets/rolldown-runtime-Dl_DZoUm.js", "./assets/base-ui-BC68Ng1v.js", "./assets/vendor-DLO3PAm1.js", "./assets/src-sjtPqo3E.js", "./assets/main-nV_dyDxe.js", "selkies-core.js"], '
+  # The core is async: it loads first, so it has started before the bundle looks for
+  # it. Bundle first, the bundle gives up on a core it finds missing on a complete page.
+  has 'boot loads the async core before the bundle, behind the flag, with a fresh status' "${out}" \
+      'BOOT = ["selkies-core.js", "./assets/rolldown-runtime-Dl_DZoUm.js", "./assets/base-ui-BC68Ng1v.js", "./assets/vendor-DLO3PAm1.js", "./assets/src-sjtPqo3E.js", "./assets/main-nV_dyDxe.js"], DEFER = true, STATUS = true;'
+  has 'and boot asks for the status again, as upstream does' "${out}" \
+      "if (STATUS) window.__SELKIES_STATUS__ = Promise.resolve().then(function () {
+        return fetch('api/status', { credentials: 'same-origin', signal: AbortSignal.timeout ? AbortSignal.timeout(2000) : undefined });"
+  boot="${out#*if (STATUS) window.__SELKIES_STATUS__ = }"
+  is 'before it loads the first module' "$(case "${boot}" in *"s.src = BOOT[i]"*) echo yes;; esac)" 'yes'
+  has 'the title keeper watches the module loaded last, the bundle' "${out}" \
+      'hdw4sTitle.install("Desktop", "./assets/main-nV_dyDxe.js")'
+  # A path naming "async" is not the attribute.
+  printf '%s' '<html><body><script>window.__SELKIES_DEFER_INITIALIZATION=!0</script><script type="module" src="./async.js"></script><script type="module" src="core.js" async></script></body></html>' > "${d}/arm.html"
+  gen "${d}/arm.html"
+  has 'only the async attribute moves a module first' "$(cat "${d}/out.html")" 'BOOT = ["core.js", "./async.js"]'
   # A changed text is a script nobody read, even one character of it.
   p231="$(cat "${d}/231.html")"
   arm231() {   # arm231 <name> <page>

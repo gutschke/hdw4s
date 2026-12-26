@@ -86,7 +86,7 @@ html = open(src, encoding="utf-8").read()
 # that page outright -- which failed closed for named desktops and would have left a
 # pool slot serving the OLD client against the new server.
 #
-# So: every module script with a src is DEFERRED, in page order, and re-entered at
+# So: every module script with a src is DEFERRED and re-entered at
 # boot one after the other. An inline script may stay only if its text is exactly
 # one this gate has read, below. Anything else refuses: an inline module, a classic
 # src script, an unknown inline script, no module at all, or several modules without
@@ -128,7 +128,10 @@ for m in SCRIPT.finditer(html):
     typ = typ.group(1).lower() if typ else ""
     srcm = re.search(r"""\bsrc\s*=\s*["']([^"']+)["']""", attrs, re.I)
     if typ == "module" and srcm and not body.strip():
-        deferred.append((m.group(0), srcm.group(1)))
+        # Attribute values blanked first, so a path naming "async" is not the attribute.
+        bare = re.sub(r""""[^"]*"|'[^']*'""", '""', attrs)
+        deferred.append((m.group(0), srcm.group(1),
+                         re.search(r"(?:^|\s)async(?:[\s=]|$)", bare, re.I) is not None))
     elif typ == "module":
         raise SystemExit("an inline module script on upstream's page -- refusing to guess")
     elif srcm:
@@ -145,8 +148,24 @@ DEFER = any(one in SETS_DEFER for one in kept)
 if len(deferred) > 1 and not DEFER:
     raise SystemExit("%d module scripts but no defer flag: the core would start itself "
                      "before the gate's bundle -- refusing" % len(deferred))
-SRCS = [one for _, one in deferred]
-for tag, one in deferred:
+SRCS = [one for _, one, _ in deferred]
+# BOOT ORDER: async modules first, then the rest, each group in page order. On the
+# page an async module runs as soon as it arrives and the others after parsing; at
+# boot the document is long parsed, so loading one after the other in page order put
+# 2.3.1's core (async, asked for first) behind its bundle. The bundle then found the
+# page complete without a core, logged "selkies-core.js did not load", mounted the
+# dashboard first, and the core's early-message store was made after the dashboard had
+# cleared it and kept replaying to later panels. A page with no async module boots in
+# page order, as before.
+BOOT = [one for _, one, a in deferred if a] + [one for _, one, a in deferred if not a]
+# The module boot() loads last: the title keeper takes the client as loaded once it is
+# in the page. Named from the boot order, not from the page's.
+LAST_LOADED = BOOT[-1]
+# The page's own status request (308add96d) is made on arrival and read by the core
+# when boot() loads it -- possibly much later, after the mode has changed. boot()
+# replaces it with a fresh one just before the first module loads.
+STATUS = any(ALLOWED_INLINE[one] == "defer flag and status prefetch" for one in kept)
+for tag, one, _ in deferred:
     # The path stays in the page, in a comment hdw4s-webroot's check reads, so a
     # deferred file that is missing from the tree is still caught.
     html = html.replace(tag, "<!-- hdw4s: module deferred behind the boot gate: %s -->"
@@ -323,7 +342,7 @@ __ACT__
 <div id="hdw4s-role" hidden></div>
 <script>
 (() => {
-  var SRCS = __SRCS__, DEFER = __DEFER__;
+  var SRCS = __SRCS__, BOOT = __BOOT__, DEFER = __DEFER__, STATUS = __STATUS__;
   var KEY = 'hdw4s_booted_' + location.pathname;
   var EXPECT = KEY + ':expect-reload';
   var INC = KEY + ':incarnation';
@@ -1720,16 +1739,21 @@ __ACT__
       // variable a test can set.
       var want = new URLSearchParams(location.search).get('hdw4s_mode');
       if (want === 'webrtc' || want === 'websockets') window.__SELKIES_STREAMING_MODE__ = want;
-      // Upstream's modules, in its page order, each only after the one before has
-      // loaded and run -- the order the page itself would have run them in. The defer
-      // flag first, so a split client (2.2.0+) does not start on load: the bundle
-      // starts it, or, where the page left a status request (308add96d), the core
-      // starts itself on that answer when its module runs here.
+      // Upstream's modules in BOOT order (async first, then page order; see BOOT
+      // above), each only after the one before has loaded and run. The defer flag
+      // first, so a split client (2.2.0+) does not start on load: the bundle starts
+      // it, or, where the page left a status request (308add96d), the core starts
+      // itself on that answer when its module runs here, ahead of the bundle.
       if (DEFER) window.__SELKIES_DEFER_INITIALIZATION = true;
+      // Upstream's request, made again: the one from arrival may be minutes old.
+      if (STATUS) window.__SELKIES_STATUS__ = Promise.resolve().then(function () {
+        return fetch('api/status', { credentials: 'same-origin', signal: AbortSignal.timeout ? AbortSignal.timeout(2000) : undefined });
+      }).then(function (r) { if (r.ok) return r.json(); throw new Error('status: ' + r.status); })
+        .catch(function (e) { console.warn('Error detecting initial mode: ' + e); });
       (function next(i) {
-        if (i >= SRCS.length) return;
+        if (i >= BOOT.length) return;
         var s = document.createElement('script');
-        s.type = 'module'; s.src = SRCS[i];
+        s.type = 'module'; s.src = BOOT[i];
         s.addEventListener('load', function () { next(i + 1); });
         document.body.appendChild(s);
       })(0);
@@ -2115,7 +2139,7 @@ TITLE = ("<title>%s</title>\n<script>\n%s\nwindow.hdw4sTitleKeeper = "
          "hdw4sTitle.install(%s, %s);\n</script>"
          % (html_escape(_tname), _tjs,
             json.dumps(_tname).replace("<", "\\u003c"),
-            json.dumps(SRCS[-1]).replace("<", "\\u003c")))
+            json.dumps(LAST_LOADED).replace("<", "\\u003c")))
 # Every <title> upstream's page carries goes, and ours takes the first one's place --
 # or the head's first line when it has none. A second, surviving <title> would be the
 # one a browser honours if ours were ever moved after it.
@@ -2140,6 +2164,8 @@ _gate_id = hashlib.sha256(
     open(__file__, "rb").read()).hexdigest()[:12]
 
 OVERLAY = OVERLAY.replace("__SRCS__", json.dumps(SRCS).replace("<", "\\u003c")) \
+     .replace("__BOOT__", json.dumps(BOOT).replace("<", "\\u003c")) \
+     .replace("__STATUS__", "true" if STATUS else "false") \
      .replace("__DEFER__", "true" if DEFER else "false") \
      .replace("__GATEID__", json.dumps(_gate_id)) \
      .replace("__CFG__", json.dumps(cfg)) \
