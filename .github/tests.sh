@@ -7101,6 +7101,28 @@ EOF230
   has 'and both of its modules are deferred, in page order' "$(cat "${d}/out.html")" \
       'var SRCS = ["./assets/main-DQQxVplc.js", "selkies-core.js"], DEFER = true;'
 
+  # Upstream main as of 2026-12 (2.3.1+hdw4s7, dist/web/index.html, sha256 d4670720...):
+  # two inline scripts more -- a reload after a failed load (#880), and the defer flag
+  # now one statement with a status prefetch (308add96d). Both are allowed by exact
+  # text; the flag inside the second must still be found, or boot() would not set it.
+  cat > "${d}/231.html" <<'EOF231'
+<!doctype html><html lang="en"><head><meta charset="utf-8"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username="",e.password="",location.replace(e.href))}()</script><title>Selkies</title><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="icon-512.png"><link rel="manifest" href="manifest.json" crossorigin="use-credentials"><link rel="icon" type="image/png" href="icon.png"><script>!function(){const e=history.state,t="object"==typeof e&&null!==e&&"selkiesReloads"in e?Number(e.selkiesReloads):0,o=e=>{history.replaceState(Object.assign({},history.state,{selkiesReloads:e}),"")};let n="";addEventListener("error",({target:e})=>{let t="";e instanceof HTMLScriptElement&&"module"===e.type?t=e.src:e instanceof HTMLLinkElement&&"stylesheet"===e.rel&&(t=e.href),t.startsWith(`${location.origin}/`)&&(n||=t)},!0),addEventListener("load",()=>{if(n)if(t<3)(async e=>{for(let t=!1;!t;e=Math.min(2*e,1e4)){await new Promise(t=>{setTimeout(t,e)});try{const e="function"==typeof AbortSignal.timeout?AbortSignal.timeout(5e3):void 0,o=await fetch(location.href,{method:"HEAD",cache:"no-store",redirect:"manual",signal:e});t=![502,503,504].includes(o.status)}catch{}}o(t+1),location.reload()})(1e3*2**t);else{const e=document.createElement("p");e.setAttribute("role","alert"),e.style.cssText="position:fixed;inset:0 0 auto;z-index:9999;margin:0;padding:1em;background:#fff;color:#000;font:1rem sans-serif;text-align:center",e.textContent=`${n} did not load. Reload the page to try again.`,document.body.append(e)}else t&&o(0)})}()</script><script type="module" crossorigin src="./assets/rolldown-runtime-Dl_DZoUm.js"></script><script type="module" crossorigin src="./assets/base-ui-BC68Ng1v.js"></script><script type="module" crossorigin src="./assets/vendor-DLO3PAm1.js"></script><script type="module" crossorigin src="./assets/src-sjtPqo3E.js"></script><script type="module" crossorigin src="./assets/main-nV_dyDxe.js"></script><link rel="stylesheet" crossorigin href="./assets/src-B-KoWQd3.css"><link rel="stylesheet" crossorigin href="./assets/main-EdX9BDig.css"></head><body><div id="app"></div><div id="root"></div><div id="touch-gamepad-host"></div><script>window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__=Promise.resolve().then(function(){return fetch("api/status",{credentials:"same-origin",signal:AbortSignal.timeout?AbortSignal.timeout(2e3):void 0})}).then(function(t){if(t.ok)return t.json();throw new Error("status: "+t.status)}).catch(function(t){console.warn("Error detecting initial mode: "+t)})</script><script type="module" async fetchpriority="high" src="selkies-core.js"></script></body></html>
+EOF231
+  gen "${d}/231.html"; rc=$?
+  is  "Selkies 2.3.1+hdw4s7's own page builds" "${rc}" '0'
+  has 'and all six of its modules are deferred, in page order, behind the flag' "$(cat "${d}/out.html")" \
+      'var SRCS = ["./assets/rolldown-runtime-Dl_DZoUm.js", "./assets/base-ui-BC68Ng1v.js", "./assets/vendor-DLO3PAm1.js", "./assets/src-sjtPqo3E.js", "./assets/main-nV_dyDxe.js", "selkies-core.js"], DEFER = true;'
+  # A changed text is a script nobody read, even one character of it.
+  p231="$(cat "${d}/231.html")"
+  arm231() {   # arm231 <name> <page>
+    printf '%s' "$2" > "${d}/arm.html"
+    gen "${d}/arm.html" && bad "RED: $1 is refused" 'it built' \
+      || has "RED: $1 is refused" "$(cat "${d}/err")" 'an inline script this gate has not read'
+  }
+  arm231 'a status prefetch that asks somewhere else' "${p231/fetch(\"api\/status\"/fetch(\"api\/sessions\"}"
+  arm231 'a reload helper that reloads more often' "${p231/if(t<3)/if(t<9)}"
+  arm231 'a reload helper that sends a GET' "${p231/method:\"HEAD\"/method:\"GET\"}"
+
   # The fail-closed arms: a page the gate has not read is refused, loudly.
   arm() {   # arm <name> <text appended before </body>> <expected refusal>
     sed "s|</body>|$2</body>|" "${d}/221.html" > "${d}/arm.html"

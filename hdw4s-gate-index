@@ -88,18 +88,38 @@ html = open(src, encoding="utf-8").read()
 #
 # So: every module script with a src is DEFERRED, in page order, and re-entered at
 # boot one after the other. An inline script may stay only if its text is exactly
-# one this gate has read -- upstream's credential stripper (it only removes a
-# user:password from the address bar) and the defer flag. Anything else refuses: an
-# inline module, a classic src script, an unknown inline script, no module at all,
-# or several modules without the flag (the core would then start itself, before the
-# bundle, and be started twice).
+# one this gate has read, below. Anything else refuses: an inline module, a classic
+# src script, an unknown inline script, no module at all, or several modules without
+# the flag (the core would then start itself, before the bundle, and be started
+# twice). Exact text, not a pattern: each one runs before the card, so a changed one
+# is read again before it ships.
 ALLOWED_INLINE = {
-    # Upstream's own: clears user:password from the URL before anything reads it.
+    # Clears user:password from the URL before anything reads it.
     '!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username="",e.password="",location.replace(e.href))}()': "credential stripper",
+    # Reload after a failed load (upstream #880, lib/page-reload.ts). Acts only when a
+    # same-origin module script or stylesheet failed BEFORE the window's load event:
+    # it then HEADs this page's own address until the answer is not 502/503/504, and
+    # reloads, three times at most (counter in history.state, which this gate does not
+    # use). Before the card no module script exists to fail, so only a stylesheet can
+    # set it off. The HEAD reaches the same door the page came through: our router
+    # answers a session address only for its owner (an ended one with 410, which stops
+    # the loop), never mints there, and a session that answered the page is already
+    # started. The reload is an ordinary reload: EXPECT and SWITCH are consumed when
+    # the page runs, before the load event, so it meets the card or the
+    # unwatched-load resume and nothing else.
+    '!function(){const e=history.state,t="object"==typeof e&&null!==e&&"selkiesReloads"in e?Number(e.selkiesReloads):0,o=e=>{history.replaceState(Object.assign({},history.state,{selkiesReloads:e}),"")};let n="";addEventListener("error",({target:e})=>{let t="";e instanceof HTMLScriptElement&&"module"===e.type?t=e.src:e instanceof HTMLLinkElement&&"stylesheet"===e.rel&&(t=e.href),t.startsWith(`${location.origin}/`)&&(n||=t)},!0),addEventListener("load",()=>{if(n)if(t<3)(async e=>{for(let t=!1;!t;e=Math.min(2*e,1e4)){await new Promise(t=>{setTimeout(t,e)});try{const e="function"==typeof AbortSignal.timeout?AbortSignal.timeout(5e3):void 0,o=await fetch(location.href,{method:"HEAD",cache:"no-store",redirect:"manual",signal:e});t=![502,503,504].includes(o.status)}catch{}}o(t+1),location.reload()})(1e3*2**t);else{const e=document.createElement("p");e.setAttribute("role","alert"),e.style.cssText="position:fixed;inset:0 0 auto;z-index:9999;margin:0;padding:1em;background:#fff;color:#000;font:1rem sans-serif;text-align:center",e.textContent=`${n} did not load. Reload the page to try again.`,document.body.append(e)}else t&&o(0)})}()': "reload after a failed load",
     # The 2.2.0+ defer flag; boot() sets it again before loading anything.
     'window.__SELKIES_DEFER_INITIALIZATION=!0': "defer flag",
+    # The defer flag with a status prefetch (upstream 308add96d). GET api/status is a
+    # read anybody who can reach the page may make (the server's Access::Open route:
+    # mode, modes offered, dual mode, layout, pelorus) and it changes nothing; through
+    # our router it goes to the page's own session under the same owner check. The
+    # promise only waits: the core starts on it when its module runs, which is at
+    # boot(), and the bundle publishes it.
+    'window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__=Promise.resolve().then(function(){return fetch("api/status",{credentials:"same-origin",signal:AbortSignal.timeout?AbortSignal.timeout(2e3):void 0})}).then(function(t){if(t.ok)return t.json();throw new Error("status: "+t.status)}).catch(function(t){console.warn("Error detecting initial mode: "+t)})': "defer flag and status prefetch",
 }
-DEFER_FLAG = 'window.__SELKIES_DEFER_INITIALIZATION=!0'
+# The texts above that set the defer flag.
+SETS_DEFER = {k for k, v in ALLOWED_INLINE.items() if v.startswith("defer flag")}
 SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.S | re.I)
 deferred, kept = [], []
 for m in SCRIPT.finditer(html):
@@ -121,7 +141,7 @@ for m in SCRIPT.finditer(html):
                          "guess" % body.strip()[:60])
 if not deferred:
     raise SystemExit("no module script on upstream's page -- refusing to guess")
-DEFER = DEFER_FLAG in kept
+DEFER = any(one in SETS_DEFER for one in kept)
 if len(deferred) > 1 and not DEFER:
     raise SystemExit("%d module scripts but no defer flag: the core would start itself "
                      "before the gate's bundle -- refusing" % len(deferred))
@@ -1702,7 +1722,9 @@ __ACT__
       if (want === 'webrtc' || want === 'websockets') window.__SELKIES_STREAMING_MODE__ = want;
       // Upstream's modules, in its page order, each only after the one before has
       // loaded and run -- the order the page itself would have run them in. The defer
-      // flag first, so a split client (2.2.0+) waits for its bundle to start it.
+      // flag first, so a split client (2.2.0+) does not start on load: the bundle
+      // starts it, or, where the page left a status request (308add96d), the core
+      // starts itself on that answer when its module runs here.
       if (DEFER) window.__SELKIES_DEFER_INITIALIZATION = true;
       (function next(i) {
         if (i >= SRCS.length) return;
