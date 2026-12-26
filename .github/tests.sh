@@ -5414,7 +5414,7 @@ JSON
   is 'RED: a 2.2-style package is not picked'      "$(asset_for_platform)" ''
 )
 
-echo '== GNOME 49 and newer get the stop-gap Selkies, and nothing else does =='
+echo '== GNOME 49 and newer get the pinned upstream build, and nothing else does =='
 # Real: hdw4s-update from the diversion guard to the download, run as one piece. Stood
 # in for: the Shell's directory, dpkg, dpkg-divert and curl, which notes what it is
 # asked for and fails as told.
@@ -5445,34 +5445,36 @@ echo '== GNOME 49 and newer get the stop-gap Selkies, and nothing else does =='
     [ -z "${n}" ] || : > "${T}/s/libshell-${n}.so"
     env -i PATH="${T}/bin:${PATH}" T="${T}" HDW4S_SHELL_DIR="${T}/s" "$@" bash "${T}/part" 2>&1
     echo "rc $?"; sed 's/^/asked /' "${T}/asked"; }
-  fork='https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s7/selkies-2.3.1%2Bhdw4s7'
+  build='https://github.com/selkies-project/selkies/releases/download/1253b04/selkies-0.0.0.dev0'
+  pin="$(sed -n "s/^STOPGAP='\([^']*\)'.*/\1/p" "${U}")"
   out="$(upd 18)"
-  has 'GNOME 50: the stop-gap is fetched from its own address' "${out}" "asked ${fork}-amd64.deb"
-  has 'with its source, and held to the recorded hash' "$(upd 18 H1="$(printf 'a%.0s' {1..64})")" "sdist ${fork}.tar.gz aaaa"
+  has 'GNOME 50: the stop-gap is fetched from its own address' "${out}" "asked ${build}-amd64.deb"
+  has 'with its source, and held to the recorded hash' "$(upd 18 H1="$(printf 'a%.0s' {1..64})")" "sdist ${build}.tar.gz aaaa"
   hasnt 'and GitHub is asked nothing' "${out}" 'api.github.com'
-  has 'GNOME 49 as well' "$(upd 17)" "asked ${fork}-amd64.deb"
+  has 'GNOME 49 as well' "$(upd 17)" "asked ${build}-amd64.deb"
   for n in 14 16 ''; do
     out="$(upd "${n}")"
     has "library '${n}': the official release" "${out}" 'asked https://up/deb'
-    hasnt "library '${n}': and not the stop-gap" "${out}" 'hdw4s1'
+    hasnt "library '${n}': and not the stop-gap" "${out}" "${build}"
   done
-  is 'with it installed, the nightly run asks the network for nothing' "$(upd 18 HAVE=2.3.1+hdw4s7 | grep -c '^asked')" '0'
-  has 'an older stop-gap, installed, is replaced by this one' "$(upd 18 HAVE=2.3.1+hdw4s6)" "asked ${fork}-amd64.deb"
-  has 'RED ARM: the official one, installed, is replaced on GNOME 50' "$(upd 18 HAVE=2.3.0)" "asked ${fork}-amd64.deb"
+  is 'with it installed, the nightly run asks the network for nothing' "$(upd 18 HAVE="${pin}" | grep -c '^asked')" '0'
+  has 'the fork build, installed, is replaced by this one' "$(upd 18 HAVE=2.3.1+hdw4s7)" "asked ${build}-amd64.deb"
+  has 'RED ARM: so is another build of the same version' "$(upd 18 HAVE=0.0.0dev0+d5488af2ef69)" "asked ${build}-amd64.deb"
+  has 'RED ARM: the official one, installed, is replaced on GNOME 50' "$(upd 18 HAVE=2.3.0)" "asked ${build}-amd64.deb"
   has "an administrator's pin wins on GNOME 50" "$(upd 18 SELKIES_VERSION=2.3.0)" 'asked https://up/deb'
-  has 'not published yet: said in words' "$(upd 18 H1=)" 'not released yet'
+  has 'no hashes: said in words' "$(upd 18 H1=)" 'records no hashes'
   hasnt 'and nothing is fetched' "$(upd 18 H2=)" 'asked'
   has 'another architecture is refused' "$(upd 18 ARCH=arm64)" 'publishes no package for this system'
   has "a package's diversion stops it" "$(upd 18 DIVERTED=pkg)" 'died'
   out="$(upd 18 DIVERTED=local)"
   hasnt 'a hand-made one does not' "${out}" 'died'
-  has 'it is fetched, to be installed over it' "${out}" "asked ${fork}-amd64.deb"
+  has 'it is fetched, to be installed over it' "${out}" "asked ${build}-amd64.deb"
   has 'RED ARM: installed and clean, but diverted, it is installed again' \
-      "$(upd 18 HAVE=2.3.1+hdw4s7 DIVERTED=local)" "asked ${fork}-amd64.deb"
+      "$(upd 18 HAVE="${pin}" DIVERTED=local)" "asked ${build}-amd64.deb"
   has 'and so is the release on GNOME 46' "$(upd 14 HAVE=2.3.0 DIVERTED=local)" 'asked https://up/deb'
-  has 'the stop-gap goes back to the release when GNOME 46 is back' "$(upd 14 HAVE=2.3.1+hdw4s7)" 'asked https://up/deb'
+  has 'the stop-gap goes back to the release when GNOME 46 is back' "$(upd 14 HAVE="${pin}")" 'asked https://up/deb'
   has 'the address can be given, for a mirror or a test' \
-      "$(upd 18 HDW4S_STOPGAP_URL=https://127.0.0.1:8443/d)" 'asked https://127.0.0.1:8443/d/selkies-2.3.1%2Bhdw4s7-amd64.deb'
+      "$(upd 18 HDW4S_STOPGAP_URL=https://127.0.0.1:8443/d)" 'asked https://127.0.0.1:8443/d/selkies-0.0.0.dev0-amd64.deb'
   is 'the hashes cannot' "$(grep -c '^STOPGAP_SHA256_[A-Z]*=.[$]' "${U}")" '0'
   has 'offline is tomorrow'"'"'s matter' "$(upd 18 NET=6)" 'rc 0'
   has 'a file that is gone is a failure' "$(upd 18 NET=22)" 'rc 1'
@@ -5554,6 +5556,98 @@ echo '== the four spellings of one release =='
   is 'a tag loses its "v"'           "$(version_from_tag 'v2.0.0rc0')" '2.0.0rc0'
   # Upstream tagged without the prefix before 2.0, so it is optional.
   is 'an unprefixed tag is left alone' "$(version_from_tag '1.6.2')" '1.6.2'
+)
+
+echo '== the web client check reads a pre-release'"'"'s version as it prints it =='
+# "selkies --version" of every upstream pre-release says 0.0.0-dev.0; hdw4s names
+# the build 0.0.0dev0+<md5>. Seen on a test machine, 2026-12-26: the client check
+# refused the build it had just compared file for file. Real: says_version() of
+# hdw4s-selkies-client.
+( set +e
+  sv() { python3 -I -c 'import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+l = SourceFileLoader("c", sys.argv[1]); m = module_from_spec(spec_from_loader("c", l)); l.exec_module(m)
+print("yes" if m.says_version(sys.argv[2], sys.argv[3]) else "no")' "${ROOT}/hdw4s-selkies-client" "$1" "$2" 2>&1; }
+  is 'a pre-release is the build hdw4s names' "$(sv 'selkies 0.0.0-dev.0 (pixelflux 0.0.0-dev.0)' '0.0.0dev0+9e36b9e550d7')" 'yes'
+  is 'RED ARM: another version is not' "$(sv 'selkies 0.0.1-dev.0 (x)' '0.0.0dev0+9e36b9e550d7')" 'no'
+  is 'a release is its version' "$(sv 'selkies 2.3.0 (x)' '2.3.0')" 'yes'
+  is 'RED ARM: and not another' "$(sv 'selkies 2.3.0 (x)' '2.3.1')" 'no'
+  is 'RED ARM: a release is not a pre-release' "$(sv 'selkies 2.3.0 (x)' '0.0.0dev0+9e36b9e550d7')" 'no'
+  is 'a fork build is its version, plus and all' "$(sv 'selkies 2.3.1+hdw4s7 (x)' '2.3.1+hdw4s7')" 'yes'
+)
+
+echo '== a development build is named by its server, not by its version =='
+# Every upstream pre-release is 0.0.0.dev0, so the version cannot tell two of them
+# apart. Seen on a test machine, 2026-12-26: a build hand-installed the day before
+# would have been taken for the pinned one, and kept. Real: build_id, installed_id
+# and deb_id of hdw4s-update, hdw4s-webroot's choice of client, and dpkg-deb on a
+# package built here. Stood in for: dpkg-query's answers.
+# shellcheck disable=SC2016  # the stubs expand these, not this shell
+( set +e; T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
+  U="${ROOT}/hdw4s-update"
+  eval "$(sed -n '/^version_from_package() {/,/^}/p; /^build_id() {/,/^}/p
+                  /^installed_id() {/,/^}/p; /^deb_id() {/,/^}/p' "${U}")"
+  PKG='selkies'
+  mkdir "${T}/bin"
+  printf '%s\n' '#!/bin/sh' \
+    'case "$1" in' \
+    '  -W) printf "%s" "${VER}" ;;' \
+    '  --control-show) [ -z "${MD5}" ] || printf "%s  opt/selkies/bin/selkies\n%s  usr/bin/selkies\n" "${MD5}" "0123" ;;' \
+    'esac' > "${T}/bin/dpkg-query"
+  chmod +x "${T}/bin/dpkg-query"
+  pkg_version() { dpkg-query -W -f='${Version}' "$1" 2>/dev/null || :; }
+  inst() { VER="$1" MD5="$2" PATH="${T}/bin:${PATH}" installed_id; }
+  a='9e36b9e550d7cdd0026efc7960cda0db'; b='d5488af2ef6955c72623ffdcfdb22e61'
+  is 'a pre-release is its version and its server' "$(inst 0.0.0~dev0-1 "${a}")" '0.0.0dev0+9e36b9e550d7'
+  is 'RED ARM: another pre-release is another build' "$(inst 0.0.0~dev0-1 "${b}")" '0.0.0dev0+d5488af2ef69'
+  is 'a numbered release is its version alone' "$(inst 2.3.0-1 "${a}")" '2.3.0'
+  is 'a fork build, too' "$(inst 2.3.1+hdw4s7-1 "${a}")" '2.3.1+hdw4s7'
+  is 'a pre-release dpkg records no server for is no build anything names' \
+     "$(inst 0.0.0~dev0-1 '')" '0.0.0dev0+none'
+  is 'nothing installed is nothing' "$(inst '' '')" ''
+
+  # The package's own bytes give the same name as dpkg's record of them.
+  if command -v dpkg-deb >/dev/null; then
+    mkdir -p "${T}/p/DEBIAN" "${T}/p/opt/selkies/bin"
+    printf 'server\n' > "${T}/p/opt/selkies/bin/selkies"
+    printf '%s\n' 'Package: selkies' 'Version: 0.0.0~dev0-1' 'Architecture: all' \
+      'Maintainer: t <t@example.invalid>' 'Description: t' > "${T}/p/DEBIAN/control"
+    dpkg-deb -Zgzip --root-owner-group --build "${T}/p" "${T}/s.deb" >/dev/null 2>&1
+    m="$(md5sum < "${T}/p/opt/selkies/bin/selkies" | cut -c1-32)"
+    is 'a downloaded pre-release is named by its server' "$(deb_id "${T}/s.deb")" "0.0.0dev0+${m:0:12}"
+    is 'as the installed one is' "$(deb_id "${T}/s.deb")" "$(inst 0.0.0~dev0-1 "${m}")"
+    sed -i 's/^Version: .*/Version: 2.3.0-1/' "${T}/p/DEBIAN/control"
+    dpkg-deb -Zgzip --root-owner-group --build "${T}/p" "${T}/r.deb" >/dev/null 2>&1
+    is 'a downloaded release by its version' "$(deb_id "${T}/r.deb")" '2.3.0'
+  else
+    for _ in 1 2 3; do skip 'a package named by its bytes' 'no dpkg-deb here'; done
+  fi
+
+  # The pin is a build of that shape, of the files it names.
+  pin="$(sed -n "s/^STOPGAP='\([^']*\)'.*/\1/p" "${U}")"
+  files="$(sed -n "s/^STOPGAP_FILES='\([^']*\)'.*/\1/p" "${U}")"
+  case "${files}" in
+    *dev*) has 'the pinned pre-release names its server' "$(printf '%s' "${pin}" | grep -xE '[0-9.a-z]+\+[0-9a-f]{12}')" '+'
+           is 'and the version of its files' "${pin%+*}" "${files/.dev/dev}" ;;
+    *) is 'a pinned release is the version of its files' "${pin}" "${files}" ;;
+  esac
+
+  # hdw4s-webroot asks for the client of the same build, and of no other.
+  mkdir -p "${T}/cache/0.0.0dev0+9e36b9e550d7/web" "${T}/w"
+  printf '<html><head><title>Selkies</title></head><body><script type="module" src="./x.js"></script></body></html>' \
+    > "${T}/cache/0.0.0dev0+9e36b9e550d7/web/index.html"
+  : > "${T}/cache/0.0.0dev0+9e36b9e550d7/web/x.js"
+  printf '0.0.0dev0+9e36b9e550d7\n' > "${T}/cache/0.0.0dev0+9e36b9e550d7/web.verified"
+  wr() {  # wr <version> <md5>: provision a desktop, and say which client it got
+    rm -rf "${T}/w"; mkdir "${T}/w"
+    VER="$1" MD5="$2" HDW4S_SELKIES_CACHE="${T}/cache" HDW4S_DPKG_QUERY="${T}/bin/dpkg-query" \
+      HDW4S_LIBDIR="${ROOT}" HDW4S_WEBROOT_DIR="${T}/w" HDW4S_ETCDIR="${T}/etc" \
+      HDW4S_INCARNATION_DIR="${T}/run" "${ROOT}/hdw4s-webroot" provision d1 >/dev/null 2>"${T}/err"
+    cat "${T}/w/d1/hdw4s-selkies-version" 2>/dev/null || sed -n 1p "${T}/err"; }
+  is 'a session gets the client verified for its build' "$(wr 0.0.0~dev0-1 "${a}")" '0.0.0dev0+9e36b9e550d7'
+  has 'RED ARM: and none for another build of the same version' "$(wr 0.0.0~dev0-1 "${b}")" \
+      'no verified web client for Selkies 0.0.0dev0+d5488af2ef69'
 )
 
 # A dependency that is installed must be reported as installed however many
@@ -12872,7 +12966,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2724  # update when tests are added; a wrong number is the point
+EXPECTED=2744  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

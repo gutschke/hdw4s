@@ -95,6 +95,8 @@ they are shared, so the fix is to stop sharing them.
   recorded hash before replacing anything, checks that the new server works,
   rolls back if it does not, and restarts only desktops nobody is using. When
   upstream publishes something newer, it says so instead of installing it.
+  GNOME 50 gets the upstream pre-release this version of hdw4s was tested with,
+  pinned the same way.
 
 ## Installation
 

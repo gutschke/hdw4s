@@ -1848,12 +1848,15 @@ the machine before installing, rather than unpacking something that then cannot
 be configured. That pins the bytes to what somebody saw; it is not a signature,
 and upstream publishes none. See SECURITY.md.
 
-GNOME 49 and newer get a build of upstream's source with the changes such a
-GNOME needs, from the project's own fork, until upstream releases them; its
-hashes are recorded in `hdw4s-update`, and older GNOME keeps the release. Which
-of the two is read from the installed GNOME Shell at every run, so a release
-upgrade or a snapshot put back moves the machine over by itself.
-`SELKIES_VERSION` still wins.
+GNOME 49 and newer get one of upstream's pre-releases, which carries the changes
+such a GNOME needs, until upstream releases them; its tag and hashes are recorded
+in `hdw4s-update`, and older GNOME keeps the release. Which of the two is read
+from the installed GNOME Shell at every run, so a release upgrade or a snapshot
+put back moves the machine over by itself. `SELKIES_VERSION` still wins.
+Every pre-release is version 0.0.0.dev0, so one is told from another by the md5
+dpkg records for its server, and its web client is kept under
+`/var/lib/hdw4s/selkies/0.0.0dev0+`*md5*. `HDW4S_STOPGAP_URL`, in the updater's
+environment, fetches the same files from a mirror; the hashes still decide.
 
 A file under `/opt/selkies` that was diverted by hand with `dpkg-divert`, to
 run a build of one's own, is taken over at the next install: the build is

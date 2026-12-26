@@ -237,13 +237,31 @@ def stop(proc):
             proc.wait()
 
 
+def says_version(first, version):
+    """Whether the first line of "selkies --version" names this build.
+
+    A numbered release prints its version as hdw4s spells it. Upstream's
+    pre-releases print "0.0.0-dev.0", which dpkg's version gives as 0.0.0dev0, and
+    hdw4s names such a build "0.0.0dev0+<md5>" (build_id in hdw4s-update): the md5
+    is checked there, against the package's bytes, and only the version here, with
+    the separators around "dev" left out of both.
+    """
+    if "dev" not in version:
+        return first.startswith("selkies %s " % version)
+    words = first.split(" ")
+    if len(words) < 3 or words[0] != "selkies":
+        return False
+    bare = lambda v: re.sub(r"[-.~](?=dev)|(?<=dev)[-.]", "", v)
+    return bare(words[1]) == bare(version.split("+", 1)[0])
+
+
 def verify(selkies, tree, version=None):
     """Exit non-zero unless the tree is exactly the client selkies embeds."""
     if version is not None:
         out = subprocess.run([selkies, "--version"], capture_output=True, text=True,
                              timeout=30, stdin=subprocess.DEVNULL)
         first = (out.stdout or "").splitlines()[:1]
-        if out.returncode != 0 or not first or not first[0].startswith("selkies %s " % version):
+        if out.returncode != 0 or not first or not says_version(first[0], version):
             die("%s --version does not say it is %s: %r" % (selkies, version, first))
     ours = files_of(tree)
     work = tempfile.mkdtemp(prefix="hdw4s-client-verify.")

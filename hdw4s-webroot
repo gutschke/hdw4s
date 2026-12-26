@@ -67,14 +67,21 @@ EOF
 # only copy there is; hdw4s-selkies-client says where it comes from and how it
 # is proven to be the client the server embeds. No verified tree for this
 # version is a refusal, never a fallback: the server's own fallback is the
-# ungated client.
+# ungated client. The build is named as hdw4s-update's build_id names it: a
+# development version (every upstream pre-release is 0.0.0.dev0) with the md5 dpkg
+# records for its server, since the version cannot tell two of them apart.
 packaged_web() {
-  local v
+  local v q="${HDW4S_DPKG_QUERY:-dpkg-query}"
   # shellcheck disable=SC2016  # dpkg-query's own format, not the shell's
-  v="$("${HDW4S_DPKG_QUERY:-dpkg-query}" -W -f='${Version}' selkies 2>/dev/null)" ||
+  v="$("${q}" -W -f='${Version}' selkies 2>/dev/null)" ||
     die 'Selkies is not installed'
   case "${v}" in *-[0-9]*) v="${v%-*}" ;; esac
   v="${v//\~/}"
+  case "${v}" in
+    *dev*) v="${v}+$(printf '%.12s' "$("${q}" --control-show selkies md5sums 2>/dev/null |
+             awk '$2 == "opt/selkies/bin/selkies" { print $1; exit }')")"
+           [ "${v%+}" = "${v}" ] || v="${v}none" ;;
+  esac
   "${HDW4S_LIBDIR:-/usr/lib/hdw4s}/hdw4s-selkies-client" path \
     "${HDW4S_SELKIES_CACHE:-/var/lib/hdw4s/selkies}" "${v}"
 }

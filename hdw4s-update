@@ -94,25 +94,32 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 
 # THE STOP-GAP FOR GNOME 49 AND NEWER. Such a GNOME has no X11 session, and the
 # release above cannot drive it. Until upstream releases one that can, those
-# machines get a build of upstream's source with the missing changes, published on
-# a fork. Its address and hashes are recorded here and nothing about it is asked of
-# the network, so a machine that has it needs the fork for nothing. With the hashes
-# empty it is not published yet, and that is said.
+# machines get one of upstream's own pre-releases: every commit to its main that
+# passes its suites is published as a pre-release tagged with its short hash. Its
+# tag and hashes are recorded here and nothing about it is asked of the API, so a
+# machine that has it needs GitHub for nothing. With the hashes empty there is
+# nothing to install, and that is said.
 # HDW4S_STOPGAP_URL names another place to fetch the same files from, a mirror or a
 # test server; the hashes below decide what is installed, wherever it came from.
+# Upstream deletes no pre-release (none of the 240 since 2026-11-08 is gone, and its
+# workflow has no step that would), but nothing promises that: if the tag goes, a
+# machine that has the build keeps it, and a new one needs the mirror.
 # To remove it: raise KNOWN_GOOD; delete this block and every "STOPGAP" below. A
 # machine that runs it then moves to the release by itself.
-# The hashes are of the bytes built 2026-12-25 by upstream's release recipe from
-# upstream main e5b31cd7, which carries everything GNOME 50 needed from the fork
-# (the Mutter capture, its clipboard, its scale, touch, and typing text the layout
-# lacks through Mutter's SetKeymap), with one change still on top: a program that
-# copies many times a second reaches the browser as two copies a second at most.
-# Taken before they were published: the release on the fork has to carry exactly
-# these files.
-STOPGAP='2.3.1+hdw4s7'
-STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s7}"
-STOPGAP_SHA256_DEB='1ba3503d9270e39735169cba94353eee851d3bdffc03b37261eec95db94de650'
-STOPGAP_SHA256_SDIST='627390312196358eb7e54c48b95b82b18a33da718528e0ad7908004b39a25ef2'
+#
+# Every pre-release is version 0.0.0.dev0, so the version cannot tell two of them
+# apart: STOPGAP is the build's identity (build_id below), the version with the md5
+# of its server, and the downloaded package is held to it as well as to the hashes.
+# Upstream main 1253b041 (2026-12-26), which carries everything GNOME 50 needed from
+# the fork: the Mutter capture, its clipboard, its scale, touch, and typing text the
+# layout lacks through Mutter's SetKeymap. The hashes are of the bytes downloaded
+# 2026-12-26, and match the release's SHA256SUMS and the digests GitHub publishes.
+STOPGAP='0.0.0dev0+9e36b9e550d7'
+STOPGAP_TAG='1253b04'
+STOPGAP_FILES='0.0.0.dev0'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/selkies-project/selkies/releases/download/${STOPGAP_TAG}}"
+STOPGAP_SHA256_DEB='e4dc2d3d8ef406d3044634e99d211b7999eae33d1bffdf70d4a8762354a5cc41'
+STOPGAP_SHA256_SDIST='dd6a00e0fa0a5ef4f252281808a8211d6a8d1b450a8a5337ff755e163cb02017'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
@@ -224,6 +231,46 @@ version_from_package() {
 # a bare "1.6.2" over the years, so the prefix is optional.
 version_from_tag() { printf '%s' "${1#v}"; }
 
+# Which BUILD that is. A numbered release is named by its version. Upstream's
+# pre-releases are all 0.0.0.dev0, so for a development version the version alone
+# would call any of them the one installed: a pinned build would never replace
+# another (seen on a test machine, 2026-12-26: a hand-installed build of the day
+# before reported as the pinned one), and two builds would share one cache entry,
+# the rollback target and the web client overwritten by the new ones. So a
+# development version is followed by the first 12 hex digits of its server's md5,
+# as dpkg records it for the installed package and as the package's own bytes give
+# it before that. hdw4s-webroot names the installed client the same way.
+build_id() {  # <upstream version> <md5 of opt/selkies/bin/selkies>
+  case "$1" in
+    *dev*) printf '%s+%s' "$1" "$(printf '%.12s' "${2:-none}")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# The build dpkg has installed, or empty if none.
+installed_id() {
+  local v
+  v="$(pkg_version "${PKG}")"
+  [ -n "${v}" ] || return 0
+  v="$(version_from_package "${v}")"
+  case "${v}" in
+    *dev*) build_id "${v}" "$(dpkg-query --control-show "${PKG}" md5sums 2>/dev/null |
+                              awk '$2 == "opt/selkies/bin/selkies" { print $1; exit }')" ;;
+    *) printf '%s' "${v}" ;;
+  esac
+}
+
+# The build a downloaded package holds, read from its bytes.
+deb_id() {
+  local v
+  v="$(version_from_package "$(dpkg-deb -f "$1" Version)")"
+  case "${v}" in
+    *dev*) build_id "${v}" "$(dpkg-deb --fsys-tarfile "$1" |
+                              tar -xO ./opt/selkies/bin/selkies 2>/dev/null | md5sum)" ;;
+    *) printf '%s' "${v}" ;;
+  esac
+}
+
 # --- PACKAGE STATE ----------------------------------------------------------
 
 # "not-installed", or dpkg's own word for the state: installed, unpacked,
@@ -306,13 +353,14 @@ asset_for_platform() {
 }
 
 # The release's source tarball, which carries the web client (see
-# KNOWN_GOOD_SDIST). Named exactly, and only if the release lists it.
+# KNOWN_GOOD_SDIST). Named exactly, and only if the release lists it: by the
+# version, or by "files", the STOPGAP's spelling of it in file names.
 sdist_asset() {
   { tr -d ' \t\n' < "${release}" |
       sed 's/.*"assets":\[//' |
       grep -o '"name":"[^"]*"' |
       sed 's/^"name":"//; s/"$//' |
-      grep -Fx "selkies-${wanted}.tar.gz"; } || :
+      grep -Fx "selkies-${files:-${wanted}}.tar.gz"; } || :
 }
 
 # Where GitHub serves a named asset of the release document, or empty.
@@ -339,13 +387,15 @@ gnome_api() {
 }
 
 # The STOPGAP's release document, in the shape GitHub's has, for the functions above.
+# Its tag is the build's identity, which the check below it compares with; the files
+# keep upstream's names.
 stopgap_release() {
-  local v="${STOPGAP}" u="${STOPGAP_URL}/selkies-${STOPGAP//+/%2B}"
-  printf '{"tag_name": "v%s", "assets": [\n' "${v}"
+  local f="${STOPGAP_FILES}" u="${STOPGAP_URL}/selkies-${STOPGAP_FILES//+/%2B}"
+  printf '{"tag_name": "v%s", "assets": [\n' "${STOPGAP}"
   printf ' {"name": "selkies-%s-amd64.deb", "digest": "sha256:%s", "browser_download_url": "%s"},\n' \
-    "${v}" "${STOPGAP_SHA256_DEB}" "${u}-amd64.deb"
+    "${f}" "${STOPGAP_SHA256_DEB}" "${u}-amd64.deb"
   printf ' {"name": "selkies-%s.tar.gz", "digest": "sha256:%s", "browser_download_url": "%s"}\n]}\n' \
-    "${v}" "${STOPGAP_SHA256_SDIST}" "${u}.tar.gz"
+    "${f}" "${STOPGAP_SHA256_SDIST}" "${u}.tar.gz"
 }
 
 # Fetch one release document. "latest" or a tag; empty output is the caller's
@@ -516,7 +566,7 @@ preflight() {
   echo '  to answer --version and not present enough to work. Repairing it' >&2
   echo '  from the recorded copy before doing anything else.' >&2
   local cached
-  cached="$(cached_deb_for "$(version_from_package "$(pkg_version "${PKG}")")")"
+  cached="$(cached_deb_for "$(installed_id)")"
   if [ -z "${cached}" ]; then
     echo '  There is no recorded copy of that version under' >&2
     echo "    ${CACHE}" >&2
@@ -879,18 +929,19 @@ prune_cache
 
 status="$(pkg_status "${PKG}")"
 current=''
-[ "${status}" != 'installed' ] ||
-  current="$(version_from_package "$(pkg_version "${PKG}")")"
+[ "${status}" != 'installed' ] || current="$(installed_id)"
 
 release="${workdir}/release.json"
 pinned=''
+files=''
 if [ -n "${SELKIES_VERSION:-}" ]; then
   wanted="$(version_from_tag "${SELKIES_VERSION}")"
   pinned='yes'
   echo "Selkies pinned to v${wanted} by /etc/hdw4s/hdw4s.conf."
 elif [ "$(gnome_api)" -ge 17 ]; then
   wanted="${STOPGAP}"
-  echo "This GNOME needs the Selkies build v${wanted}."
+  files="${STOPGAP_FILES}"
+  echo "This GNOME needs upstream's Selkies build ${STOPGAP_TAG} (${wanted})."
 else
   echo -n 'Checking for Selkies updates...'
   # curl's own diagnosis is worth keeping -- "could not resolve" and "connection
@@ -958,8 +1009,8 @@ fi
 
 if [ "${wanted}" = "${STOPGAP}" ]; then
   if [ -z "${STOPGAP_SHA256_DEB}" ] || [ -z "${STOPGAP_SHA256_SDIST}" ]; then
-    echo 'hdw4s: GNOME 49 and newer need a Selkies that is not released yet, so no' >&2
-    echo '  GNOME desktop can start here. Upgrade hdw4s when a newer one is out.' >&2
+    echo 'hdw4s: GNOME 49 and newer need a Selkies build this hdw4s records no hashes' >&2
+    echo '  for, so no GNOME desktop can start here. Upgrade hdw4s.' >&2
     die
   fi
   stopgap_release > "${release}"
@@ -1133,7 +1184,7 @@ fi
 # being checked, and installing a package that turns out to be something else
 # is not recoverable by anything below.
 got_pkg="$(dpkg-deb -f "${workdir}/${asset}" Package)"
-got_ver="$(version_from_package "$(dpkg-deb -f "${workdir}/${asset}" Version)")"
+got_ver="$(deb_id "${workdir}/${asset}")"
 got_arch="$(dpkg-deb -f "${workdir}/${asset}" Architecture)"
 if [ "${got_pkg}" != "${PKG}" ] || [ "${got_ver}" != "${wanted}" ] ||
    { [ "${got_arch}" != "$(dpkg --print-architecture)" ] &&
