@@ -8725,7 +8725,7 @@ echo '== the installed app is never named upstream, on either kind of desktop ==
   printf '#!/bin/sh\necho 9.9.9-1\n' > "${d}/dpkgq"; chmod +x "${d}/dpkgq"
   run() {
     HDW4S_SELKIES_CACHE="${d}/cache" HDW4S_DPKG_QUERY="${d}/dpkgq" HDW4S_LIBDIR="${ROOT}" HDW4S_WEBROOT_DIR="${d}/web" \
-    HDW4S_INCARNATION_DIR="${d}/run" "${ROOT}/hdw4s-webroot" "$@" >/dev/null 2>"${d}/err"
+    HDW4S_ETCDIR="${d}/etc" HDW4S_INCARNATION_DIR="${d}/run" "${ROOT}/hdw4s-webroot" "$@" >/dev/null 2>"${d}/err"
   }
   field() { python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print("%s|%s" % (m.get("name"), m.get("short_name")) if sys.argv[2]=="name" else json.dumps(m.get("icons")))' "$1" "$2" 2>/dev/null; }
 
@@ -12849,7 +12849,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2705  # update when tests are added; a wrong number is the point
+EXPECTED=2718  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
