@@ -1,3 +1,17 @@
+hdw4s (2.8.9) unstable; urgency=medium
+
+  * GNOME 49 and newer get Selkies 2.3.1+hdw4s7, built from upstream's
+    main of 2026-12-25. Text with characters the desktop's layout lacks
+    is now typed through Mutter's own keymap, as upstream does, instead
+    of through IBus.
+  * The boot gate reads the two scripts Selkies' page now carries before
+    the client loads: one that reloads a page that lost a file to the
+    network, and one that asks for the server's status. It starts the
+    client's core before the dashboard, as the page intends, and asks
+    for the status again when the user starts the desktop.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Fri, 25 Dec 2026 16:13:42 -0800
+
 hdw4s (2.8.8) unstable; urgency=medium
 
   * A guest's first page no longer ends in the reverse proxy's 502 when
