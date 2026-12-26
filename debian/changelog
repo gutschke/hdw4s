@@ -1,3 +1,15 @@
+hdw4s (2.8.10) unstable; urgency=medium
+
+  * An app installed from the pool is the whole pool, not the one desktop
+    it was installed from: it starts at the pool's front door, which shows
+    the browser's own desktops or starts one if it has none, and every
+    desktop of the pool opens in its window without the browser's
+    out-of-scope bar. An app installed from a pool desktop by an earlier
+    release covers only that desktop, which ends; remove it and install
+    it again.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Sat, 26 Dec 2026 12:15:36 -0800
+
 hdw4s (2.8.9) unstable; urgency=medium
 
   * GNOME 49 and newer get Selkies 2.3.1+hdw4s7, built from upstream's
