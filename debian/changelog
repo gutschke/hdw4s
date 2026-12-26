@@ -1,3 +1,22 @@
+hdw4s (2.9.0) unstable; urgency=medium
+
+  * GNOME 49 and newer get upstream's own Selkies, the pre-release of
+    main 1253b04, instead of a build from the project's fork. It is
+    pinned by tag and by the sha256 of its package and source, as the
+    fork's build was.
+  * Every upstream pre-release is version 0.0.0.dev0, so one is told
+    from another by the md5 dpkg records for its server: the updater
+    replaces a pre-release that is not the pinned one, and keeps the
+    web client and the rollback copy of each apart.
+  * The boot gate reads the two scripts upstream's page now carries
+    before the client loads: the reload after a lost file, rewritten,
+    and the status request, which now also begins a WebTransport
+    session where the server streams over it. That session would
+    connect before the card is answered, so the page turns it off, and
+    the client opens its own when the user starts the desktop.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Sat, 26 Dec 2026 13:58:27 -0800
+
 hdw4s (2.8.10) unstable; urgency=medium
 
   * An app installed from the pool is the whole pool, not the one desktop
