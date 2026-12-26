@@ -11980,9 +11980,11 @@ echo '== install.sh ships every library file the package does =='
   # install.sh install a visitor desktop came up on the flat fallback colour
   # and never armed the startup hold (read from hdw4s-run-session, not
   # measured: neither is fatal there). Nothing compared the lists.
+  # No pipe into grep -q: it stops at the first match, printf dies of SIGPIPE,
+  # and under pipefail a listed file reads as missing (v2.8.9's tag run).
   src="${ROOT}"; eval "$(sed -n '/^SOURCES=(/,/LICENSE)$/p' "${ROOT}/install.sh")"
   missing="$(awk '$1 !~ /^#/ && NF == 2 && $2 == "usr/lib/hdw4s" { print $1 }' "${ROOT}/debian/install" |
-             while read -r f; do printf '%s\n' "${SOURCES[@]}" | command grep -qx -- "${f}" || echo "${f}"; done)"
+             while read -r f; do command grep -qx -- "${f}" <<<"$(printf '%s\n' "${SOURCES[@]}")" || echo "${f}"; done)"
   is 'install.sh ships every library file the package does' "${missing}" ''
 )
 
