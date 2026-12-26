@@ -1074,6 +1074,12 @@ streaming server's own name. The pool needs no proxy step: its router answers
 the pool's manifest and icons itself, from the pool's settings, and a change
 applies at once.
 
+An app installed from the pool is the whole pool, whichever desktop it was
+installed from: it starts at the front door, which shows the browser's own
+desktops or starts one if it has none, and every desktop of the pool opens in
+its window. An app installed from a pool desktop by an earlier release is only
+that desktop, which ends; remove it and install again.
+
 A change applies at once and disturbs no running desktop: the session's
 manifest and icons are rewritten, and its page is not. A proxy on another
 machine holds a copy of the manifest, which `hdw4s proxy` prints again. The tab shows the new

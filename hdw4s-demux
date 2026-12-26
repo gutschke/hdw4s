@@ -4788,7 +4788,33 @@ def pool_file(sid, rest):
             return None
     else:
         POOL_FILES[name] = data
+    if name == "manifest.json":
+        data = pool_manifest(data)
     return data, POOL_FILE_KIND[os.path.splitext(name)[1]]
+
+
+# THE APP IS THE POOL, NOT ONE LETTING (owner's Chromebook, 2026-12-26). The
+# tree's manifest is upstream's, "start_url": ".", and under /s/<sid>/ that made
+# an installed app's start address and scope one session address: every other
+# desktop, the directory and the front door opened under the browser's
+# out-of-scope bar, and a relaunch went to a letting that had ended and is never
+# minted again. The pool is this whole origin -- every address this router
+# answers or redirects to is absolute from its root -- so the app starts at the
+# front door and covers it, and its identity no longer depends on the letting
+# it was installed from. The front door is the one address whose answer is
+# already ruled for a returning browser: its desktops if it has any, a new one
+# only if it has none, and never somebody else's.
+def pool_manifest(data):
+    """DATA with the front door as start, scope and id; unchanged if it is
+    not a JSON object."""
+    try:
+        m = json.loads(data)
+    except ValueError:
+        return data
+    if not isinstance(m, dict):
+        return data
+    m["start_url"] = m["scope"] = m["id"] = "/"
+    return json.dumps(m).encode("utf-8")
 
 
 def respond_file(wf, method, data, kind):

@@ -6309,6 +6309,17 @@ def test_the_pool_answers_its_own_app(rig):
     put("manifest.json", ours)
     selkies = b'{"name": "Desktop", "short_name": "Desktop"}'
 
+    def own(body):
+        # The tree's fields; the start, scope and id are the router's, and
+        # test_the_pool_app_is_the_whole_pool asserts those.
+        try:
+            m = json.loads(body)
+        except ValueError:
+            return body
+        for k in ("start_url", "scope", "id"):
+            m.pop(k, None)
+        return json.dumps(m).encode()
+
     c = rig.client()
     st, h, _ = c.get("/")
     assert st == 302, "arrival did not redirect: %d" % st
@@ -6320,7 +6331,7 @@ def test_the_pool_answers_its_own_app(rig):
     st, h, body = c.get(where + "manifest.json")
     assert body != selkies, (
         "the seat's manifest was relayed, which Selkies names \"Desktop\": %r" % body)
-    assert st == 200 and body == ours, (
+    assert st == 200 and own(body) == own(ours), (
         "the seat's address answered %d %r, not the tree's manifest" % (st, body))
     assert h.get("content-type") == ["application/manifest+json"] and \
         h.get("cache-control") == ["no-cache"], "wrong headers: %r" % h
@@ -6330,11 +6341,13 @@ def test_the_pool_answers_its_own_app(rig):
     for path, want in (("/manifest.json", ours), ("/icon.png", b"the-pools-icon"),
                        ("/app-icon-abc-any-192.png", b"the-pools-app-icon")):
         st, h, body = b.get(path)
+        if path.endswith(".json"):
+            body, want, served = own(body), own(want), body
         assert st == 200 and body == want, (
             "the front page's %s was answered %d %r" % (path, st, body[:60]))
         assert "set-cookie" not in h, "%s handed out a cookie" % path
     st, h, body = b.get("/manifest.json", method="HEAD")
-    assert st == 200 and body == b"" and h.get("content-length") == [str(len(ours))], (
+    assert st == 200 and body == b"" and h.get("content-length") == [str(len(served))], (
         "HEAD /manifest.json: %d %r %r" % (st, h, body))
     st, _, _ = b.get("/app-icon-nothing-here.png")
     assert st == 404, "a file the tree does not hold was answered %d" % st
@@ -6343,7 +6356,81 @@ def test_the_pool_answers_its_own_app(rig):
     changed = b'{"name": "Lab pool, renamed", "short_name": "Lab2"}'
     put("manifest.json", changed)
     st, _, body = b.get("/manifest.json")
-    assert body == changed, "the changed manifest was not followed: %r" % body
+    assert own(body) == own(changed), "the changed manifest was not followed: %r" % body
+
+
+def test_the_pool_app_is_the_whole_pool(rig):
+    """AN INSTALLED POOL APP COVERS THE POOL, NOT ONE LETTING (owner's
+    Chromebook, 2026-12-26). The tree's manifest is upstream's, "start_url":
+    ".", and under /s/<sid>/ that made the app's start address and scope one
+    session address -- which ends with its letting and is never minted again.
+    Every other desktop, the directory and the front door were outside the app,
+    under the browser's out-of-scope bar, and a relaunch went to a dead address.
+    The router answers the manifest with the front door as the start, the scope
+    and the identity of the app, from a seat's address and from the front page
+    alike; every other field is the tree's."""
+    tree = os.path.join(rig.webroot, "_hdw4s_0")
+    os.makedirs(tree, exist_ok=True)
+    upstream = {"name": "Lab pool", "short_name": "Lab", "start_url": ".",
+                "display": "fullscreen",
+                "icons": [{"src": "icon-512.png", "sizes": "512x512"}]}
+    tmp = os.path.join(tree, ".new")
+    with open(tmp, "wb") as f:
+        f.write(b'<html><head><link rel="manifest" href="manifest.json">'
+                b'<link rel="icon" type="image/png" href="icon.png"></head></html>')
+    os.replace(tmp, os.path.join(tree, "index.html"))
+    with open(tmp, "wb") as f:
+        f.write(b"the-pools-icon")
+    os.replace(tmp, os.path.join(tree, "icon.png"))
+    with open(tmp, "w") as f:
+        json.dump(upstream, f)
+    os.replace(tmp, os.path.join(tree, "manifest.json"))
+    c = rig.client()
+    st, h, _ = c.get("/")
+    assert st == 302, "arrival did not redirect: %d" % st
+    c.learn_cookie(h)
+    where = h["location"][0]
+    want = dict(upstream, start_url="/", scope="/", id="/")
+    for client, path in ((c, where + "manifest.json"),
+                         (rig.client(), "/manifest.json")):
+        st, _, body = client.get(path)
+        assert st == 200, "%s answered %d" % (path, st)
+        got = json.loads(body)
+        assert got == want, (
+            "%s is an app of one letting, not of the pool: %r" % (path, got))
+
+    # Not JSON, or not an object: answered as the tree holds it, as before.
+    with open(tmp, "wb") as f:
+        f.write(b"[1, 2]")
+    os.replace(tmp, os.path.join(tree, "manifest.json"))
+    st, _, body = rig.client().get("/manifest.json")
+    assert st == 200 and body == b"[1, 2]", (
+        "a manifest that is not an object was changed: %d %r" % (st, body))
+
+
+THE_APP_IS_ONE_LETTING = """
+
+# Appended by the red arm: the tree's manifest, as it is.
+def pool_manifest(data):
+    return data
+"""
+
+
+def red_the_pool_app_is_one_letting():
+    """RED ARM: the manifest goes out with upstream's relative start."""
+    path = scratch_demux("-poolscope.py", THE_APP_IS_ONE_LETTING)
+    rig = Rig(nslots=1, gate=None, demux=path)
+    try:
+        try:
+            test_the_pool_app_is_the_whole_pool(rig)
+        except AssertionError as e:
+            if "an app of one letting" not in str(e):
+                raise RuntimeError(
+                    "the red arm went red for the wrong reason: %s" % e)
+            raise
+    finally:
+        rig.stop()
+        _remove_scratch_demuxes()
 
 
 THE_SEAT_ANSWERS_ITS_APP = """
@@ -6990,6 +7077,7 @@ def main():
         (test_a_desktop_replaced_while_it_answers_is_not_attached,
          dict(nslots=1, gate=None)),
         (test_the_pool_answers_its_own_app, dict(nslots=1, gate=None)),
+        (test_the_pool_app_is_the_whole_pool, dict(nslots=1, gate=None)),
         (test_the_ended_page_lists_what_is_still_running, dict(gate=None)),
         (test_every_pressable_keeps_its_target, dict(gate=None)),
         # UNPINNED for the same reason, and it needs one more thing: the
@@ -7172,7 +7260,8 @@ def main():
                red_our_cookie_rides_a_shareable_response,
                red_startup_guard_notices_a_lax_judge,
                red_startup_guard_notices_a_judge_that_refuses_everything,
-               red_the_seat_names_the_pool_app_desktop):
+               red_the_seat_names_the_pool_app_desktop,
+               red_the_pool_app_is_one_letting):
         expect_red(fn.__name__, fn)
 
     print("\n%d passed, %d failed" % (len(PASS), len(FAIL)))
