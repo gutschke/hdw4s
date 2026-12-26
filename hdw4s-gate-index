@@ -108,6 +108,12 @@ ALLOWED_INLINE = {
     # the page runs, before the load event, so it meets the card or the
     # unwatched-load resume and nothing else.
     '!function(){const e=history.state,t="object"==typeof e&&null!==e&&"selkiesReloads"in e?Number(e.selkiesReloads):0,o=e=>{history.replaceState(Object.assign({},history.state,{selkiesReloads:e}),"")};let n="";addEventListener("error",({target:e})=>{let t="";e instanceof HTMLScriptElement&&"module"===e.type?t=e.src:e instanceof HTMLLinkElement&&"stylesheet"===e.rel&&(t=e.href),t.startsWith(`${location.origin}/`)&&(n||=t)},!0),addEventListener("load",()=>{if(n)if(t<3)(async e=>{for(let t=!1;!t;e=Math.min(2*e,1e4)){await new Promise(t=>{setTimeout(t,e)});try{const e="function"==typeof AbortSignal.timeout?AbortSignal.timeout(5e3):void 0,o=await fetch(location.href,{method:"HEAD",cache:"no-store",redirect:"manual",signal:e});t=![502,503,504].includes(o.status)}catch{}}o(t+1),location.reload()})(1e3*2**t);else{const e=document.createElement("p");e.setAttribute("role","alert"),e.style.cssText="position:fixed;inset:0 0 auto;z-index:9999;margin:0;padding:1em;background:#fff;color:#000;font:1rem sans-serif;text-align:center",e.textContent=`${n} did not load. Reload the page to try again.`,document.body.append(e)}else t&&o(0)})}()': "reload after a failed load",
+    # The same, as upstream main has it from 52298ab3 (#890, 2026-12-26): it no longer
+    # waits for the window's load event but for every module script and stylesheet of
+    # the page to have come or failed, and it decides once. Before the card the page
+    # holds no module script, so it decides on the stylesheets alone, and the modules
+    # boot() adds later are never looked at. Its HEAD and reload are the ones above.
+    '!function(){const e="script[type=module][src], link[rel=stylesheet]",t=history.state,n="object"==typeof t&&null!==t&&"selkiesReloads"in t?Number(t.selkiesReloads):0,o=e=>{history.replaceState(Object.assign({},history.state,{selkiesReloads:e}),"")},s=new Set;let a="",r=!1;const i=()=>{if(!r&&"loading"!==document.readyState&&[...document.querySelectorAll(e)].every(e=>s.has(e)))if(r=!0,a)if(n<3)(async e=>{for(let t=!1;!t;e=Math.min(2*e,1e4)){await new Promise(t=>{setTimeout(t,e)});const n=new AbortController;setTimeout(()=>{n.abort()},5e3);try{const e=await fetch(location.href,{method:"HEAD",cache:"no-store",redirect:"manual",signal:n.signal});t=![502,503,504].includes(e.status)}catch{}}o(n+1),location.reload()})(1e3*2**n);else{const e=document.createElement("p");e.setAttribute("role","alert"),e.style.cssText="position:fixed;inset:0 0 auto;z-index:9999;margin:0;padding:1em;background:#fff;color:#000;font:1rem sans-serif;text-align:center",e.textContent=`${a} did not load. Reload the page to try again.`,document.body.append(e)}else n&&o(0)},c=({type:t,target:n})=>{if(r||!(n instanceof HTMLScriptElement||n instanceof HTMLLinkElement)||!n.matches(e))return;s.add(n);const o=n instanceof HTMLScriptElement?n.src:n.href;"error"===t&&o.startsWith(`${location.origin}/`)&&(a||=o),i()};for(const e of["load","error"])document.addEventListener(e,c,!0);document.addEventListener("DOMContentLoaded",i)}()': "reload after a failed load",
     # The 2.2.0+ defer flag; boot() sets it again before loading anything.
     'window.__SELKIES_DEFER_INITIALIZATION=!0': "defer flag",
     # The defer flag with a status prefetch (upstream 308add96d). GET api/status is a
@@ -117,6 +123,18 @@ ALLOWED_INLINE = {
     # promise only waits: the core starts on it when its module runs, which is at
     # boot(), and the bundle publishes it.
     'window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__=Promise.resolve().then(function(){return fetch("api/status",{credentials:"same-origin",signal:AbortSignal.timeout?AbortSignal.timeout(2e3):void 0})}).then(function(t){if(t.ok)return t.json();throw new Error("status: "+t.status)}).catch(function(t){console.warn("Error detecting initial mode: "+t)})': "defer flag and status prefetch",
+    # The same, followed by an early WebTransport session (upstream b97f9630,
+    # 2026-12-26): where the status names WebTransport and the address has no query
+    # and no fragment -- the owner's -- it starts a worker that, once it says it is
+    # ready and window.__SELKIES_SESSION__ is not null, POSTs api/webtransport and
+    # opens the session the core then takes over. That is a connection made on
+    # arrival, before the card, which is what the gate exists to stop. So the page
+    # gets window.__SELKIES_SESSION__=null in a script of ours just before this one
+    # (EARLY_OFF below), upstream's own signal that the core came first: the worker
+    # is ended unasked, and the core opens its session at boot(), as it does
+    # wherever no early one was begun. Sessions start on WebSockets (hdw4s-run-session),
+    # so this is reached only after a switch to WebTransport.
+    'window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__=Promise.resolve().then(function(){return fetch("api/status",{credentials:"same-origin",signal:AbortSignal.timeout?AbortSignal.timeout(2e3):void 0})}).then(function(t){if(t.ok)return t.json();throw new Error("status: "+t.status)}).catch(function(t){console.warn("Error detecting initial mode: "+t)}),window.__SELKIES_STATUS__.then(function(t){var e=navigator.userAgent;if(t&&"webtransport"===t.current_mode&&!location.search&&!location.hash&&window.isSecureContext&&window.WebTransport&&(!/AppleWebKit\\//.test(e)||/Chrom(e|ium)\\//.test(e))){var n=new URL("api/webtransport",document.baseURI).href,r=new Worker(URL.createObjectURL(new Blob(["("+function(){importScripts(URL.createObjectURL(new Blob([""],{type:"text/javascript"}))),self.onmessage=function(t){if(t.data.src)importScripts(t.data.src);else{var e=new URL(t.data.offer),n=self.early={at:performance.now()};n.session=fetch(e,{method:"POST",cache:"no-store"}).then(function(t){return 200===t.status?t.json():null}).then(function(t){if(!t||!t.ticket)return null;n.at=performance.now();var r=new WebTransport("https://"+(t.port?e.hostname+":"+t.port:e.host)+"/"+t.ticket,{serverCertificateHashes:t.hashes.map(function(t){return{algorithm:"sha-256",value:Uint8Array.from(t.match(/../g),function(t){return parseInt(t,16)})}}),congestionControl:"low-latency"});return r.ready.catch(function(){}),r.closed.catch(function(){}),r}).catch(function(){return null})}},self.postMessage("ready")}+")()"],{type:"text/javascript"})));r.onmessage=function(){null!==window.__SELKIES_SESSION__?(window.__SELKIES_SESSION__={worker:r,offer:n},r.postMessage({offer:n})):r.terminate()},r.onerror=function(t){t.preventDefault()}}}).catch(function(){})': "defer flag and status prefetch, early session",
 }
 # The texts above that set the defer flag.
 SETS_DEFER = {k for k, v in ALLOWED_INLINE.items() if v.startswith("defer flag")}
@@ -164,7 +182,12 @@ LAST_LOADED = BOOT[-1]
 # The page's own status request (308add96d) is made on arrival and read by the core
 # when boot() loads it -- possibly much later, after the mode has changed. boot()
 # replaces it with a fresh one just before the first module loads.
-STATUS = any(ALLOWED_INLINE[one] == "defer flag and status prefetch" for one in kept)
+STATUS = any(ALLOWED_INLINE[one].startswith("defer flag and status prefetch") for one in kept)
+# The early session's script, and ours that turns it off, put just before it.
+EARLY = [one for one in kept if ALLOWED_INLINE[one].endswith("early session")]
+EARLY_OFF = "<script>window.__SELKIES_SESSION__=null</script>"
+for one in EARLY:
+    html = html.replace("<script>" + one + "</script>", EARLY_OFF + "<script>" + one + "</script>", 1)
 for tag, one, _ in deferred:
     # The path stays in the page, in a comment hdw4s-webroot's check reads, so a
     # deferred file that is missing from the tree is still caught.
@@ -2746,6 +2769,16 @@ if ("var SWITCH_UPSTREAM = %s;" % ("true" if SWITCH_UP else "false")) not in htm
     _refuse("the page does not carry the result of the search for upstream's "
             "transport-switch reload")
 
+# NO SESSION IS BEGUN BEFORE THE CARD, checked on the bytes about to be written: every
+# early-session script upstream's page carries must have ours, turning it off, right
+# before it. What it catches: upstream writing its script tag differently (an
+# attribute, a space), which would leave the replacement above matching nothing and
+# the page opening a WebTransport session on arrival.
+for one in EARLY:
+    if EARLY_OFF + "<script>" + one + "</script>" not in html:
+        raise SystemExit("hdw4s-gate-index: upstream's page would begin a WebTransport "
+                         "session before the card, and the switch that stops it is not "
+                         "in front of it -- refusing to build")
 open(dst, "w", encoding="utf-8").write(html)
 print("hdw4s-gate-index: built %s (deferred %s)" % (dst, ", ".join(SRCS)))
 # NOT A REFUSAL, AND THE ASYMMETRY IS DELIBERATE. Everything above is about OUR code,

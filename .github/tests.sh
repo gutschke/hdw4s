@@ -7143,6 +7143,27 @@ EOF231
   arm231 'a reload helper that reloads more often' "${p231/if(t<3)/if(t<9)}"
   arm231 'a reload helper that sends a GET' "${p231/method:\"HEAD\"/method:\"GET\"}"
 
+  # Upstream main 1253b041's page (dist/web/index.html, sha256 257afdea...f0ffdd):
+  # the reload helper rewritten (#890), and the status prefetch
+  # followed by an early WebTransport session (b97f9630), which would connect on
+  # arrival. It builds, with the switch that stops that session right before it.
+  cat > "${d}/1253.html" <<'EOF1253'
+<!doctype html><html lang="en"><head><meta charset="utf-8"><script>!function(){var e=new URL(document.URL);(e.username||e.password)&&(e.username="",e.password="",location.replace(e.href))}()</script><title>Selkies</title><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><link rel="apple-touch-icon" href="icon-512.png"><link rel="manifest" href="manifest.json" crossorigin="use-credentials"><link rel="icon" type="image/png" href="icon.png"><script>!function(){const e="script[type=module][src], link[rel=stylesheet]",t=history.state,n="object"==typeof t&&null!==t&&"selkiesReloads"in t?Number(t.selkiesReloads):0,o=e=>{history.replaceState(Object.assign({},history.state,{selkiesReloads:e}),"")},s=new Set;let a="",r=!1;const i=()=>{if(!r&&"loading"!==document.readyState&&[...document.querySelectorAll(e)].every(e=>s.has(e)))if(r=!0,a)if(n<3)(async e=>{for(let t=!1;!t;e=Math.min(2*e,1e4)){await new Promise(t=>{setTimeout(t,e)});const n=new AbortController;setTimeout(()=>{n.abort()},5e3);try{const e=await fetch(location.href,{method:"HEAD",cache:"no-store",redirect:"manual",signal:n.signal});t=![502,503,504].includes(e.status)}catch{}}o(n+1),location.reload()})(1e3*2**n);else{const e=document.createElement("p");e.setAttribute("role","alert"),e.style.cssText="position:fixed;inset:0 0 auto;z-index:9999;margin:0;padding:1em;background:#fff;color:#000;font:1rem sans-serif;text-align:center",e.textContent=`${a} did not load. Reload the page to try again.`,document.body.append(e)}else n&&o(0)},c=({type:t,target:n})=>{if(r||!(n instanceof HTMLScriptElement||n instanceof HTMLLinkElement)||!n.matches(e))return;s.add(n);const o=n instanceof HTMLScriptElement?n.src:n.href;"error"===t&&o.startsWith(`${location.origin}/`)&&(a||=o),i()};for(const e of["load","error"])document.addEventListener(e,c,!0);document.addEventListener("DOMContentLoaded",i)}()</script><script type="module" crossorigin src="./assets/rolldown-runtime-Dl_DZoUm.js"></script><script type="module" crossorigin src="./assets/base-ui-GLx22d8D.js"></script><script type="module" crossorigin src="./assets/vendor-xA3-Cf0x.js"></script><script type="module" crossorigin src="./assets/src-Cg2ES3nb.js"></script><script type="module" crossorigin src="./assets/main-Ckd6Malz.js"></script><link rel="stylesheet" crossorigin href="./assets/src-DDYhzTNH.css"><link rel="stylesheet" crossorigin href="./assets/main-C6SVh2PW.css"></head><body><div id="app"></div><div id="root"></div><div id="touch-gamepad-host"></div><script>window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__=Promise.resolve().then(function(){return fetch("api/status",{credentials:"same-origin",signal:AbortSignal.timeout?AbortSignal.timeout(2e3):void 0})}).then(function(t){if(t.ok)return t.json();throw new Error("status: "+t.status)}).catch(function(t){console.warn("Error detecting initial mode: "+t)}),window.__SELKIES_STATUS__.then(function(t){var e=navigator.userAgent;if(t&&"webtransport"===t.current_mode&&!location.search&&!location.hash&&window.isSecureContext&&window.WebTransport&&(!/AppleWebKit\//.test(e)||/Chrom(e|ium)\//.test(e))){var n=new URL("api/webtransport",document.baseURI).href,r=new Worker(URL.createObjectURL(new Blob(["("+function(){importScripts(URL.createObjectURL(new Blob([""],{type:"text/javascript"}))),self.onmessage=function(t){if(t.data.src)importScripts(t.data.src);else{var e=new URL(t.data.offer),n=self.early={at:performance.now()};n.session=fetch(e,{method:"POST",cache:"no-store"}).then(function(t){return 200===t.status?t.json():null}).then(function(t){if(!t||!t.ticket)return null;n.at=performance.now();var r=new WebTransport("https://"+(t.port?e.hostname+":"+t.port:e.host)+"/"+t.ticket,{serverCertificateHashes:t.hashes.map(function(t){return{algorithm:"sha-256",value:Uint8Array.from(t.match(/../g),function(t){return parseInt(t,16)})}}),congestionControl:"low-latency"});return r.ready.catch(function(){}),r.closed.catch(function(){}),r}).catch(function(){return null})}},self.postMessage("ready")}+")()"],{type:"text/javascript"})));r.onmessage=function(){null!==window.__SELKIES_SESSION__?(window.__SELKIES_SESSION__={worker:r,offer:n},r.postMessage({offer:n})):r.terminate()},r.onerror=function(t){t.preventDefault()}}}).catch(function(){})</script><script type="module" async fetchpriority="high" src="selkies-core.js"></script></body></html>
+EOF1253
+  gen "${d}/1253.html"; rc=$?
+  is  "Selkies 1253b04's own page builds" "${rc}" '0'
+  out="$(cat "${d}/out.html")"
+  has 'no session is begun before the card' "${out}" \
+      '<script>window.__SELKIES_SESSION__=null</script><script>window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__='
+  has 'and boot asks for the status again' "${out}" 'DEFER = true, STATUS = true;'
+  p1253="$(cat "${d}/1253.html")"
+  arm231 'an early session that also runs with a fragment' "${p1253/&&!location.hash&&/&&}"
+  arm231 'its reload helper, sending a GET' "${p1253/method:\"HEAD\"/method:\"GET\"}"
+  # RED ARM: upstream's tag written another way leaves the switch out, and is refused.
+  printf '%s' "${p1253/<script>window.__SELKIES_DEFER_INITIALIZATION/<script >window.__SELKIES_DEFER_INITIALIZATION}" > "${d}/arm.html"
+  gen "${d}/arm.html" && bad 'RED ARM: a page whose early session would run is refused' 'it built' \
+    || has 'RED ARM: a page whose early session would run is refused' "$(cat "${d}/err")" 'begin a WebTransport session before the card'
+
   # The fail-closed arms: a page the gate has not read is refused, loudly.
   arm() {   # arm <name> <text appended before </body>> <expected refusal>
     sed "s|</body>|$2</body>|" "${d}/221.html" > "${d}/arm.html"
@@ -12851,7 +12872,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2718  # update when tests are added; a wrong number is the point
+EXPECTED=2724  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
