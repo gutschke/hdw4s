@@ -5445,7 +5445,7 @@ echo '== GNOME 49 and newer get the stop-gap Selkies, and nothing else does =='
     [ -z "${n}" ] || : > "${T}/s/libshell-${n}.so"
     env -i PATH="${T}/bin:${PATH}" T="${T}" HDW4S_SHELL_DIR="${T}/s" "$@" bash "${T}/part" 2>&1
     echo "rc $?"; sed 's/^/asked /' "${T}/asked"; }
-  fork='https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s6/selkies-2.3.1%2Bhdw4s6'
+  fork='https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s7/selkies-2.3.1%2Bhdw4s7'
   out="$(upd 18)"
   has 'GNOME 50: the stop-gap is fetched from its own address' "${out}" "asked ${fork}-amd64.deb"
   has 'with its source, and held to the recorded hash' "$(upd 18 H1="$(printf 'a%.0s' {1..64})")" "sdist ${fork}.tar.gz aaaa"
@@ -5456,8 +5456,8 @@ echo '== GNOME 49 and newer get the stop-gap Selkies, and nothing else does =='
     has "library '${n}': the official release" "${out}" 'asked https://up/deb'
     hasnt "library '${n}': and not the stop-gap" "${out}" 'hdw4s1'
   done
-  is 'with it installed, the nightly run asks the network for nothing' "$(upd 18 HAVE=2.3.1+hdw4s6 | grep -c '^asked')" '0'
-  has 'an older stop-gap, installed, is replaced by this one' "$(upd 18 HAVE=2.3.1+hdw4s5)" "asked ${fork}-amd64.deb"
+  is 'with it installed, the nightly run asks the network for nothing' "$(upd 18 HAVE=2.3.1+hdw4s7 | grep -c '^asked')" '0'
+  has 'an older stop-gap, installed, is replaced by this one' "$(upd 18 HAVE=2.3.1+hdw4s6)" "asked ${fork}-amd64.deb"
   has 'RED ARM: the official one, installed, is replaced on GNOME 50' "$(upd 18 HAVE=2.3.0)" "asked ${fork}-amd64.deb"
   has "an administrator's pin wins on GNOME 50" "$(upd 18 SELKIES_VERSION=2.3.0)" 'asked https://up/deb'
   has 'not published yet: said in words' "$(upd 18 H1=)" 'not released yet'
@@ -5468,11 +5468,11 @@ echo '== GNOME 49 and newer get the stop-gap Selkies, and nothing else does =='
   hasnt 'a hand-made one does not' "${out}" 'died'
   has 'it is fetched, to be installed over it' "${out}" "asked ${fork}-amd64.deb"
   has 'RED ARM: installed and clean, but diverted, it is installed again' \
-      "$(upd 18 HAVE=2.3.1+hdw4s6 DIVERTED=local)" "asked ${fork}-amd64.deb"
+      "$(upd 18 HAVE=2.3.1+hdw4s7 DIVERTED=local)" "asked ${fork}-amd64.deb"
   has 'and so is the release on GNOME 46' "$(upd 14 HAVE=2.3.0 DIVERTED=local)" 'asked https://up/deb'
-  has 'the stop-gap goes back to the release when GNOME 46 is back' "$(upd 14 HAVE=2.3.1+hdw4s6)" 'asked https://up/deb'
+  has 'the stop-gap goes back to the release when GNOME 46 is back' "$(upd 14 HAVE=2.3.1+hdw4s7)" 'asked https://up/deb'
   has 'the address can be given, for a mirror or a test' \
-      "$(upd 18 HDW4S_STOPGAP_URL=https://127.0.0.1:8443/d)" 'asked https://127.0.0.1:8443/d/selkies-2.3.1%2Bhdw4s6-amd64.deb'
+      "$(upd 18 HDW4S_STOPGAP_URL=https://127.0.0.1:8443/d)" 'asked https://127.0.0.1:8443/d/selkies-2.3.1%2Bhdw4s7-amd64.deb'
   is 'the hashes cannot' "$(grep -c '^STOPGAP_SHA256_[A-Z]*=.[$]' "${U}")" '0'
   has 'offline is tomorrow'"'"'s matter' "$(upd 18 NET=6)" 'rc 0'
   has 'a file that is gone is a failure' "$(upd 18 NET=22)" 'rc 1'

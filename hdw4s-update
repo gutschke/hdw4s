@@ -102,18 +102,17 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 # test server; the hashes below decide what is installed, wherever it came from.
 # To remove it: raise KNOWN_GOOD; delete this block and every "STOPGAP" below. A
 # machine that runs it then moves to the release by itself.
-# The hashes are of the bytes built 2026-12-21 by upstream's release recipe from
-# upstream main 2ad0c330 (after 2.3.1) with the changes GNOME 50 still needs from the
-# fork: the capture of a headless Mutter through its own session (upstream issue 792),
-# the clipboard over that session, composed text through the desktop's IBus, never
-# pasted, and touch: the display size the page asked for, a pinch that zooms and
-# keeps the user's own Control, scrolling and zooming where the fingers are, and a
-# drag that a second finger joins. Taken before they were published: the release on
-# the fork has to carry exactly these files.
-STOPGAP='2.3.1+hdw4s6'
-STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s6}"
-STOPGAP_SHA256_DEB='391ad15d6f059b26ac89a9eaa7dee9a467c9d7ead70f8bfeddc8b74d53dcb1ca'
-STOPGAP_SHA256_SDIST='4b25750e87467b36ba6344b143ee44825997ba0704db732f9a683e54e907598c'
+# The hashes are of the bytes built 2026-12-25 by upstream's release recipe from
+# upstream main e5b31cd7, which carries everything GNOME 50 needed from the fork
+# (the Mutter capture, its clipboard, its scale, touch, and typing text the layout
+# lacks through Mutter's SetKeymap), with one change still on top: a program that
+# copies many times a second reaches the browser as two copies a second at most.
+# Taken before they were published: the release on the fork has to carry exactly
+# these files.
+STOPGAP='2.3.1+hdw4s7'
+STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/gutschke/selkies/releases/download/v2.3.1%2Bhdw4s7}"
+STOPGAP_SHA256_DEB='1ba3503d9270e39735169cba94353eee851d3bdffc03b37261eec95db94de650'
+STOPGAP_SHA256_SDIST='627390312196358eb7e54c48b95b82b18a33da718528e0ad7908004b39a25ef2'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
