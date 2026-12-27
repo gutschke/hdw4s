@@ -5445,7 +5445,8 @@ echo '== GNOME 49 and newer get the pinned upstream build, and nothing else does
     [ -z "${n}" ] || : > "${T}/s/libshell-${n}.so"
     env -i PATH="${T}/bin:${PATH}" T="${T}" HDW4S_SHELL_DIR="${T}/s" "$@" bash "${T}/part" 2>&1
     echo "rc $?"; sed 's/^/asked /' "${T}/asked"; }
-  build='https://github.com/selkies-project/selkies/releases/download/1253b04/selkies-0.0.0.dev0'
+  tag="$(sed -n "s/^STOPGAP_TAG='\([^']*\)'.*/\1/p" "${U}")"
+  build="https://github.com/selkies-project/selkies/releases/download/${tag}/selkies-0.0.0.dev0"
   pin="$(sed -n "s/^STOPGAP='\([^']*\)'.*/\1/p" "${U}")"
   out="$(upd 18)"
   has 'GNOME 50: the stop-gap is fetched from its own address' "${out}" "asked ${build}-amd64.deb"
@@ -5460,6 +5461,7 @@ echo '== GNOME 49 and newer get the pinned upstream build, and nothing else does
   is 'with it installed, the nightly run asks the network for nothing' "$(upd 18 HAVE="${pin}" | grep -c '^asked')" '0'
   has 'the fork build, installed, is replaced by this one' "$(upd 18 HAVE=2.3.1+hdw4s7)" "asked ${build}-amd64.deb"
   has 'RED ARM: so is another build of the same version' "$(upd 18 HAVE=0.0.0dev0+d5488af2ef69)" "asked ${build}-amd64.deb"
+  has "the pin before this one, 1253b04's build, is replaced" "$(upd 18 HAVE=0.0.0dev0+9e36b9e550d7)" "asked ${build}-amd64.deb"
   has 'RED ARM: the official one, installed, is replaced on GNOME 50' "$(upd 18 HAVE=2.3.0)" "asked ${build}-amd64.deb"
   has "an administrator's pin wins on GNOME 50" "$(upd 18 SELKIES_VERSION=2.3.0)" 'asked https://up/deb'
   has 'no hashes: said in words' "$(upd 18 H1=)" 'records no hashes'
@@ -7257,6 +7259,22 @@ EOF1253
   printf '%s' "${p1253/<script>window.__SELKIES_DEFER_INITIALIZATION/<script >window.__SELKIES_DEFER_INITIALIZATION}" > "${d}/arm.html"
   gen "${d}/arm.html" && bad 'RED ARM: a page whose early session would run is refused' 'it built' \
     || has 'RED ARM: a page whose early session would run is refused' "$(cat "${d}/err")" 'begin a WebTransport session before the card'
+
+  # Upstream main 5fab53fe's page (dist/web/index.html, sha256 9710ff91...3b8b2c):
+  # 1253b04's, with five assets renamed and every inline script the same. Made from
+  # it here, and held to the hash, so it is the page byte for byte.
+  p5fab="${p1253/vendor-xA3-Cf0x.js/vendor-BJk4JA2l.js}"; p5fab="${p5fab/src-Cg2ES3nb.js/src-7MREsvOm.js}"
+  p5fab="${p5fab/main-Ckd6Malz.js/main-D5g0RpsF.js}"; p5fab="${p5fab/src-DDYhzTNH.css/src-Cm-x4Skl.css}"
+  p5fab="${p5fab/main-C6SVh2PW.css/main-BTR0ziXw.css}"
+  printf '%s' "${p5fab}" > "${d}/5fab.html"
+  is "5fab53f's page is the one upstream ships" "$(sha256sum < "${d}/5fab.html" | cut -c1-64)" \
+     '9710ff91b8273660a91e7fb3ef56a87fbb6f32d9dd1214c8c4ae1c8fbc3b8b2c'
+  gen "${d}/5fab.html"; rc=$?
+  is  "Selkies 5fab53f's own page builds" "${rc}" '0'
+  out="$(cat "${d}/out.html")"
+  has 'and no session is begun before the card' "${out}" \
+      '<script>window.__SELKIES_SESSION__=null</script><script>window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__='
+  has 'and its renamed bundle is deferred last' "${out}" '"./assets/main-D5g0RpsF.js"], DEFER = true, STATUS = true;'
 
   # The fail-closed arms: a page the gate has not read is refused, loudly.
   arm() {   # arm <name> <text appended before </body>> <expected refusal>
@@ -12966,7 +12984,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2744  # update when tests are added; a wrong number is the point
+EXPECTED=2749  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
