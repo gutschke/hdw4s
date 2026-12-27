@@ -127,7 +127,7 @@ Change a setting for every ephemeral desktop, and for the template\-authoring de
 The settings read once for the whole machine rather than by each desktop \-\- the \fBHDW4S_EPHEMERAL_*\fR sizes, background and URL \-\- are written to \fBhdw4s\.conf\fR, where they are read, and the command says when they apply\. Refused: settings a pool desktop has a fixed answer to (\fBHDW4S_ISOLATION\fR, \fBHDW4S_PROFILE_DIR\fR, \fBHDW4S_TRANSPORT\fR, \fBHDW4S_AUTH\fR, \fBHDW4S_PROXY_GROUP\fR), settings that apply to the whole machine (use \fBset\fR), \fBHDW4S_EPHEMERAL_SLOTS\fR (use \fBpool size\fR), and an \fBHDW4S_IDLE_DAYS\fR of \fB0\fR, which would never free a seat\.
 .TP
 \fBpool unset\fR \fIKEY\fR
-Comment a pool setting out, so the machine's value applies to the pool again\. Refused for \fBHDW4S_IDLE_DAYS\fR while the machine's value is \fB0\fR, since the pool would then never be reaped\.
+Comment a pool setting out, so the machine's value applies to the pool again \-\- or, for a setting the package gives the pool a default of its own (\fBHDW4S_MEDIA_ARTWORK\fR), that default\. Refused for \fBHDW4S_IDLE_DAYS\fR while the machine's value is \fB0\fR, since the pool would then never be reaped\.
 .TP
 \fBpool proxy\fR
 Print the nginx configuration for the pool: one hostname, pointed at the pool's front door\. See \fBTHE EPHEMERAL POOL\fR\.
@@ -331,6 +331,8 @@ Measured on one session at 1280x656, over 25 seconds, both reaching the rate the
 \fBHDW4S_INDEXING\fR: Whether the desktop's file indexer runs\. Defaults to \fBoff\fR, and takes effect only with \fBHDW4S_ISOLATION=profile\fR; without that the indexer is the account's rather than the session's and is left alone, with a warning\. See SHARED HOME DIRECTORIES for why, and for what turning it off costs\.
 .IP "\(bu" 4
 \fBHDW4S_THUMBNAILS\fR: Whether the file manager draws image thumbnails\. Defaults to \fBoff\fR, and like \fBHDW4S_INDEXING\fR takes effect only with \fBHDW4S_ISOLATION=profile\fR\. The file manager's own \fBlocal\-only\fR setting does not protect a network home, because the kernel calls NFS native; see SHARED HOME DIRECTORIES\.
+.IP "\(bu" 4
+\fBHDW4S_MEDIA_ARTWORK\fR: Whether the Media Player panel shows the artwork of what plays: \fBon\fR (the default for named desktops) or \fBoff\fR (the default for the ephemeral pool, from \fB/usr/share/hdw4s/pool\-defaults\.conf\fR)\. To show it, the streaming server fetches the picture the playing application names, from a file or over the web\. A setting for the whole machine does not change the pool's default; \fBhdw4s pool set\fR does\. Never locked: a person may turn it on or off for their own browser\.
 .IP "\(bu" 4
 \fBHDW4S_STARTUP_HOLD\fR: Whether the streaming server waits for the desktop to finish starting before it starts\. Defaults to \fBon\fR\. GNOME 46 can leave a starting desktop black for good in two ways: input that arrives just before its desktop is first shown, and a screen size change in the seconds after that, before it has finished starting\. A browser that connects early sends both\. The wait ends when GNOME Shell signals the end of its startup, which costs the visitor about three seconds they spend waiting for the desktop to paint anyway; a shell that starts into the overview or with a dialog open gives no such signal, and is released eighteen seconds after its desktop is shown\. If the desktop is never shown, the wait gives up before the session's start timeout and starts the stream regardless, and on a desktop without GNOME's compositor it does not wait at all\. Each session logs how long it waited and why it stopped\. It does not cover GNOME Shell being restarted while a visitor is connected\.
 .IP "\(bu" 4
@@ -711,6 +713,9 @@ Defaults for every session\.
 .TP
 \fB/etc/hdw4s/<instance>\.conf\fR
 Settings for one session\.
+.TP
+\fB/usr/share/hdw4s/pool\-defaults\.conf\fR
+The package's defaults for the ephemeral pool, where they differ from a named desktop's\. Read after \fBhdw4s\.conf\fR and before the pool's own file; change them with \fBhdw4s pool set\fR, not here\.
 .TP
 \fB/etc/hdw4s/lan/<instance>\fR
 A named desktop's LAN grants, one per line, written by \fBhdw4s lan\fR\.

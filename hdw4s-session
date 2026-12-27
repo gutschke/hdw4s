@@ -275,6 +275,13 @@ fi
 # from the session, so there it is the unit's reading that counts; this keeps
 # the two from disagreeing about the order if that ever changes.
 pool_conf='/etc/hdw4s/_hdw4s_pool.conf'
+# The package's defaults for the pool come first, so the pool's file wins over
+# them and the machine's does not.
+pool_defaults='/usr/share/hdw4s/pool-defaults.conf'
+# shellcheck source=/dev/null
+if [ "${HDW4S_SESSION_TYPE}" = 'ephemeral' ] && [ -r "${pool_defaults}" ]; then
+  . "${pool_defaults}" || :
+fi
 # shellcheck source=/dev/null
 if [ "${HDW4S_SESSION_TYPE}" = 'ephemeral' ] && [ -r "${pool_conf}" ]; then
   bash -n "${pool_conf}" || {

@@ -12,6 +12,9 @@ hdw4s-start              usr/lib/hdw4s
 hdw4s-incarnation        usr/lib/hdw4s
 hdw4s-session-environment usr/lib/hdw4s
 shared-stores             usr/share/hdw4s
+# Where a pool desktop's default differs from a named one's; read between the
+# machine's settings and the pool's own (hdw4s-ephemeral@.service).
+pool-defaults.conf        usr/share/hdw4s
 hdw4s-enter              usr/lib/hdw4s
 # Root on the machine from inside a named desktop; on sudo's secure_path via
 # debian/links. hdw4s(8), "RUNNING SOMETHING AS ROOT".

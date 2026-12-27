@@ -118,6 +118,9 @@ import time
 ETCDIR = os.environ.get("HDW4S_ETCDIR", "/etc/hdw4s")
 RUNDIR = os.environ.get("HDW4S_RUNDIR", "/run/hdw4s")
 LIBDIR = os.environ.get("HDW4S_LIBDIR", "/usr/lib/hdw4s")
+# The package's defaults for the pool, between the machine's file and the pool's.
+POOL_DEFAULTS = os.environ.get("HDW4S_POOL_DEFAULTS",
+                               "/usr/share/hdw4s/pool-defaults.conf")
 NETDIR = os.path.join(RUNDIR, "net")
 NETNS_DIR = os.environ.get("HDW4S_NETNS_DIR", "/run/netns")
 GRANTS_DIR = os.path.join(ETCDIR, "lan")
@@ -339,6 +342,7 @@ def grant_refusal(inst, kind=None):
 def settings(inst, kind):
     files = [os.path.join(ETCDIR, "hdw4s.conf")]
     if kind in ("ephemeral", "template"):
+        files.append(POOL_DEFAULTS)
         files.append(os.path.join(ETCDIR, "_hdw4s_pool.conf"))
     files.append(os.path.join(ETCDIR, "%s.conf" % inst))
     # Sourced by bash, as everything else here reads them, after "bash -n":

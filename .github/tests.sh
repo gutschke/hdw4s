@@ -1009,6 +1009,54 @@ echo '== the pool'"'"'s settings are one thing, not one per seat =='
      "/etc/hdw4s/hdw4s.conf /etc/hdw4s/${name} /etc/hdw4s/%i.conf "
   has 'the session sources it' "$(cat "${ROOT}/hdw4s-session")" "pool_conf='/etc/hdw4s/${name}'"
   has 'the router reads it'    "$(cat "${ROOT}/hdw4s-demux")" "POOL_CONF_NAME = \"${name}\""
+
+  # The package's pool defaults (media artwork off): read after the machine's
+  # file and before the pool's, by the unit and by every reader that repeats its
+  # order, so a setting for the whole machine cannot turn them, and pool set can.
+  is 'the unit reads the pool defaults between the machine and the pool' \
+     "$(sed -n 's/^EnvironmentFile=-\(\/\(etc\|usr\)\/\)/\1/p' "${ROOT}/hdw4s-ephemeral@.service" | command grep -v /run/ | tr '\n' ' ')" \
+     "/etc/hdw4s/hdw4s.conf /usr/share/hdw4s/pool-defaults.conf /etc/hdw4s/${name} /etc/hdw4s/%i.conf "
+  has 'the package installs them' "$(cat "${ROOT}/debian/install")" 'pool-defaults.conf        usr/share/hdw4s'
+  # shellcheck disable=SC2016  # matching the literal source text, not expanding it
+  is 'the session sources them before the pool'"'"'s file' \
+     "$(command grep -n -E '^  \. "\$\{pool_(defaults|conf)\}"' "${ROOT}/hdw4s-session" | cut -d: -f2- | tr -d ' ' | tr '\n' ' ')" \
+     '."${pool_defaults}"||: ."${pool_conf}"||: '
+  has 'the network reads them before the pool'"'"'s file' "$(cat "${ROOT}/hdw4s-netns")" \
+      "$(printf '        files.append(POOL_DEFAULTS)\n        files.append(os.path.join(ETCDIR, \"_hdw4s_pool.conf\"))')"
+  while IFS='=' read -r k v; do
+    case "${k}" in ''|\#*) continue;; esac
+    [ -n "${SETTABLE[${k}]+set}" ] && ok "pool default ${k} is a setting" || bad "pool default ${k} is a setting" "${k}"
+    check_value "${k}" "${v}" >/dev/null 2>&1 && ok "and ${v} is a value of it" || bad "and ${v} is a value of it" "${v}"
+  done < "${ROOT}/pool-defaults.conf"
+  POOL_DEFAULTS="${ROOT}/pool-defaults.conf"
+  printf 'HDW4S_MEDIA_ARTWORK=on\n' > "${CONF}"
+  rm -f "$(pool_conf)" "${ETCDIR}/_hdw4s_0.conf" "${ETCDIR}/dora.conf"
+  r="$(setting_with_source _hdw4s_0 HDW4S_MEDIA_ARTWORK on)"
+  is 'the machine'"'"'s "on" leaves a seat off' "${r}" "off	${POOL_DEFAULTS}"
+  r="$(setting_with_source tmpl HDW4S_MEDIA_ARTWORK on)"
+  is 'and the authoring desktop' "${r}" "off	${POOL_DEFAULTS}"
+  r="$(setting_with_source dora HDW4S_MEDIA_ARTWORK on)"
+  is 'a named desktop takes the machine'"'"'s' "${r}" "on	${CONF}"
+  r="$(pool_setting_with_source HDW4S_MEDIA_ARTWORK on)"
+  is 'pool show says where the pool'"'"'s comes from' "${r}" "off	${POOL_DEFAULTS}"
+  (pool_set 'HDW4S_MEDIA_ARTWORK=on') >/dev/null 2>&1
+  r="$(setting_with_source _hdw4s_0 HDW4S_MEDIA_ARTWORK on)"
+  is 'pool set turns it on for a seat' "${r}" "on	$(pool_conf)"
+  (pool_unset 'HDW4S_MEDIA_ARTWORK') >/dev/null 2>&1
+  r="$(setting_with_source _hdw4s_0 HDW4S_MEDIA_ARTWORK on)"
+  is 'and pool unset gives the pool'"'"'s default back, not the machine'"'"'s' "${r}" "off	${POOL_DEFAULTS}"
+  rm -f "${CONF}" "$(pool_conf)"
+  # And what reaches Selkies: a literal false or true, never locked, never empty.
+  # shellcheck disable=SC2016  # matching the literal source text, not expanding it
+  art="$(sed -n '/^case "\${HDW4S_MEDIA_ARTWORK}" in$/,/^esac$/p' "${ROOT}/hdw4s-run-session")"
+  [ -n "${art}" ] && ok 'run-session maps the setting' || bad 'run-session maps the setting' 'no case block'
+  for pair in off:--media-artwork=false on:--media-artwork=true; do
+    got="$(HDW4S_MEDIA_ARTWORK="${pair%%:*}" bash -c "${art}"'
+printf "%s" "${artwork[*]}"')"
+    is "${pair%%:*} reaches Selkies as ${pair#*:}" "${got}" "${pair#*:}"
+  done
+  # shellcheck disable=SC2016  # the literal argument in the script
+  has 'and the flag is on the command line' "$(cat "${ROOT}/hdw4s-run-session")" '  "${artwork[@]}"'
   # The router's reading, in the same order: seat, pool, machine.
   printf 'HDW4S_IDLE_DAYS=3h\n' > "$(pool_conf)"
   printf 'HDW4S_IDLE_DAYS=9h\n' > "${CONF}"
@@ -12984,7 +13032,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2749  # update when tests are added; a wrong number is the point
+EXPECTED=2765  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

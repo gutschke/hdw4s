@@ -103,6 +103,9 @@ usage_error() {
 ETCDIR="${HDW4S_ETCDIR:-/etc/hdw4s}"
 # Where this package's own helpers live.
 CONF="${ETCDIR}/hdw4s.conf"
+# Where a pool desktop's default differs from a named one's. The package's, read
+# after the machine's file and before the pool's, as hdw4s-ephemeral@.service does.
+POOL_DEFAULTS="${HDW4S_POOL_DEFAULTS:-/usr/share/hdw4s/pool-defaults.conf}"
 SLOTS="${ETCDIR}/instances"
 DROPIN='/etc/systemd/system'
 # EVERY RUNTIME FILE OF THIS PACKAGE IS UNDER ONE DIRECTORY, and this is it.
@@ -752,11 +755,14 @@ setting_with_source() {
     esac
   fi
   # The pool's file sits between, for exactly the desktops whose unit reads it
-  # (hdw4s-ephemeral@.service): after the seat's own, before the machine's.
+  # (hdw4s-ephemeral@.service): after the seat's own, before the machine's. The
+  # package's pool defaults after it, also before the machine's: a setting for
+  # the whole machine does not change what the pool defaults to.
   local files=("${ETCDIR}/${inst}.conf")
   # Not $(pool_conf): "list" asks this for every row, and a fork each is what made
   # it slow before.
-  ! ephemeral_shaped "$(type_of "${inst}")" || files+=("${ETCDIR}/${POOL_CONF_NAME}")
+  ! ephemeral_shaped "$(type_of "${inst}")" ||
+    files+=("${ETCDIR}/${POOL_CONF_NAME}" "${POOL_DEFAULTS}")
   files+=("${CONF}")
   for f in "${files[@]}"; do
     v="$(conf_value "${f}" "${key}")"
@@ -2353,6 +2359,7 @@ SESSION_SETTINGS=(
   'HDW4S_SCREEN_LOCK:off'
   'HDW4S_PRINTING:browser'
   'HDW4S_THUMBNAILS:off'
+  'HDW4S_MEDIA_ARTWORK:on'
   'HDW4S_HIDPI:scale'
   'HDW4S_IDLE_DAYS:7'
   'HDW4S_PROFILE_DIR:/var/lib/hdw4s'
@@ -2402,6 +2409,7 @@ declare -A SETTABLE=(
   [HDW4S_SCREEN_LOCK]='off|on'
   [HDW4S_PRINTING]='browser|machine'
   [HDW4S_THUMBNAILS]='off|on'
+  [HDW4S_MEDIA_ARTWORK]='off|on'
   [HDW4S_HIDPI]='scale|native'
   [HDW4S_LANG]='any'
   [HDW4S_KEEP_ENVIRONMENT]='any'
@@ -4917,7 +4925,7 @@ pool_hint() {
 # source, tab-separated, as setting_with_source answers.
 pool_setting_with_source() {
   local key="$1" fallback="$2" f v
-  for f in "$(pool_conf)" "${CONF}"; do
+  for f in "$(pool_conf)" "${POOL_DEFAULTS}" "${CONF}"; do
     v="$(conf_value "${f}" "${key}")"
     [ -z "${v}" ] || { printf '%s\t%s' "${v}" "${f}"; return 0; }
   done

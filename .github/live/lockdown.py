@@ -48,6 +48,10 @@ import wsprobe  # noqa: E402
 # has no lock flag (a string or a list rather than a bool). Every entry is also
 # required to be "overridden": the point is to catch a control that stopped
 # being applied, not merely one whose value looks safe today.
+# Settings that Selkies 2.3.0 does not have; a server without one is that
+# release, which still serves desktops before GNOME 49, not a rename.
+NEWER_THAN_2_3_0 = {"media_artwork"}
+
 EXPECTED = {
     # WebRTC is offered by default (HDW4S_WEBRTC=yes): sessions start on
     # websockets and the person in the session may switch. This was (False,
@@ -72,6 +76,12 @@ EXPECTED = {
     "enable_binary_clipboard": (True, True),
     "microphone_enabled": (False, True),
     "webcam_enabled": (False, True),
+    # The Media Player panel's artwork, which the server fetches from where the
+    # playing application says. On for a named desktop, off by default for the
+    # pool (pool-defaults.conf): the value is read from the session's command
+    # line by adopt_configured(). Never locked, either way -- a person may turn
+    # it on or off for their own browser -- and that lock is asserted as policy.
+    "media_artwork": (True, False),
     # No uinput device is wired up for a session; refuse rather than half-work.
     "gamepad_enabled": (False, True),
     # A second page of the primary display EVICTS the first (owner, 2026-12-11):
@@ -114,6 +124,10 @@ def check_settings(base):
     settings = wsprobe.server_settings(base)
     for name, (value, locked) in EXPECTED.items():
         entry = settings.get(name)
+        if entry is None and name in NEWER_THAN_2_3_0:
+            print(f"  note: the server publishes no {name}: a Selkies from before it"
+                  f" (2.3.0 serves desktops before GNOME 49); nothing to assert")
+            continue
         if entry is None:
             bad(name, "the server publishes no such setting -- renamed upstream?")
             continue
@@ -544,7 +558,8 @@ def adopt_configured(unit):
         return
     for flag, name in (("--microphone-enabled=", "microphone_enabled"),
                        ("--webcam-enabled=", "webcam_enabled"),
-                       ("--enable-dual-mode=", "enable_dual_mode")):
+                       ("--enable-dual-mode=", "enable_dual_mode"),
+                       ("--media-artwork=", "media_artwork")):
         raw = next((a.split("=", 1)[1] for a in argv if a.startswith(flag)), None)
         if raw is None:
             continue
@@ -555,6 +570,9 @@ def adopt_configured(unit):
         # line would let a dropped "|locked" pass as policy.
         if name == "enable_dual_mode":
             locked = True
+        # The artwork is unlocked whichever way it is set, for the same reason.
+        if name == "media_artwork":
+            locked = False
         if value != EXPECTED[name][0] or locked != EXPECTED[name][1]:
             EXPECTED[name] = (value, locked)
             # Turned on, these are deliberately NOT locked: the dashboard hides

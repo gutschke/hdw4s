@@ -248,7 +248,8 @@ desktop without a second login. See **REVERSE PROXY AND SECURITY**.
 
   * `pool unset` <KEY>:
     Comment a pool setting out, so the machine's value applies to the pool
-    again. Refused for `HDW4S_IDLE_DAYS` while the machine's value is `0`,
+    again -- or, for a setting the package gives the pool a default of its own
+    (`HDW4S_MEDIA_ARTWORK`), that default. Refused for `HDW4S_IDLE_DAYS` while the machine's value is `0`,
     since the pool would then never be reaped.
 
   * `pool proxy`:
@@ -759,6 +760,15 @@ belongs to the copy of the streaming server, of which there is one.
     like `HDW4S_INDEXING` takes effect only with `HDW4S_ISOLATION=profile`. The
     file manager's own `local-only` setting does not protect a network home,
     because the kernel calls NFS native; see SHARED HOME DIRECTORIES.
+
+  * `HDW4S_MEDIA_ARTWORK`:
+    Whether the Media Player panel shows the artwork of what plays: `on` (the
+    default for named desktops) or `off` (the default for the ephemeral pool,
+    from `/usr/share/hdw4s/pool-defaults.conf`). To show it, the streaming
+    server fetches the picture the playing application names, from a file or
+    over the web. A setting for the whole machine does not change the pool's
+    default; `hdw4s pool set` does. Never locked: a person may turn it on or
+    off for their own browser.
 
   * `HDW4S_STARTUP_HOLD`:
     Whether the streaming server waits for the desktop to finish starting
@@ -1730,6 +1740,11 @@ therefore open every desktop on the machine, so a session refuses to start as on
 
   * `/etc/hdw4s/<instance>.conf`:
     Settings for one session.
+
+  * `/usr/share/hdw4s/pool-defaults.conf`:
+    The package's defaults for the ephemeral pool, where they differ from a
+    named desktop's. Read after `hdw4s.conf` and before the pool's own file;
+    change them with `hdw4s pool set`, not here.
 
   * `/etc/hdw4s/lan/<instance>`:
     A named desktop's LAN grants, one per line, written by `hdw4s lan`.

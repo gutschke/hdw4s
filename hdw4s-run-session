@@ -35,6 +35,7 @@ instance="${1:?usage: hdw4s-run-session <instance>}"
 : "${HDW4S_SCREEN_LOCK:=off}"
 : "${HDW4S_PRINTING:=browser}"
 : "${HDW4S_THUMBNAILS:=off}"
+: "${HDW4S_MEDIA_ARTWORK:=on}"
 : "${HDW4S_DEBUG_DESKTOP:=off}"
 : "${HDW4S_HIDPI:=scale}"
 : "${HDW4S_ENCODER:=h264enc}"
@@ -1432,6 +1433,19 @@ case "${HDW4S_HIDPI}" in
   *)      hidpi=(--use-css-scaling=true)  ;;
 esac
 
+# The Media Player panel's artwork. With it on, the streaming server fetches the
+# picture a playing application names -- from a file, or over the web, which is a
+# request from this machine to an address the application chose. On for a named
+# desktop; off by default in the pool (/usr/share/hdw4s/pool-defaults.conf). Never
+# locked: off only means the page asks for none, and a person may turn it on for
+# their own browser. A literal false, because an empty value restores the default.
+# Selkies 2.3.0, which desktops before GNOME 49 still run, has no such setting:
+# it ignores the flag and logs a warning naming it (scan_args, measured in its source).
+case "${HDW4S_MEDIA_ARTWORK}" in
+  off) artwork=(--media-artwork=false) ;;
+  *)   artwork=(--media-artwork=true) ;;
+esac
+
 # Whether the accounts behind these sessions may be heard.
 case "${HDW4S_MICROPHONE}" in
   # Unlocked for the same reason as the webcam below: a locked setting has
@@ -1566,6 +1580,7 @@ lockdown=(
   # tally.
   "${microphone[@]}"
   "${webcam[@]}"
+  "${artwork[@]}"
   --gamepad-enabled='false|locked'
   # Every form of second viewer. These do not widen who can reach a session:
   # a viewer still needs a credential, and the view-only one is a separate
