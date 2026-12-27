@@ -1,3 +1,21 @@
+hdw4s (2.9.1) unstable; urgency=medium
+
+  * GNOME 49 and newer get upstream's pre-release of main 5fab53f in
+    place of 1253b04. Among what it brings, 8c2032fd0 completes the
+    typing fixes of #963 and #962: a key is placed once, in the
+    desktop's own keyboard layout; an accented letter typed on a key
+    of that layout is let go of and no longer repeats; and with two
+    keyboards, or after a lost connection, keys land in the right
+    one and Shift is not left held. It also carries be50c2d3a, the
+    fix for #961: the screen stream holds only the newest picture and
+    hands older ones straight back, so a compositor short of buffers
+    no longer drops the last one and leaves a stale screen. That was
+    seen on GNOME 46 and KDE, which this build does not serve, and is
+    in it as part of main. And a dead key typed in Chrome on Linux
+    now makes its accented letter (#970).
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Sat, 26 Dec 2026 19:10:25 -0800
+
 hdw4s (2.9.0) unstable; urgency=medium
 
   * GNOME 49 and newer get upstream's own Selkies, the pre-release of
