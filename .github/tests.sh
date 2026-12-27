@@ -5510,6 +5510,7 @@ echo '== GNOME 49 and newer get the pinned upstream build, and nothing else does
   has 'the fork build, installed, is replaced by this one' "$(upd 18 HAVE=2.3.1+hdw4s7)" "asked ${build}-amd64.deb"
   has 'RED ARM: so is another build of the same version' "$(upd 18 HAVE=0.0.0dev0+d5488af2ef69)" "asked ${build}-amd64.deb"
   has "the pin before this one, 1253b04's build, is replaced" "$(upd 18 HAVE=0.0.0dev0+9e36b9e550d7)" "asked ${build}-amd64.deb"
+  has "the pin before this one, 5fab53f's build, is replaced" "$(upd 18 HAVE=0.0.0dev0+d43611cb44ac)" "asked ${build}-amd64.deb"
   has 'RED ARM: the official one, installed, is replaced on GNOME 50' "$(upd 18 HAVE=2.3.0)" "asked ${build}-amd64.deb"
   has "an administrator's pin wins on GNOME 50" "$(upd 18 SELKIES_VERSION=2.3.0)" 'asked https://up/deb'
   has 'no hashes: said in words' "$(upd 18 H1=)" 'records no hashes'
@@ -7323,6 +7324,23 @@ EOF1253
   has 'and no session is begun before the card' "${out}" \
       '<script>window.__SELKIES_SESSION__=null</script><script>window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__='
   has 'and its renamed bundle is deferred last' "${out}" '"./assets/main-D5g0RpsF.js"], DEFER = true, STATUS = true;'
+
+  # Upstream main 991174cf's page (sha256 ed50b2e3...fc8c0822): 5fab53f's, with three
+  # assets renamed, and its status script keeping the early session's ticket and
+  # spelling Number.parseInt. Made from it here, and held to the hash.
+  p991="${p5fab/src-7MREsvOm.js/src-Cp_2jlFL.js}"; p991="${p991/main-D5g0RpsF.js/main-9YewdPF_.js}"
+  p991="${p991/src-Cm-x4Skl.css/src-8azfltJ3.css}"
+  p991="${p991/n.at=performance.now();var r=/n.at=performance.now(),n.ticket=t.ticket;var r=}"
+  p991="${p991/return parseInt(t,16)/return Number.parseInt(t,16)}"
+  printf '%s' "${p991}" > "${d}/991.html"
+  is "991174c's page is the one upstream ships" "$(sha256sum < "${d}/991.html" | cut -c1-64)" \
+     'ed50b2e34bbbe9757a614495c519e1705caf1bfe612467a9a2467fb1fc8c0822'
+  gen "${d}/991.html"; rc=$?
+  is  "Selkies 991174c's own page builds" "${rc}" '0'
+  out="$(cat "${d}/out.html")"
+  has 'and no session is begun before the card' "${out}" \
+      '<script>window.__SELKIES_SESSION__=null</script><script>window.__SELKIES_DEFER_INITIALIZATION=!0,window.__SELKIES_STATUS__='
+  has 'and its renamed bundle is deferred last' "${out}" '"./assets/main-9YewdPF_.js"], DEFER = true, STATUS = true;'
 
   # The fail-closed arms: a page the gate has not read is refused, loudly.
   arm() {   # arm <name> <text appended before </body>> <expected refusal>
@@ -13032,7 +13050,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2765  # update when tests are added; a wrong number is the point
+EXPECTED=2770  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then

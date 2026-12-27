@@ -110,19 +110,20 @@ KNOWN_GOOD_SHA256_SDIST='fb1005d972dc0934c703ff08416b4eeb306ac7e2dede3cc5625d31d
 # Every pre-release is version 0.0.0.dev0, so the version cannot tell two of them
 # apart: STOPGAP is the build's identity (build_id below), the version with the md5
 # of its server, and the downloaded package is held to it as well as to the hashes.
-# Upstream main 5fab53fe (2026-12-27): everything GNOME 50 needed from the fork (the
-# Mutter capture, its clipboard, its scale, touch, typing text the layout lacks), and
-# since 1253b041 keys placed in the host's own layout on the EIS route (#963, 8c2032fd),
-# accented letters through the layout's dead keys (#962, #970), and the last frame kept
-# when a host runs out of buffers (#961, be50c2d3). The hashes are of the bytes
-# downloaded 2026-12-27, and match the release's SHA256SUMS and the digests GitHub
+# Upstream main 991174cf (2026-12-27): everything GNOME 50 needed from the fork (the
+# Mutter capture, its clipboard, its scale, touch, typing text the layout lacks), keys
+# placed in the host's own layout on the EIS route (#963), accented letters through the
+# layout's dead keys (#962, #970, #993), the last frame kept when a host runs out of
+# buffers (#961), and since 5fab53fe an input method's word written where it was begun
+# (#1018, #1023) and a stalled page brought back on a key frame. The hashes are of the
+# bytes downloaded 2026-12-27, and match the release's SHA256SUMS and the digests GitHub
 # publishes; the build id is the md5 of the server in the package's data.
-STOPGAP='0.0.0dev0+d43611cb44ac'
-STOPGAP_TAG='5fab53f'
+STOPGAP='0.0.0dev0+14d64ef7de81'
+STOPGAP_TAG='991174c'
 STOPGAP_FILES='0.0.0.dev0'
 STOPGAP_URL="${HDW4S_STOPGAP_URL:-https://github.com/selkies-project/selkies/releases/download/${STOPGAP_TAG}}"
-STOPGAP_SHA256_DEB='ede64426d13cbb1af735e1d3381ba67673bb4d7586b10a751e9165b17db9cb26'
-STOPGAP_SHA256_SDIST='a87096a76ed60d753ff442f5793e15be8b4c6ccbb2c363aeb6f8cd8f442c09ea'
+STOPGAP_SHA256_DEB='6899fc8ac5e94026fd797096af962e755fb8d55f8b7c74e39578907357f16e36'
+STOPGAP_SHA256_SDIST='7e2c88d407a0fe618882f5f7bceeaec01a8b84f75ad6b7e4a7eea1a6824d84bc'
 
 # Every non-zero exit below is a decision: a configuration that cannot be
 # satisfied, a hash that did not match, a package state this must not build on.
