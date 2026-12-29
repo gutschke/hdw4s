@@ -1,3 +1,24 @@
+hdw4s (2.9.2) unstable; urgency=medium
+
+  * GNOME 49 and newer get upstream's pre-release of main 991174c in
+    place of 5fab53f. A word typed through an input method is written
+    where it was begun, also in the client's own fields (#1018, #1023),
+    and a page whose picture stalled comes back on the next key frame.
+  * The Media Player panel shows the artwork of what plays on named
+    desktops, and not, by default, on desktops of the ephemeral pool.
+    To show it the streaming server fetches the picture the playing
+    application names, from a file or over the web. HDW4S_MEDIA_ARTWORK
+    sets it; a setting for the whole machine does not change the pool,
+    "hdw4s pool set" does. Either way a person may switch it for their
+    own browser.
+  * ping works from a desktop even where the container lost ping's file
+    capability, and also where the container's own ping range leaves
+    out root: each desktop's network namespace lets its own account send
+    echo requests, and the container's range is widened to include the
+    group pasta runs as, never narrowed. "hdw4s check" reports both.
+
+ -- Markus Gutschke <gutschke@users.noreply.github.com>  Tue, 29 Dec 2026 00:14:22 -0800
+
 hdw4s (2.9.1) unstable; urgency=medium
 
   * GNOME 49 and newer get upstream's pre-release of main 5fab53f in
