@@ -1600,6 +1600,25 @@ later answers for them all. When pasta answers, the defaults stand. `hdw4s
 check` says which, and reports a running desktop that should have them raised
 but has not.
 
+`ping(8)` from a desktop has two gates, and both start closed. A program may
+send pings through an unprivileged ICMP socket only if its group is in
+`net.ipv4.ping_group_range`, which every network namespace has its own copy of,
+off in a new one. Without that, `ping` needs its `cap_net_raw` file capability,
+which a container image can lose without anyone noticing: the package's
+installer sets it and says nothing when that fails. `getcap /usr/bin/ping`
+shows whether it is there, and reinstalling the package puts it back. So each
+desktop's namespace admits the desktop's own group, and `ping` works there
+either way. Then pasta carries the ping out through unprivileged ICMP sockets
+of its own, as root without `CAP_NET_RAW`, so the container's own range must
+include gid 0, or no ping leaves any desktop. Ubuntu's default covers every
+group, but inside a container that maps only 65536 ids it cannot be applied and
+the range stays off, which a container shows as `65534 65534`. When gid 0 is
+missing, the first desktop to start adds it: an empty range becomes `0 0`, and
+`1000 2000` becomes `0 2000`. A range is only ever widened, and admitting gid 0
+grants nothing new, since what runs with it is root, which has `CAP_NET_RAW`
+anyway. `hdw4s check` shows the container's range, and reports a running
+desktop whose namespace does not admit its group.
+
 Newer passt packages (Ubuntu's in 26.04, Debian's since trixie) also ship an
 AppArmor profile named `pasta`, written for rootless containers, and it refuses
 the way hdw4s runs pasta: pasta dies without a message and the desktop has no
@@ -2135,9 +2154,12 @@ failing silently. Flatpak applications do not see the wrappers or the
 environment used to isolate a session, so they may still share state between
 desktops, in `~/.var/app`.
 
-A session's capability bounding set holds `CAP_NET_RAW`, which is what lets
-`ping(8)` work, and `CAP_SETUID` and `CAP_SETGID`, which `sudo` needs (see
-RUNNING SOMETHING AS ROOT), and nothing else. Nothing is granted by that: a program
+A session's capability bounding set holds `CAP_NET_RAW`, which a `ping(8)` that
+carries it as a file capability needs in order to start at all (the trap below)
+and which programs that open raw sockets use, and `CAP_SETUID` and
+`CAP_SETGID`, which `sudo` needs (see RUNNING SOMETHING AS ROOT), and nothing
+else. A `ping` without the file capability works too, through the namespace's
+`ping_group_range` (see NETWORK). The bounding set grants nothing by itself: a program
 still needs the capability on its own file, and marking a file needs
 `CAP_SETFCAP`, which the session does not have. Tools that capture packets are
 a different matter and do not work in a session at all, whatever capabilities

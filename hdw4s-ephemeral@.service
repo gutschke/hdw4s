@@ -409,10 +409,13 @@ Restart=no
 # of this machine -- with that user's mail, their on-disk profile, and an
 # autostart file that runs at their next login.
 #
-# CAP_NET_RAW stays and is not decoration: ping carries cap_net_raw as a FILE
-# capability, which the kernel grants only if it is inside this set, and
-# net.ipv4.ping_group_range excludes the slot. Drop it and ping and traceroute
-# stop working, measured. Everything else -- CAP_SYS_ADMIN above all -- stays out,
+# CAP_NET_RAW stays and is not decoration: ping normally carries cap_net_raw as
+# a FILE capability with the effective bit set, and the kernel refuses to exec
+# such a binary when the capability is outside this set. ping also works
+# without it: hdw4s-netns lets the slot's group open ICMP ping sockets in its
+# namespace (net.ipv4.ping_group_range), because a container image can lose
+# the file capability (measured, 2026-12-28). Programs that open raw sockets
+# need it either way. Everything else -- CAP_SYS_ADMIN above all -- stays out,
 # so mounting, module loading and network reconfiguration remain impossible even
 # for uid 0 inside.
 CapabilityBoundingSet=CAP_NET_RAW

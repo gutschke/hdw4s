@@ -104,6 +104,7 @@ import fcntl
 import ipaddress
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -1450,6 +1451,107 @@ def ns_keepalive(inst):
 
 
 # --------------------------------------------------------------------------
+# Ping from a desktop.
+#
+# TWO GATES, both closed by default here. ping and mtr open an ICMP socket either
+# raw, with CAP_NET_RAW (Ubuntu gives them a file capability for it), or as an
+# unprivileged "ping socket", which the kernel allows only to the groups in
+# net.ipv4.ping_group_range. That setting is per network namespace, and a new
+# one starts with it off. So inside a desktop, ping depended on its file
+# capability alone, which a container image can lose (measured, 2026-12-28: a
+# container whose ping had no capability; its package's postinst had set it and
+# says nothing when setcap fails). And pasta, which carries the desktop's
+# traffic out, sends echo requests on through ping sockets of its own, on the
+# container's side, as root with gid 0 and without CAP_NET_RAW -- so where the
+# CONTAINER's range leaves out gid 0, no ping ever leaves any desktop, with or
+# without the capability (measured on a container: 100% loss, TCP fine).
+#
+# WHAT THIS DOES. "up" sets the desktop's namespace to admit the desktop's own
+# group, and puts gid 0 into the container's range if it is not there.
+# CAP_NET_RAW stays in the units' bounding sets: other programs may need raw
+# sockets, and a binary with the capability's effective bit set would not even
+# start without it.
+#
+# THE CONTAINER'S RANGE IS ONLY EVER WIDENED. A range that already has gid 0 is
+# left alone, the distribution's 0-2147483647 above all (systemd sets it, but
+# inside a container that maps 65536 ids its write fails silently and leaves the
+# kernel's "off"). Off becomes "0 0"; "1000 2000" becomes "0 2000". Admitting
+# gid 0 grants nothing new: what runs with it is root, which has CAP_NET_RAW
+# anyway. One ambiguity: a container shows an id it does not map as the
+# overflow gid, so the kernel's "off" reads "65534 65534" there. That reading is
+# taken for off; a range set to nogroup alone, on purpose, would become "0 0".
+
+PING_RANGE = os.environ.get("HDW4S_PING_RANGE", "/proc/sys/net/ipv4/ping_group_range")
+OVERFLOWGID = os.environ.get("HDW4S_OVERFLOWGID", "/proc/sys/kernel/overflowgid")
+PING_KEY = "net.ipv4.ping_group_range"
+
+
+def account_gid(inst):
+    """The group of the account a desktop runs as: the instance names it."""
+    return pwd.getpwnam(inst).pw_gid
+
+
+def parse_range(text):
+    lo, hi = (int(x) for x in text.split())
+    return lo, hi
+
+
+def range_admits(rng, gid):
+    return rng[0] <= gid <= rng[1]
+
+
+def overflow_gid():
+    try:
+        with open(OVERFLOWGID) as f:
+            return int(f.read())
+    except (OSError, ValueError):
+        return 65534
+
+
+def widened_for_root(rng):
+    """The container's range with gid 0 in it, never narrower; None if it is in."""
+    lo, hi = rng
+    if range_admits(rng, 0):
+        return None
+    if lo > hi or lo == hi == overflow_gid():
+        return 0, 0
+    return 0, hi
+
+
+def apply_ping(inst):
+    with open(PING_RANGE) as f:
+        rng = parse_range(f.read())
+    new = widened_for_root(rng)
+    if new:
+        with open(PING_RANGE, "w") as f:
+            f.write("%d %d\n" % new)
+        say("hdw4s-netns: %s: the container's %s was \"%d %d\", which leaves out pasta"
+            " (gid 0), so no ping could leave a desktop; set to \"%d %d\""
+            % (inst, PING_KEY, rng[0], rng[1], new[0], new[1]))
+    try:
+        gid = account_gid(inst)
+    except KeyError:
+        say("hdw4s-netns: %s: no account of that name, so ping is left off in its"
+            " namespace" % inst)
+        return
+    in_ns(inst, ["sysctl", "-q", "-w", "%s=%d %d" % (PING_KEY, gid, gid)])
+
+
+def ping_problems(inst):
+    """What stops ping in INST's running desktop, for "check"; [] when nothing."""
+    out = []
+    try:
+        gid = account_gid(inst)
+        r = in_ns(inst, ["sysctl", "-n", PING_KEY], check=False)
+        if not range_admits(parse_range(r.stdout), gid):
+            out.append("ping is off in its namespace (%s=%s); restart it"
+                       % (PING_KEY, " ".join(r.stdout.split())))
+    except (KeyError, ValueError):
+        pass
+    return out
+
+
+# --------------------------------------------------------------------------
 # An AppArmor profile for pasta.
 #
 # noble's passt confines passt but not pasta. Newer passt packages (Debian's
@@ -1544,6 +1646,11 @@ def cmd_up(inst):
         except (Refusal, OSError, subprocess.SubprocessError) as e:
             # Not a boundary: a desktop without it still starts, and says so.
             say("hdw4s-netns: %s: keepalive left at the kernel's defaults: %s" % (inst, e))
+        try:
+            apply_ping(inst)
+        except (Refusal, OSError, ValueError, subprocess.SubprocessError) as e:
+            # Not a boundary either: a desktop without ping still starts.
+            say("hdw4s-netns: %s: ping is left as the kernel has it: %s" % (inst, e))
         d = inst_dir(inst)
         os.makedirs(os.path.join(d, "net"), mode=0o755, exist_ok=True)
         os.chmod(d, 0o755)
@@ -1940,6 +2047,18 @@ def cmd_check():
     else:
         print("netns       keepalive: not probed for this pasta yet; the next desktop to"
               " start probes it")
+    try:
+        with open(PING_RANGE) as f:
+            rng = parse_range(f.read())
+        if range_admits(rng, 0):
+            print("netns       ping: the container's %s (%d %d) lets pasta carry it"
+                  % (PING_KEY, rng[0], rng[1]))
+        else:
+            print("netns       ping: the container's %s (%d %d) leaves out pasta (gid 0),"
+                  " so no ping leaves a desktop; the next desktop to start sets it"
+                  % (PING_KEY, rng[0], rng[1]))
+    except (OSError, ValueError) as e:
+        print("netns       ping: cannot read %s: %s" % (PING_RANGE, e))
     n = 0
     for inst, unit in active_desktops():
         n += 1
@@ -1975,6 +2094,8 @@ def cmd_check():
             if vals != tuple(v for _, v in KEEPALIVE_RAISED):
                 problems.append("keepalive is NOT raised in its namespace (%s), so its idle"
                                 " connections die; restart it" % (vals,))
+        if want is not None:
+            problems += ping_problems(inst)
         if problems:
             rc = 1
             print("netns       %s: %s" % (inst, "; ".join(problems)))

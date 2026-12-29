@@ -12904,6 +12904,62 @@ PY
   is  'a kept verdict is not probed again'                        "$(kv cached)"     'probes:1'
   is  'no systemd-run at all: raised, not an error'              "$(kv missing)"    'raised:True errors:0'
 
+  # Ping from a desktop. A new namespace has unprivileged ICMP sockets off, and
+  # pasta (root, gid 0, no CAP_NET_RAW) forwards echo through them on the
+  # container's side, so "up" lets the desktop's own group ping inside its
+  # namespace and puts gid 0 into the container's range, never narrowing it.
+  # Whether a real ping then gets through was measured on a test container;
+  # here: what is written, for each starting value, and what "check" says.
+  cat > "${SB}/pg.py" <<'PY'
+import importlib.machinery, importlib.util, os, sys
+ld = importlib.machinery.SourceFileLoader("netns", sys.argv[1])
+spec = importlib.util.spec_from_loader("netns", ld)
+m = importlib.util.module_from_spec(spec); ld.exec_module(m)
+sb = sys.argv[2]
+rng, log = os.path.join(sb, "ping_range"), os.path.join(sb, "nsenter.log")
+m.PING_RANGE = rng
+m.account_gid = lambda inst: {"alice": 1000, "_hdw4s_0": 60900}[inst]
+def case(name, start, inst="alice"):
+    with open(rng, "w") as f: f.write(start + "\n")
+    try: os.unlink(log)
+    except OSError: pass
+    try: m.apply_ping(inst); err = "-"
+    except Exception as e: err = type(e).__name__
+    ns = [l[l.index("net.ipv4.ping_group_range"):].strip() for l in open(log)
+          if "ping_group_range" in l] if os.path.exists(log) else []
+    print("%s=machine:%s ns:%s err:%s" % (name, " ".join(open(rng).read().split()), "|".join(ns) or "none", err))
+case("disabled", "1\t0")
+case("overflow", "65534\t65534")
+case("guide", "0\t65535")
+case("distro", "0\t2147483647")
+case("above", "1000\t2000")
+case("slot", "65534\t65534", "_hdw4s_0")
+case("noaccount", "65534\t65534", "nobody-here")
+print("admits=%s,%s,%s" % (m.range_admits((0, 0), 0), m.range_admits((65534, 65534), 0), m.range_admits((1, 0), 1)))
+PY
+  echo 65534 > "${SB}/overflowgid"
+  pg="$(PATH="${SB}/kbin:${PATH}" HDW4S_OVERFLOWGID="${SB}/overflowgid" python3 -I "${SB}/pg.py" "${N}" "${SB}" 2>&1)"
+  pv() { sed -n "s/^$1=//p" <<<"${pg}"; }
+  is  'ping: a container range that is off gets gid 0 for pasta, and the desktop its own group' "$(pv disabled)" 'machine:0 0 ns:net.ipv4.ping_group_range=1000 1000 err:-'
+  is  'ping: "65534 65534" (off, as a container shows it) is treated as off'  "$(pv overflow)"  'machine:0 0 ns:net.ipv4.ping_group_range=1000 1000 err:-'
+  is  "ping: the guide's 0-65535 already has gid 0 and is left alone"        "$(pv guide)"     'machine:0 65535 ns:net.ipv4.ping_group_range=1000 1000 err:-'
+  is  "RED ARM: the distribution's wide range is never narrowed"            "$(pv distro)"    'machine:0 2147483647 ns:net.ipv4.ping_group_range=1000 1000 err:-'
+  is  'ping: a range above gid 0 is widened down to it, not replaced'        "$(pv above)"     'machine:0 2000 ns:net.ipv4.ping_group_range=1000 1000 err:-'
+  is  "ping: an ephemeral slot's namespace admits the slot's group"          "$(pv slot)"      'machine:0 0 ns:net.ipv4.ping_group_range=60900 60900 err:-'
+  is  'ping: an instance with no account leaves its namespace alone, no error' "$(pv noaccount)" 'machine:0 0 ns:none err:-'
+  is  'ping: range_admits reads a range, an off one admitting nobody'        "$(pv admits)"    'True,False,False'
+  mkdir -p "${SB}/pbin"
+  pc() { printf '#!/bin/sh\necho "%s"\n' "$1" > "${SB}/pbin/nsenter"; chmod +x "${SB}/pbin/nsenter"
+         PATH="${SB}/pbin:${PATH}" python3 -I -c '
+import importlib.machinery, importlib.util, sys
+ld = importlib.machinery.SourceFileLoader("netns", sys.argv[1])
+spec = importlib.util.spec_from_loader("netns", ld)
+m = importlib.util.module_from_spec(spec); ld.exec_module(m)
+m.account_gid = lambda inst: 1000
+print(m.ping_problems("alice") or "none")' "${N}"; }
+  has 'check: a desktop whose namespace has ping off is named'   "$(pc '1	0')"       'ping is off in its namespace'
+  is  'RED ARM: one whose namespace admits its group is not'      "$(pc '1000	1000')" 'none'
+
   # An AppArmor profile named "pasta" (newer passt packages ship one that kills
   # hdw4s's pasta without a message) is explained where pasta fails, never
   # refused on its name. The profiles file is stood in; the crash itself was
@@ -13050,7 +13106,7 @@ PY
 echo
 # A group that dies partway leaves its remaining assertions unrecorded, which
 # looks identical to a shorter suite. Counting them is the only way to notice.
-EXPECTED=2770  # update when tests are added; a wrong number is the point
+EXPECTED=2780  # update when tests are added; a wrong number is the point
 pass="$(grep -c '^ok$'   "${RESULTS}" || :)"
 fail="$(grep -c '^fail$' "${RESULTS}" || :)"
 if [ -n "${TESTS_ONLY:-}" ]; then
